@@ -12,6 +12,9 @@
  */
 import { Engine } from "../engine/Engine.js";
 import { Chronicle } from "../core/Chronicle.js";
+import { Stack } from "../core/Stack.js";
+import { Source } from "../core/Source.js";
+import { Token } from "../core/Token.js";
 import { MemoryAdapter } from "../core/storage/MemoryAdapter.js";
 import { FilesystemAdapter } from "../core/storage/FilesystemAdapter.js";
 import { STORAGE_VERSION } from "../core/StorageAdapter.js";
@@ -170,6 +173,70 @@ async function runTests(): Promise<void> {
 
     const loaded = await engine.resume("nonexistent");
     assert(loaded === false, "resume() should return false when save doesn't exist");
+  });
+
+  await runTest("Engine: resume rehydrates facades and clears stale history", async () => {
+    const adapter = new MemoryAdapter();
+    const engine = new Engine();
+    engine.useStorage(adapter);
+    const stack = new Stack(engine.session as any, [
+      new Token({ id: "resume-a", label: "A" }),
+      new Token({ id: "resume-b", label: "B" }),
+    ]);
+    engine.stack = stack;
+    engine.source = new Source(engine.session as any, [stack]);
+    engine.dispatch("stack:draw");
+    await engine.persist("facade-resume");
+
+    const resumed = new Engine();
+    resumed.useStorage(adapter);
+    resumed.dispatch("space:createZone", { name: "stale-history" });
+    assert(resumed.history.length === 1, "resume fixture should have stale history before loading");
+
+    assert(await resumed.resume("facade-resume"), "resume should load the facade fixture");
+    assert(resumed.history.length === 0, "resume should clear stale history and checkpoints");
+    assert(resumed.stack !== null && resumed.stack.size === 1, "resume should rehydrate Stack");
+    assert(resumed.source !== null && resumed.source.tokens.length === 2, "resume should rehydrate Source");
+    resumed.dispatch("stack:draw");
+    assert(resumed.stack!.size === 0, "rehydrated Stack should accept immediate dispatches");
+    const resumedStackId = resumed.source!.inspect().stackIds[0];
+    resumed.dispatch("source:removeStack", { stackId: resumedStackId });
+    assert(resumed.source!.inspect().stacks === 0, "resumed Source should accept stackId removal immediately");
+  });
+
+  await runTest("Engine: resume rechecks attachments after deferred storage load", async () => {
+    const fixture = new Engine();
+    fixture.session.change("resume race fixture", (doc: any) => { doc.resumeRace = "loaded"; });
+    const savedData = fixture.session.saveToBase64();
+
+    let release!: (value: any) => void;
+    const deferredAdapter = {
+      save: async () => {},
+      load: async () => new Promise(resolve => { release = resolve; }),
+      delete: async () => {},
+      list: async () => [],
+    } as any;
+    const resumed = new Engine();
+    resumed.useStorage(deferredAdapter);
+    const before = resumed.session.saveToBase64();
+    const loading = resumed.resume("deferred");
+    while (!release) await Promise.resolve();
+
+    (resumed.net as any)._network = { disconnect() {} };
+    release({
+      data: savedData,
+      metadata: { name: "deferred", timestamp: Date.now() },
+    });
+
+    let rejected = false;
+    try {
+      await loading;
+    } catch (err) {
+      rejected = err instanceof Error && /network or sync/i.test(err.message);
+    }
+    assert(rejected, "resume should reject when a connection attaches during storage I/O");
+    assert(resumed.session.saveToBase64() === before, "raced resume must not apply or rehydrate the document");
+    resumed.disconnect();
   });
 
   await runTest("Engine: persist without adapter throws", async () => {

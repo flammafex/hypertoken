@@ -35,10 +35,9 @@ async function runTest(name: string, fn: () => Promise<void> | void): Promise<vo
 }
 
 /**
- * Dispatch `n` space:createZone actions. Note: the Engine constructor records a
- * single `game:loopInit` action in history, so after `n` dispatches the history
- * holds `n + 1` entries while `space.zones` holds `n` zones. The consistency
- * invariant after a coherent undo is therefore `zones === history.length - 1`.
+ * Dispatch `n` space:createZone actions. Constructor-only game-loop
+ * initialization is state-only, so the action history and zone count advance
+ * together.
  */
 async function dispatchZones(engine: Engine, n: number): Promise<void> {
   for (let i = 0; i < n; i++) {
@@ -73,14 +72,14 @@ async function runTests(): Promise<void> {
     // Dispatch 51 actions so a checkpoint is recorded at index 51 (state after 50 actions).
     await dispatchZones(engine, 51);
     assert(engine.space.zones.length === 51, "51 zones should exist before undo");
-    assert(engine.history.length === 52, "history should hold 52 actions before undo");
+    assert(engine.history.length === 51, "history should hold 51 actions before undo");
 
     const result = engine.undo();
     assert(result !== null, "undo should return the undone action once a checkpoint exists");
-    // Undo restores to the checkpoint at index 51 (state after 50 actions = 49 zones).
-    assert(engine.space.zones.length === 49, `state must revert to 49 zones, got ${engine.space.zones.length}`);
+    // Undo restores to the checkpoint at index 51 (state after 50 actions).
+    assert(engine.space.zones.length === 50, `state must revert to 50 zones, got ${engine.space.zones.length}`);
     assert(engine.history.length === 50, `history must be truncated to 50, got ${engine.history.length}`);
-    assert(engine.space.zones.length === engine.history.length - 1, "doc and history must agree after undo");
+    assert(engine.space.zones.length === engine.history.length, "doc and history must agree after undo");
   });
 
   await runTest("history stays consistent with document after undo (subsequent dispatch works)", async () => {
@@ -89,14 +88,14 @@ async function runTests(): Promise<void> {
     engine.undo();
     const zonesAfterUndo = engine.space.zones.length;
     const historyAfterUndo = engine.history.length;
-    assert(zonesAfterUndo === 49, "49 zones after undo");
+    assert(zonesAfterUndo === 50, "50 zones after undo");
 
     // Dispatch again after undo — must work and stay consistent.
     await engine.dispatch("space:createZone", { name: "post-undo" });
     assert(engine.space.zones.length === zonesAfterUndo + 1, "zones should grow by one after dispatching post-undo");
     assert(engine.history.length === historyAfterUndo + 1, "history should track the new dispatch");
     assert(engine.space.zones.includes("post-undo"), "post-undo zone should exist");
-    assert(engine.space.zones.length === engine.history.length - 1, "doc and history must agree after new dispatch");
+    assert(engine.space.zones.length === engine.history.length, "doc and history must agree after new dispatch");
   });
 
   await runTest("repeated undo changes state each time and never silently no-ops", async () => {
@@ -105,22 +104,22 @@ async function runTests(): Promise<void> {
     await dispatchZones(engine, 101);
     assert(engine.space.zones.length === 101, "101 zones before undo");
 
-    // First undo -> checkpoint 101 (state after 100 actions = 99 zones).
+    // First undo -> checkpoint 101 (state after 100 actions).
     const u1 = engine.undo();
     assert(u1 !== null, "first undo should succeed");
-    assert(engine.space.zones.length === 99, `first undo should revert to 99 zones, got ${engine.space.zones.length}`);
+    assert(engine.space.zones.length === 100, `first undo should revert to 100 zones, got ${engine.space.zones.length}`);
     assert(engine.history.length === 100, `first undo should truncate history to 100, got ${engine.history.length}`);
 
-    // Second undo -> checkpoint 51 (state after 50 actions = 49 zones).
+    // Second undo -> checkpoint 51 (state after 50 actions).
     const u2 = engine.undo();
     assert(u2 !== null, "second undo should succeed");
-    assert(engine.space.zones.length === 49, `second undo should revert to 49 zones, got ${engine.space.zones.length}`);
+    assert(engine.space.zones.length === 50, `second undo should revert to 50 zones, got ${engine.space.zones.length}`);
     assert(engine.history.length === 50, `second undo should truncate history to 50, got ${engine.history.length}`);
 
     // No checkpoint remains at or before 50 -> undo must return null, not fake success.
     const u3 = engine.undo();
     assert(u3 === null, "third undo should return null (no checkpoint left)");
-    assert(engine.space.zones.length === 49, "state must be unchanged when undo returns null");
+    assert(engine.space.zones.length === 50, "state must be unchanged when undo returns null");
     assert(engine.history.length === 50, "history must be unchanged when undo returns null");
   });
 

@@ -12,19 +12,19 @@ const agentName = process.argv[2] || "Alice";
 
 async function main() {
   const engine = new Engine();
-  const game = new MultiagentBlackjackGame(engine, { 
+  const game = new MultiagentBlackjackGame(engine, {
       isHost: false,
       numAgents: 2, 
       agentNames: ["Alice", "Bob"] 
   });
 
+  await game._ready;
   console.log(`🔌 Connecting as [${agentName}]...`);
   engine.connect("ws://localhost:9090");
 
   engine.on("state:updated", () => {
-    // Agent resources are loaded from the CRDT document by the game's
-    // loadFromChronicle() hook (registered in the BlackjackGame constructor).
-    // No manual mirroring required here — just re-render and check turn.
+    // The game facade reloads Blackjack-owned state; the client only reads
+    // detached game-facing snapshots.
     render(engine, game);
     checkTurn(engine, game, rl);
   });
@@ -53,10 +53,10 @@ function render(engine, game) {
     const dealerStr = dealerCards.map(c => c.faceUp ? `[${c.tokenSnapshot.label}]` : `[🂠]`).join(" ");
     output += `\n🤖 DEALER:\n   ${dealerStr || "(waiting)"}\n`;
 
-    engine._agents.forEach(p => {
+    game.getAgents().forEach(p => {
         const cards = engine.space.zone(p.handZone) || [];
         const cardStr = cards.map(c => `[${c.tokenSnapshot.label}]`).join(" ");
-        const isActive = (engine.loop.activeAgent?.name === p.name && engine.loop.running);
+        const isActive = (game.getActiveAgent()?.name === p.name && engine.loop.running);
         const activeMarker = isActive ? "👈 ACTIVE" : "";
         
         output += `\n👤 ${p.name} ($${p.resources.bankroll}) [Bet: $${p.resources.currentBet}] ${activeMarker}\n`;
@@ -81,7 +81,7 @@ function render(engine, game) {
 }
 
 function checkTurn(engine, game, rl) {
-    const active = engine.loop.activeAgent;
+    const active = game.getActiveAgent();
 
     // Check if it's our turn
     if (engine.loop.running && active && active.name === agentName) {
@@ -92,7 +92,7 @@ function checkTurn(engine, game, rl) {
         waitingForInput = true;
 
         // Get current hand and determine available actions
-        const agent = engine._agents.find(p => p.name === agentName);
+        const agent = game.getAgent(agentName);
         const handZone = agent?.handZone;
         const cards = handZone ? engine.space.zone(handZone).map(p => p.tokenSnapshot) : [];
         const dealerCards = engine.space.zone("dealer-hand").map(p => p.tokenSnapshot);
@@ -111,39 +111,42 @@ function checkTurn(engine, game, rl) {
         if (canInsurance) actions += " / (i)nsurance";
         actions += " / (b)et <amt>";
 
-        rl.question(`Action? ${actions}: `, (answer) => {
+        rl.question(`Action? ${actions}: `, async (answer) => {
             waitingForInput = false; // Input received
 
             const cmd = answer.trim().toLowerCase();
             const [verb, arg] = cmd.split(" ");
 
-            if (verb === 'h') {
-                game.hit();
-            }
-            else if (verb === 's') {
-                game.stand();
-            }
-            else if (verb === 'd' && canDouble) {
-                console.log("💎 Doubling down!");
-                game.doubleDown();
-            }
-            else if (verb === 'l' && canSplitHand) {
-                console.log("✂️ Splitting hand!");
-                game.split();
-            }
-            else if (verb === 'i' && canInsurance) {
-                console.log("🛡️ Taking insurance!");
-                game.takeInsurance();
-            }
-            else if (verb === 'b') {
-                const amount = parseInt(arg) || 10;
-                const p = engine._agents.find(p => p.name === agentName);
-                if (p) p.resources.currentBet = amount;
-                game.syncToChronicle();
-                console.log(`Placed bet: $${amount}`);
-            }
-            else {
-                console.log("❌ Invalid action or action not available");
+            try {
+                if (verb === 'h') {
+                    await game.hit();
+                }
+                else if (verb === 's') {
+                    await game.stand();
+                }
+                else if (verb === 'd' && canDouble) {
+                    console.log("💎 Doubling down!");
+                    await game.doubleDown();
+                }
+                else if (verb === 'l' && canSplitHand) {
+                    console.log("✂️ Splitting hand!");
+                    await game.split();
+                }
+                else if (verb === 'i' && canInsurance) {
+                    console.log("🛡️ Taking insurance!");
+                    await game.takeInsurance();
+                }
+                else if (verb === 'b') {
+                    const parsed = parseInt(arg, 10);
+                    const amount = Number.isFinite(parsed) ? parsed : 10;
+                    await game.setBet(agentName, amount);
+                    console.log(`Placed bet: $${amount}`);
+                }
+                else {
+                    console.log("❌ Invalid action or action not available");
+                }
+            } catch (error) {
+                console.log(`❌ ${error instanceof Error ? error.message : String(error)}`);
             }
         });
     } else {

@@ -111,7 +111,7 @@ async function playSplitHands(game, splitState, bettingManager = null) {
 
     try {
       if (choice === 'h' || choice === 'hit') {
-        splitState = game.hitSplitHand();
+        splitState = await game.hitSplitHand();
 
         // Check if busted
         const updatedHand = splitState.splitHands[currentHandIndex];
@@ -123,7 +123,7 @@ async function playSplitHands(game, splitState, bettingManager = null) {
           await new Promise(resolve => setTimeout(resolve, 1500));
         }
       } else if (choice === 's' || choice === 'stand') {
-        splitState = game.standSplitHand();
+        splitState = await game.standSplitHand();
       } else if ((choice === 'd' || choice === 'double') && currentHand.cards.length === 2) {
         console.log('\n💎 Doubling down on this hand!');
 
@@ -137,7 +137,7 @@ async function playSplitHands(game, splitState, bettingManager = null) {
           }
         }
 
-        splitState = game.doubleDownSplitHand();
+        splitState = await game.doubleDownSplitHand();
       } else if ((choice === 'l' || choice === 'split') && currentHand.canReSplit) {
         console.log('\n✂️  Re-splitting this hand!');
 
@@ -151,7 +151,7 @@ async function playSplitHands(game, splitState, bettingManager = null) {
           }
         }
 
-        splitState = game.reSplit(currentHandIndex);
+        splitState = await game.reSplit(currentHandIndex);
       } else {
         console.log('❌ Invalid choice or action not available.');
       }
@@ -233,6 +233,7 @@ async function playRound(game, bettingManager = null) {
 
       try {
         bettingManager.placeBet(betAmount);
+        await game.setBet(betAmount);
         validBet = true;
       } catch (err) {
         console.log(`❌ ${err.message}`);
@@ -241,7 +242,7 @@ async function playRound(game, bettingManager = null) {
   }
 
   // Deal initial cards
-  let state = game.deal();
+  let state = await game.deal();
 
   clearScreen();
   printBanner(bettingManager !== null);
@@ -263,7 +264,7 @@ async function playRound(game, bettingManager = null) {
     const insuranceAnswer = await rl.question('\n🛡️  Dealer shows an Ace. Take insurance? (y/n): ');
     if (insuranceAnswer.trim().toLowerCase() === 'y') {
       try {
-        game.takeInsurance();
+        await game.takeInsurance();
         console.log('✅ Insurance placed!');
       } catch (err) {
         console.log(`❌ ${err.message}`);
@@ -287,7 +288,7 @@ async function playRound(game, bettingManager = null) {
     const choice = answer.trim().toLowerCase();
 
     if (choice === 'h' || choice === 'hit') {
-      state = game.hit();
+      state = await game.hit();
       clearScreen();
       printBanner(bettingManager !== null);
       printGameState(state, bettingManager);
@@ -303,7 +304,7 @@ async function playRound(game, bettingManager = null) {
         return true;
       }
     } else if (choice === 's' || choice === 'stand') {
-      state = game.stand();
+      state = await game.stand();
       clearScreen();
       printBanner(bettingManager !== null);
       printGameState(state, bettingManager);
@@ -327,7 +328,7 @@ async function playRound(game, bettingManager = null) {
         }
       }
 
-      state = game.doubleDown();
+      state = await game.doubleDown();
       clearScreen();
       printBanner(bettingManager !== null);
       printGameState(state, bettingManager);
@@ -352,7 +353,7 @@ async function playRound(game, bettingManager = null) {
       }
 
       // Split the hand
-      let splitState = game.split();
+      let splitState = await game.split();
 
       // Play each split hand
       const continueGame = await playSplitHands(game, splitState, bettingManager);
@@ -386,18 +387,21 @@ async function main() {
 
   // Setup betting manager if in betting mode
   let bettingManager = null;
+  let startingBankroll = null;
   if (useBetting) {
     const bankrollInput = await rl.question('Enter your starting bankroll (default: $1000): $');
-    const initialBankroll = parseFloat(bankrollInput) || 1000;
-    bettingManager = new BettingManager(initialBankroll, { minBet: 5, maxBet: 500 });
-    console.log(`\n💰 Starting with $${initialBankroll.toFixed(2)}\n`);
+    const parsedBankroll = parseFloat(bankrollInput);
+    startingBankroll = Number.isFinite(parsedBankroll) ? parsedBankroll : 1000;
+    bettingManager = new BettingManager(startingBankroll, { minBet: 5, maxBet: 500 });
+    console.log(`\n💰 Starting with $${startingBankroll.toFixed(2)}\n`);
   }
 
   // Ask for seed (optional)
   const seedAnswer = await rl.question('Enter a seed for deterministic play (or press Enter for random): ');
   const seed = seedAnswer.trim() ? parseInt(seedAnswer) : null;
 
-  const game = new BlackjackGame({ numStacks: 6, seed });
+  const game = new BlackjackGame({ numStacks: 6, seed, initialBankroll: startingBankroll });
+  await game._ready;
 
   let playing = true;
 
@@ -415,7 +419,7 @@ async function main() {
     if (again.trim().toLowerCase() !== 'y') {
       playing = false;
     } else {
-      game.newRound();
+      await game.newRound();
     }
   }
 

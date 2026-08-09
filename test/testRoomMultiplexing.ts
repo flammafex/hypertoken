@@ -50,10 +50,42 @@ class TestClient {
     });
   }
 
-  async waitForOpen(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      this.ws.on("open", () => resolve());
-      this.ws.on("error", reject);
+  async waitForOpen(timeoutMs = 3000): Promise<void> {
+    if (this.ws.readyState === WebSocket.OPEN) return;
+    if (this.ws.readyState === WebSocket.CLOSING || this.ws.readyState === WebSocket.CLOSED) {
+      throw new Error(`WebSocket closed before open (readyState=${this.ws.readyState})`);
+    }
+
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+
+      const cleanup = (): void => {
+        clearTimeout(timer);
+        this.ws.off("open", onOpen);
+        this.ws.off("error", onError);
+        this.ws.off("close", onClose);
+      };
+      const finish = (error?: Error): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (error) reject(error);
+        else resolve();
+      };
+      const onOpen = (): void => finish();
+      const onError = (error: Error): void => finish(error);
+      const onClose = (): void => finish(new Error("WebSocket closed before open"));
+      const timer = setTimeout(() => {
+        finish(new Error(`Timed out after ${timeoutMs}ms waiting for WebSocket open`));
+      }, timeoutMs);
+
+      // Use one-shot listeners so a late socket event cannot settle a promise
+      // after cleanup. Attach before the second readyState check to cover the
+      // already-open race without missing an event.
+      this.ws.once("open", onOpen);
+      this.ws.once("error", onError);
+      this.ws.once("close", onClose);
+      if (this.ws.readyState === WebSocket.OPEN) onOpen();
     });
   }
 
@@ -68,20 +100,34 @@ class TestClient {
 
     // Wait for future message
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        reject(new Error("Timeout waiting for message"));
-      }, timeoutMs);
-
+      let settled = false;
       const interval = setInterval(() => {
         for (let i = 0; i < this.messages.length; i++) {
-          if (filter(this.messages[i])) {
-            clearTimeout(timer);
-            clearInterval(interval);
-            resolve(this.messages.splice(i, 1)[0]);
+          try {
+            if (filter(this.messages[i])) {
+              finish(this.messages.splice(i, 1)[0]);
+              return;
+            }
+          } catch (error) {
+            finish(undefined, error instanceof Error ? error : new Error(String(error)));
             return;
           }
         }
       }, 10);
+      const timer = setTimeout(() => {
+        finish(undefined, new Error("Timeout waiting for message"));
+      }, timeoutMs);
+      const cleanup = (): void => {
+        clearTimeout(timer);
+        clearInterval(interval);
+      };
+      const finish = (message?: any, error?: Error): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        if (error) reject(error);
+        else resolve(message);
+      };
     });
   }
 

@@ -13,7 +13,11 @@
  */
 import { Engine } from "../engine/Engine.js";
 import { Chronicle } from "../core/Chronicle.js";
+import { ConsensusCore } from "../core/ConsensusCore.js";
+import { Emitter } from "../core/events.js";
+import { HybridPeerManager } from "../network/HybridPeerManager.js";
 import { UniversalRelayServer } from "../network/UniversalRelayServer.js";
+import { Buffer } from "node:buffer";
 
 let passed = 0;
 let failed = 0;
@@ -24,6 +28,18 @@ function assert(condition: any, message: string): void {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+class TestNetwork extends Emitter {
+  sent: Array<{ targetPeerId: string; payload: any }> = [];
+
+  connect(): void {}
+
+  disconnect(): void {}
+
+  sendToPeer(targetPeerId: string, payload: any): void {
+    this.sent.push({ targetPeerId, payload });
+  }
 }
 
 async function runTest(name: string, fn: () => Promise<void>): Promise<void> {
@@ -50,6 +66,97 @@ async function setupEngines(port: number) {
 
 async function runTests(): Promise<void> {
   console.log("🛡️  Phase B: Sync Hardening Tests\n");
+
+  // ========================================================================
+  // 0. Canonical transport boundary and sync-origin handling
+  // ========================================================================
+  console.log("── Canonical Transport Messages ──\n");
+
+  await runTest("Hybrid WebRTC messages use the canonical payload and connection peer", async () => {
+    const source = new Chronicle();
+    source.change("canonical message", (doc: any) => { doc.canonical = true; });
+    let sourceSyncState = source.initSyncState();
+    const handshakePeer = new Chronicle();
+    let handshakeSyncState = handshakePeer.initSyncState();
+
+    // Complete the initial Automerge sync handshake so the next source
+    // message carries the change and can be consumed by a fresh target.
+    const initial = source.generateSyncMessage(sourceSyncState);
+    sourceSyncState = initial.nextSyncState;
+    assert(initial.message !== null, "source should produce an initial sync message");
+    const handshakeResult = handshakePeer.receiveSyncMessage(
+      handshakeSyncState,
+      initial.message as Uint8Array,
+      "handshake",
+    );
+    handshakeSyncState = handshakeResult.nextSyncState;
+    const ack = handshakePeer.generateSyncMessage(handshakeSyncState);
+    handshakeSyncState = ack.nextSyncState;
+    assert(ack.message !== null, "handshake peer should produce an acknowledgment");
+    sourceSyncState = source.receiveSyncMessage(
+      sourceSyncState,
+      ack.message as Uint8Array,
+      "handshake",
+    ).nextSyncState;
+
+    const generated = source.generateSyncMessage(sourceSyncState);
+    assert(generated.message !== null, "source should produce a sync message");
+    const data = Buffer.from(generated.message as Uint8Array).toString("base64");
+
+    const manager = new HybridPeerManager({
+      url: "ws://localhost:0",
+      autoUpgrade: false,
+      reconnect: false,
+    });
+    const rtcConnection = new Emitter();
+    const messages: any[] = [];
+    manager.on("net:message", (evt: any) => messages.push(evt));
+    (manager as any).setupWebRTCHandlers(rtcConnection, "actual-peer");
+
+    rtcConnection.emit("rtc:data", {
+      payload: { type: "game:event", payload: { action: "draw", count: 2 }, traceId: "trace-7", fromPeerId: "spoofed-peer" },
+    });
+    rtcConnection.emit("rtc:data", {
+      payload: { type: "sync", data, fromPeerId: "spoofed-peer" },
+    });
+    rtcConnection.emit("rtc:data", { payload: null });
+    rtcConnection.emit("rtc:data", { payload: { type: "sync" } });
+    rtcConnection.emit("rtc:data", { payload: "not-a-message" });
+
+    assert(messages.length === 2, "malformed WebRTC messages should be ignored while generic traffic survives");
+    assert(messages[0].type === "net:message", "Hybrid should emit a complete net:message event");
+    assert(
+      JSON.stringify(messages[0].payload) === JSON.stringify({
+        type: "game:event", payload: { action: "draw", count: 2 }, traceId: "trace-7", fromPeerId: "actual-peer",
+      }),
+      "Hybrid should preserve generic fields and replace spoofed identity",
+    );
+    assert(
+      JSON.stringify(messages[1].payload) === JSON.stringify({ type: "sync", data, fromPeerId: "actual-peer" }),
+      "Hybrid should emit the canonical payload with the captured peer ID",
+    );
+
+    const target = new Chronicle();
+    const network = new TestNetwork();
+    new ConsensusCore(target, network);
+    network.emit("net:peer:connected", { peerId: "actual-peer" });
+    network.sent = [];
+
+    let syncGenerations = 0;
+    const originalGenerate = target.generateSyncMessage.bind(target);
+    (target as any).generateSyncMessage = (syncState: any) => {
+      syncGenerations++;
+      return originalGenerate(syncState);
+    };
+
+    // Consume exactly the event payload emitted by HybridPeerManager.
+    network.emit("net:message", messages[1].payload);
+
+    assert((target.state as any).canonical === true, "Consensus should consume the canonical sync payload");
+    assert(network.sent.length === 1, "Consensus should preserve the sender acknowledgment");
+    assert(network.sent[0].targetPeerId === "actual-peer", "the acknowledgment should target the sender");
+    assert(syncGenerations === 1, "the originator should be excluded from state-change fan-out");
+  });
 
   // ========================================================================
   // 1. Conflict-scenario tests

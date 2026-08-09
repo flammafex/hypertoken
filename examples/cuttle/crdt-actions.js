@@ -3,7 +3,7 @@
  *
  * CRDT-aware version of game-actions.js. Instead of storing game state on
  * engine._gameState (mutable JS object), writes sanitized snapshots to Chronicle
- * via engine.dispatch("game:setState", ...) after each action. ConsensusCore
+ * via the current action context's mutate("game:setState", ...) after each action. ConsensusCore
  * then syncs state to peers.
  *
  * On receiving remote state (via CRDT sync), loads the snapshot into the local
@@ -44,7 +44,7 @@ export function getGameInstance(engine) {
  * encrypts hands before writing so opponents can't read them.
  * This is what triggers CRDT sync to peers.
  */
-async function syncToChronicle(engine, _message) {
+async function syncToChronicle(engine, _message, context) {
   const game = engine._cuttleGame;
   if (!game) return;
 
@@ -58,7 +58,7 @@ async function syncToChronicle(engine, _message) {
 
   // The game:setState handler JSON-sanitizes centrally (strips undefined),
   // so no explicit deep clone is needed here.
-  await engine.dispatch("game:setState", {
+  await context.mutate("game:setState", {
     key: "cuttle",
     value: stateToSync,
     replace: true,
@@ -123,6 +123,9 @@ async function loadFromChronicle(engine) {
  * This should be called once per engine, after creation.
  */
 export function setupCuttleSync(engine) {
+  if (engine._cuttleSyncSetup) return;
+  engine._cuttleSyncSetup = true;
+
   engine.on("state:updated", async (e) => {
     const source = e?.source || e?.payload?.source;
     // Load from any non-local update (sync, merge, peerId, etc.)
@@ -155,17 +158,27 @@ Object.assign(ActionRegistry, {
    * Initialize a new Cuttle game.
    * Creates the CuttleGame instance and writes initial state to Chronicle.
    */
-  "cuttle:init": async (engine, { seed, variant } = {}) => {
+  "cuttle:init": async (engine, { seed, variant } = {}, context) => {
+    const previousGame = engine._cuttleGame;
     const game = getOrCreateGame(engine, { seed, variant: variant || "classic" });
 
-    // Write initial state to Chronicle
-    await syncToChronicle(engine, "cuttle:init");
-
-    // Set up sync listener (only once)
-    if (!engine._cuttleSyncSetup) {
-      setupCuttleSync(engine);
-      engine._cuttleSyncSetup = true;
+    try {
+      // Write initial state to Chronicle
+      await syncToChronicle(engine, "cuttle:init", context);
+    } catch (error) {
+      // A newly created local game is provisional until its initial snapshot
+      // commits. Restore the prior instance (or remove the provisional one)
+      // when that pre-commit path fails.
+      if (previousGame) {
+        engine._cuttleGame = previousGame;
+      } else if (engine._cuttleGame === game) {
+        delete engine._cuttleGame;
+      }
+      throw error;
     }
+
+    // Set up sync listener (idempotently)
+    setupCuttleSync(engine);
 
     engine.emit("game:initialized", { variant: variant || "classic", numPlayers: 2 });
   },
@@ -175,7 +188,7 @@ Object.assign(ActionRegistry, {
    * Processes the action in CuttleGame, then writes the new state to Chronicle.
    * Includes expectedTurnNumber guard to reject stale actions.
    */
-  "cuttle:action": async (engine, { action, playerIndex, expectedTurnNumber } = {}) => {
+  "cuttle:action": async (engine, { action, playerIndex, expectedTurnNumber } = {}, context) => {
     const game = engine._cuttleGame;
     if (!game) {
       throw new Error("Game not initialized");
@@ -200,14 +213,24 @@ Object.assign(ActionRegistry, {
       throw new Error(`Invalid action: ${action}`);
     }
 
-    // Execute the action
-    const result = game.action(playerIndex, action);
-    if (!result.success) {
-      throw new Error(result.message);
-    }
+    // CuttleGame mutates its local plain-JS state before the sanitized snapshot
+    // is committed. Keep a rollback point so encryption, sanitization, or the
+    // nested game:setState commit cannot leave local state ahead of the CRDT.
+    const stateBeforeAction = game.getState();
+    let result;
+    try {
+      // Execute the action
+      result = game.action(playerIndex, action);
+      if (!result.success) {
+        throw new Error(result.message);
+      }
 
-    // Write new state to Chronicle (triggers CRDT sync)
-    await syncToChronicle(engine, `cuttle:action:${action}`);
+      // Write new state to Chronicle (triggers CRDT sync)
+      await syncToChronicle(engine, `cuttle:action:${action}`, context);
+    } catch (error) {
+      game.loadState(stateBeforeAction);
+      throw error;
+    }
 
     engine.emit("action:executed", {
       playerIndex,
@@ -215,7 +238,8 @@ Object.assign(ActionRegistry, {
       message: result.message,
     });
 
-    // Check for game end
+    // Check for game end after the Chronicle commit. A post-commit observer
+    // failure must remain observable and must not roll back committed state.
     const state = game.getState();
     if (state.winner !== null) {
       engine.emit("game:won", { winner: state.winner });
@@ -227,12 +251,21 @@ Object.assign(ActionRegistry, {
   /**
    * Reset the game.
    */
-  "cuttle:reset": async (engine, { seed } = {}) => {
+  "cuttle:reset": async (engine, { seed } = {}, context) => {
     const game = engine._cuttleGame;
     if (!game) return;
 
-    game.reset(seed);
-    await syncToChronicle(engine, "cuttle:reset");
+    const stateBeforeReset = game.getState();
+    try {
+      game.reset(seed);
+      await syncToChronicle(engine, "cuttle:reset", context);
+    } catch (error) {
+      // A reset mutates the local rules object before encryption/sanitization
+      // and game:setState complete. Restore it only for that pre-commit path;
+      // post-commit failures remain observable and do not undo Chronicle.
+      game.loadState(stateBeforeReset);
+      throw error;
+    }
 
     engine.emit("game:reset", {});
   },

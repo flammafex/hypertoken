@@ -219,7 +219,7 @@ export async function runMcp(args: string[]): Promise<void> {
         case 'blackjack_new_game': {
           const session = getOrCreateSession('blackjack');
           const bjGame = session.game as BlackjackMCPGame;
-          const result = bjGame.deal();
+          const result = await bjGame.deal();
           session.history.push('New game started');
           return { content: [{ type: 'text', text: result }] };
         }
@@ -227,7 +227,7 @@ export async function runMcp(args: string[]): Promise<void> {
         case 'blackjack_hit': {
           const session = getOrCreateSession('blackjack');
           const bjGame = session.game as BlackjackMCPGame;
-          const result = bjGame.hit();
+          const result = await bjGame.hit();
           session.history.push('Player hit');
           return { content: [{ type: 'text', text: result }] };
         }
@@ -235,7 +235,7 @@ export async function runMcp(args: string[]): Promise<void> {
         case 'blackjack_stand': {
           const session = getOrCreateSession('blackjack');
           const bjGame = session.game as BlackjackMCPGame;
-          const result = bjGame.stand();
+          const result = await bjGame.stand();
           session.history.push('Player stood');
           return { content: [{ type: 'text', text: result }] };
         }

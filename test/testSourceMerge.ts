@@ -40,7 +40,11 @@ function assert(condition: any, message: string): void {
 }
 
 function tokenIds(tokens: { id: string }[]): string[] {
-  return tokens.map(t => t.id).sort();
+  return tokens.map(t => t.id);
+}
+
+function entryIds(tokens: { _entryId?: string }[]): string[] {
+  return tokens.map(t => t._entryId ?? "missing-entry-id");
 }
 
 function hasId(tokens: { id: string }[], id: string): boolean {
@@ -73,7 +77,7 @@ test("concurrent addStacks + draw: both operations survive the merge", () => {
 
   // A adds a new stack of tokens; B concurrently draws one token.
   sourceA.addStacks([makeStack(["a1", "a2"])]);
-  sourceB.draw(1);
+  const drawn = sourceB.draw(1) as { _entryId: string };
 
   // Merge both directions so each side converges.
   chronicleA.merge(chronicleB);
@@ -83,12 +87,13 @@ test("concurrent addStacks + draw: both operations survive the merge", () => {
   const tokensB = sourceB.tokens;
 
   // Both peers must converge to the same state.
-  assert(tokenIds(tokensA).join(",") === tokenIds(tokensB).join(","),
+  assert(entryIds(tokensA).join(",") === entryIds(tokensB).join(","),
     `A and B should converge: A=[${tokenIds(tokensA)}] B=[${tokenIds(tokensB)}]`);
 
   // The added tokens must be present (not lost to the concurrent draw).
   assert(hasId(tokensA, "a1"), "added token a1 should survive the merge");
   assert(hasId(tokensA, "a2"), "added token a2 should survive the merge");
+  assert(!entryIds(tokensA).includes(drawn._entryId), "the exact drawn Source entry should stay absent");
 
   // Exactly one token was drawn, so the total must be 3 initial + 2 added - 1 drawn = 4.
   assert(tokensA.length === 4, `expected 4 tokens after merge, got ${tokensA.length}: [${tokenIds(tokensA)}]`);
@@ -112,7 +117,7 @@ test("two concurrent addStacks: neither stack's tokens are lost", () => {
   const tokensA = sourceA.tokens;
   const tokensB = sourceB.tokens;
 
-  assert(tokenIds(tokensA).join(",") === tokenIds(tokensB).join(","),
+  assert(entryIds(tokensA).join(",") === entryIds(tokensB).join(","),
     `A and B should converge: A=[${tokenIds(tokensA)}] B=[${tokenIds(tokensB)}]`);
 
   // Both stacks' tokens must survive.
@@ -136,7 +141,7 @@ test("concurrent removeStack + draw: removal and draw both survive the merge", (
 
   // A removes stack s1 (tokens a1, a2); B concurrently draws one token.
   sourceA.removeStack(s1);
-  sourceB.draw(1);
+  const drawn = sourceB.draw(1) as { _entryId: string };
 
   chronicleA.merge(chronicleB);
   chronicleB.merge(chronicleA);
@@ -144,11 +149,12 @@ test("concurrent removeStack + draw: removal and draw both survive the merge", (
   const tokensA = sourceA.tokens;
   const tokensB = sourceB.tokens;
 
-  assert(tokenIds(tokensA).join(",") === tokenIds(tokensB).join(","),
+  assert(entryIds(tokensA).join(",") === entryIds(tokensB).join(","),
     `A and B should converge: A=[${tokenIds(tokensA)}] B=[${tokenIds(tokensB)}]`);
 
   // Removed stack's tokens must be gone.
   assert(!hasId(tokensA, "a1") && !hasId(tokensA, "a2"), "removed stack tokens should be gone");
+  assert(!entryIds(tokensA).includes(drawn._entryId), "the exact concurrently drawn entry should stay absent");
 
   // The concurrent draw must survive (one token removed).
   // 4 initial - 2 removed - 1 drawn = 1 token remaining.

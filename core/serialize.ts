@@ -24,6 +24,18 @@ export function sanitizeToken(token: IToken): IToken {
   return JSON.parse(JSON.stringify(plain));
 }
 
+/**
+ * Sanitize nominal token content for a document-owned reset template.
+ * Membership identity belongs to the current container entry, not the
+ * nominal token that a reset recreates.
+ */
+export function sanitizeNominalToken(token: IToken): IToken {
+  const plain = sanitizeToken(token);
+  delete plain._entryId;
+  delete plain._sourceStackId;
+  return plain;
+}
+
 export function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value));
 }

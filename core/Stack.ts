@@ -19,14 +19,45 @@
  */
 import { Emitter } from "./events.js";
 import { shuffleArray } from "./random.js";
-import { Token } from "./Token.js";
-import { IToken, ReversalPolicy } from "./types.js";
+import { IStackState, IToken, ReversalPolicy } from "./types.js";
 import { Chronicle } from "./Chronicle.js";
-import { sanitizeToken, clone } from "./serialize.js";
+import { sanitizeToken, sanitizeNominalToken, clone } from "./serialize.js";
+import {
+  findEntryIndex,
+  generateEntryId,
+  orderedEntries,
+  orderedEntriesUnion,
+  rankForIndex,
+  assertStackOrdering,
+  ORDERING_VERSION,
+  canonicalContentFingerprint,
+} from "./order.js";
 
 export interface StackOptions {
   seed?: number | null;
   autoInit?: boolean;
+}
+
+function stackMembers(state: IStackState): IToken[] {
+  return orderedEntriesUnion(state.stack, state.resetEntries, state.stackRanks);
+}
+
+/** Remove one logical Stack member from whichever CRDT membership store owns it. */
+function removeStackMember(doc: any, entryId: string): IToken | undefined {
+  const listIndex = findEntryIndex(doc.stack.stack, entryId);
+  if (listIndex >= 0) {
+    const [entry] = doc.stack.stack.splice(listIndex, 1);
+    delete doc.stack.stackRanks![entryId];
+    return entry ? clone(entry) : undefined;
+  }
+  const keyed = doc.stack.resetEntries;
+  if (keyed && keyed[entryId]) {
+    const entry = clone(keyed[entryId]);
+    delete keyed[entryId];
+    delete doc.stack.stackRanks![entryId];
+    return entry;
+  }
+  return undefined;
 }
 
 /**
@@ -54,7 +85,11 @@ export class Stack extends Emitter {
     }
 
     this.session = session;
-    this._original = tokens.map(t => t instanceof Token ? { ...t } : t);
+    this._original = tokens.map(t => {
+      const entry = sanitizeToken(t);
+      entry._entryId = generateEntryId("stack");
+      return entry;
+    });
     this._seed = seed ?? null;
     this._rev = { enabled: false, chance: 0.18, jitter: 0.04 };
 
@@ -66,15 +101,61 @@ export class Stack extends Emitter {
         doc.stack = {
           stack: cleanStack,
           drawn: [],
-          discards: []
+          discards: [],
+          orderingVersion: ORDERING_VERSION,
+          stackRanks: Object.fromEntries(cleanStack.map((token, index) => [token._entryId!, index])),
+          resetTemplate: tokens.map(token => sanitizeNominalToken(token)),
         };
       });
     }
   }
 
   // Read directly from CRDT
-  get size(): number { return this.session.state.stack?.stack.length ?? 0; }
-  get tokens(): IToken[] { return this.session.state.stack?.stack ?? []; }
+  private _orderingState(): IStackState | undefined {
+    const state = this.session.state.stack;
+    if (state) assertStackOrdering(state);
+    return state;
+  }
+
+  /** Return a validated copy of the document-owned nominal reset template. */
+  private _resetTemplate(state: IStackState): IToken[] | null {
+    if (!Array.isArray(state.resetTemplate)) return null;
+    const template = clone(state.resetTemplate);
+    for (const token of template) {
+      if (!token || typeof token.id !== "string" ||
+          token._entryId !== undefined || token._sourceStackId !== undefined) {
+        return null;
+      }
+    }
+    return template;
+  }
+
+  /** Whether this document has ordering metadata and a complete reset template. */
+  get canReset(): boolean {
+    const state = this.session.state.stack;
+    if (!state) return false;
+    try {
+      assertStackOrdering(state);
+      return this._resetTemplate(state) !== null;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Construct a facade without initializing or otherwise writing the document. */
+  static fromDocument(session: Chronicle): Stack {
+    return new Stack(session, [], { autoInit: false });
+  }
+
+  get size(): number {
+    const state = this._orderingState();
+    return state ? stackMembers(state).length : 0;
+  }
+  get tokens(): IToken[] {
+    const stack = this._orderingState();
+    if (!stack) return [];
+    return stackMembers(stack);
+  }
   get drawn(): IToken[] { return this.session.state.stack?.drawn ?? []; }
   get discards(): IToken[] { return this.session.state.stack?.discards ?? []; }
 
@@ -97,21 +178,24 @@ export class Stack extends Emitter {
   }
 
   private _drawSingle(): IToken | undefined {
-    if (this.size === 0) {
+    const state = this._orderingState();
+    if (!state || stackMembers(state).length === 0) {
       this.emit("stack:empty", { operation: "draw" });
       return undefined;
     }
 
     let drawnCard: IToken | undefined;
     this.session.change("draw card", (doc) => {
-      if (!doc.stack || doc.stack.stack.length === 0) return;
+      if (!doc.stack) return;
 
-      const cardProxy = doc.stack.stack.pop();
-
-      if (cardProxy) {
-        const card = clone(cardProxy);
-        doc.stack.drawn.push(card);
-        drawnCard = card;
+      const ordered = orderedEntriesUnion(doc.stack.stack, doc.stack.resetEntries, doc.stack.stackRanks);
+      if (ordered.length === 0) return;
+      const card = ordered[ordered.length - 1];
+      const entryId = card._entryId!;
+      const drawn = removeStackMember(doc, entryId);
+      if (drawn) {
+        doc.stack.drawn.push(drawn);
+        drawnCard = drawn;
       }
     });
     if (drawnCard) this.emit("draw", drawnCard);
@@ -119,7 +203,8 @@ export class Stack extends Emitter {
   }
 
   private _drawMany(n: number): IToken[] {
-    if (this.size === 0) {
+    const state = this._orderingState();
+    if (!state || stackMembers(state).length === 0) {
       this.emit("stack:empty", { operation: "draw", requested: n });
       return [];
     }
@@ -127,16 +212,17 @@ export class Stack extends Emitter {
     let drawnCards: IToken[] = [];
     this.session.change(`draw ${n} cards`, (doc) => {
       if (!doc.stack) return;
-      const count = Math.min(n, doc.stack.stack.length);
-      const startIdx = doc.stack.stack.length - count;
+      const current = orderedEntriesUnion(doc.stack.stack, doc.stack.resetEntries, doc.stack.stackRanks);
+      const count = Math.min(n, current.length);
+      if (count === 0) return;
 
-      const cardsProxy = doc.stack.stack.splice(startIdx, count);
-      const cards = clone(cardsProxy);
-
+      const selected = current.slice(-count);
+      const selectedIds = selected.map(card => card._entryId!);
+      const cards = selectedIds
+        .map(id => removeStackMember(doc, id))
+        .filter((card): card is IToken => !!card);
       doc.stack.drawn.push(...cards);
-
-      drawnCards = cards;
-      drawnCards.reverse();
+      drawnCards = cards.reverse();
     });
 
     if (drawnCards.length > 0) {
@@ -167,12 +253,16 @@ export class Stack extends Emitter {
    * @returns this for chaining
    */
   shuffle(newSeed?: number): this {
+    const state = this._orderingState();
+    if (!state) return this;
     if (newSeed !== undefined) this._seed = newSeed;
     this.session.change("shuffle stack", (doc) => {
       if (!doc.stack) return;
-      const stack = clone(doc.stack.stack);
-      shuffleArray(stack, this._seed ?? undefined);
-      doc.stack.stack = stack;
+      const shuffled = orderedEntriesUnion(doc.stack.stack, doc.stack.resetEntries, doc.stack.stackRanks);
+      shuffleArray(shuffled, this._seed ?? undefined);
+      for (let i = 0; i < shuffled.length; i++) {
+        doc.stack.stackRanks![shuffled[i]._entryId!] = i;
+      }
     });
     this.emit("shuffle", { seed: this._seed });
     return this;
@@ -183,11 +273,48 @@ export class Stack extends Emitter {
    * @returns this for chaining
    */
   reset(): this {
+    const state = this._orderingState();
+    if (!state) return this;
+    const template = this._resetTemplate(state);
+    if (!template) {
+      throw new Error("Stack reset template is missing or incomplete.");
+    }
+
+    const templateIdentity = canonicalContentFingerprint(template);
+    const entries = template.map((token, ordinal) => {
+      const entry = sanitizeNominalToken(token);
+      entry._entryId = `stack-reset:${templateIdentity}:${ordinal}`;
+      return entry;
+    });
+    const ranks = Object.fromEntries(entries.map((token, index) => [token._entryId!, index]));
+    const observedOrdinaryIds = state.stack.map(token => token._entryId!).filter(Boolean);
+    const observedResetIds = Object.keys(state.resetEntries ?? {});
+
     this.session.change("reset stack", (doc) => {
       if (!doc.stack) return;
-      doc.stack.stack = this._original.map(t => sanitizeToken(t));
-      doc.stack.drawn = [];
-      doc.stack.discards = [];
+      const stackRanks = doc.stack.stackRanks!;
+      const ordinaryIndexes = observedOrdinaryIds
+        .map(id => findEntryIndex(doc.stack!.stack, id))
+        .filter(index => index >= 0)
+        .sort((a, b) => b - a);
+      for (const index of ordinaryIndexes) {
+        const [entry] = doc.stack.stack.splice(index, 1);
+        if (entry?._entryId) delete stackRanks[entry._entryId];
+      }
+      if (doc.stack.resetEntries) {
+        for (const entryId of observedResetIds) {
+          delete doc.stack.resetEntries[entryId];
+          delete stackRanks[entryId];
+        }
+      }
+      if (!doc.stack.resetEntries) doc.stack.resetEntries = {};
+      for (const entry of entries) {
+        doc.stack.resetEntries[entry._entryId!] = entry;
+        stackRanks[entry._entryId!] = ranks[entry._entryId!];
+      }
+      // Drawn/discarded history is reset granularly as well.
+      doc.stack.drawn.splice(0, doc.stack.drawn.length);
+      doc.stack.discards.splice(0, doc.stack.discards.length);
     });
     this.emit("reset");
     return this;
@@ -205,12 +332,18 @@ export class Stack extends Emitter {
     }
 
     let burned: IToken[] = [];
+    const state = this._orderingState();
+    if (!state) return burned;
     this.session.change(`burn ${n} cards`, (doc) => {
       if (!doc.stack) return;
-      const count = Math.min(n, doc.stack.stack.length);
-      const startIdx = doc.stack.stack.length - count;
-      const cardsProxy = doc.stack.stack.splice(startIdx, count);
-      const cards = clone(cardsProxy);
+      const current = orderedEntriesUnion(doc.stack.stack, doc.stack.resetEntries, doc.stack.stackRanks);
+      const count = Math.min(n, current.length);
+      if (count === 0) return;
+      const ordered = orderedEntriesUnion(doc.stack.stack, doc.stack.resetEntries, doc.stack.stackRanks);
+      const selectedIds = ordered.slice(-count).map(card => card._entryId!);
+      const cards = selectedIds
+        .map(id => removeStackMember(doc, id))
+        .filter((card): card is IToken => !!card);
       doc.stack.discards.push(...cards);
       burned = cards;
     });
@@ -228,6 +361,8 @@ export class Stack extends Emitter {
     if (!token) {
       throw new Error("Cannot discard null/undefined token");
     }
+    const state = this._orderingState();
+    if (!state) return token;
     this.session.change("discard card", (doc) => {
       if (!doc.stack) return;
       doc.stack.discards.push(sanitizeToken(token));
@@ -251,18 +386,20 @@ export class Stack extends Emitter {
       throw new Error(`Index out of bounds: ${n}`);
     }
 
+    this._orderingState();
     this.session.change("cut stack", (doc) => {
       if (!doc.stack) return;
+      const ranks = doc.stack.stackRanks!;
+      const current = orderedEntriesUnion(doc.stack.stack, doc.stack.resetEntries, ranks);
+      const top = current.slice(n);
+      const bottom = current.slice(0, n);
+      const next = [...top, ...bottom];
 
-      let stack = clone(doc.stack.stack);
-      const cutPoint = n;
-      const top = stack.splice(cutPoint, len - cutPoint);
-      const bottom = stack.splice(0, cutPoint);
-
-      // A cut always swaps the two halves at the cut point.
-      // topToBottom=true: top portion placed at bottom indices (standard cut)
-      // topToBottom=false: bottom portion placed at top indices (same result)
-      doc.stack.stack = [...top, ...bottom];
+      // A cut changes only scalar ranks.  Membership remains in the CRDT list
+      // so concurrent inserts/draws are not overwritten.
+      next.forEach((entry, rank) => {
+        ranks[entry._entryId!] = rank;
+      });
     });
     this.emit("stack:cut", { payload: { n, topToBottom } });
     return this;
@@ -289,7 +426,15 @@ export class Stack extends Emitter {
 
     this.session.change("insert card", (doc) => {
       if (!doc.stack) return;
-      doc.stack.stack.splice(index, 0, sanitizeToken(card));
+      const ranks = doc.stack.stackRanks!;
+      const current = orderedEntriesUnion(doc.stack.stack, doc.stack.resetEntries, ranks);
+      const entry = sanitizeToken(card);
+      entry._entryId = generateEntryId("stack");
+      const rank = rankForIndex(current, ranks, index);
+      // Append the membership operation.  The sidecar rank is the source of
+      // logical position and makes this safe against a concurrent shuffle.
+      doc.stack.stack.push(entry);
+      ranks[entry._entryId] = rank;
     });
     this.emit("stack:insert", { payload: { card, index } });
     return this;
@@ -310,10 +455,17 @@ export class Stack extends Emitter {
     }
 
     let removed: IToken | null = null;
+    this._orderingState();
     this.session.change("remove card at", (doc) => {
       if (!doc.stack) return;
-      const [itemProxy] = doc.stack.stack.splice(index, 1);
-      removed = clone(itemProxy);
+      const ranks = doc.stack.stackRanks!;
+      const current = orderedEntriesUnion(doc.stack.stack, doc.stack.resetEntries, ranks);
+      const entry = current[index];
+      if (!entry) return;
+      const entryId = entry._entryId!;
+      const item = removeStackMember(doc, entryId);
+      if (!item) return;
+      removed = item;
     });
     if (removed) this.emit("stack:remove", { payload: { card: removed, index } });
     // Validated index < len above, so doc.stack exists and splice returns an item.
@@ -335,12 +487,14 @@ export class Stack extends Emitter {
 
     this.session.change("swap cards", (doc) => {
       if (!doc.stack) return;
-      const stack = clone(doc.stack.stack);
-      if (i < 0 || j < 0 || i >= stack.length || j >= stack.length) return;
-      const temp = stack[i];
-      stack[i] = stack[j];
-      stack[j] = temp;
-      doc.stack.stack = stack;
+      const ranks = doc.stack.stackRanks!;
+      const current = orderedEntriesUnion(doc.stack.stack, doc.stack.resetEntries, ranks);
+      if (i < 0 || j < 0 || i >= current.length || j >= current.length) return;
+      const next = current.slice();
+      [next[i], next[j]] = [next[j], next[i]];
+      next.forEach((entry, rank) => {
+        ranks[entry._entryId!] = rank;
+      });
     });
     this.emit("stack:swap", { payload: { i, j } });
     return this;
@@ -365,12 +519,15 @@ export class Stack extends Emitter {
 
     this.session.change("reverse range", (doc) => {
       if (!doc.stack) return;
-      const stack = clone(doc.stack.stack);
+      const ranks = doc.stack.stackRanks!;
+      const stack = orderedEntriesUnion(doc.stack.stack, doc.stack.resetEntries, ranks);
       const [a, b] = i < j ? [i, j] : [j, i];
       const segment = stack.splice(a, b - a + 1);
       segment.reverse();
       stack.splice(a, 0, ...segment);
-      doc.stack.stack = stack;
+      stack.forEach((entry, rank) => {
+        ranks[entry._entryId!] = rank;
+      });
     });
     this.emit("stack:reverseRange", { payload: { i, j } });
     return this;
@@ -381,6 +538,11 @@ export class Stack extends Emitter {
    * @returns CRDT stack state
    */
   toJSON(): unknown {
-    return this.session.state.stack;
+    const state = this._orderingState();
+    if (!state) return state;
+    return {
+      ...state,
+      stack: stackMembers(state),
+    };
   }
 }

@@ -18,7 +18,7 @@
  */
 import { generateId } from "./crypto.js";
 // Define a generic handler type
-export type EventHandler = (payload: IEvent) => void;
+export type EventHandler = (payload: IEvent) => unknown;
 
 export interface IEvent {
   id?: string;
@@ -31,6 +31,7 @@ export interface IEvent {
 export class Emitter {
   // Map event names to sets of handlers
   protected _events: Record<string, Set<EventHandler>> = {};
+  private _handlingListenerError = false;
 
   constructor() { 
     this._events = {}; 
@@ -49,13 +50,18 @@ export class Emitter {
   
   once(type: string, fn: EventHandler): this {
     const wrapper: EventHandler = (evt) => {
-      fn(evt);
+      const result = fn(evt);
       this.off(type, wrapper);
+      return result;
     };
     return this.on(type, wrapper);
   }
   
   emit(type: string, payload: any = {}): boolean {
+    // Do not allow an error listener (or a failure while reporting one) to
+    // recursively generate more error events on this emitter.
+    if (type === "error" && this._handlingListenerError) return true;
+
     // Always create a structured event object
     const evt: IEvent = (payload && payload.type && payload.payload !== undefined)
       ? payload  // already an event object
@@ -66,13 +72,19 @@ export class Emitter {
           ts: Date.now()
         };
 
-    // Dispatch to type-specific listeners
-    if (this._events[type]) {
-      for (const fn of this._events[type]) this._invoke(fn, evt);
-    }
-    // Dispatch to wildcard listeners
-    if (this._events["*"]) {
-      for (const fn of this._events["*"]) this._invoke(fn, evt);
+    const isErrorEvent = type === "error";
+    if (isErrorEvent) this._handlingListenerError = true;
+    try {
+      // Dispatch to type-specific listeners
+      if (this._events[type]) {
+        for (const fn of this._events[type]) this._invoke(fn, evt);
+      }
+      // Dispatch to wildcard listeners
+      if (this._events["*"]) {
+        for (const fn of this._events["*"]) this._invoke(fn, evt);
+      }
+    } finally {
+      if (isErrorEvent) this._handlingListenerError = false;
     }
     return true;
   }
@@ -89,16 +101,49 @@ export class Emitter {
    */
   private _invoke(fn: EventHandler, evt: IEvent): void {
     try {
-      fn(evt);
+      const result = fn(evt);
+      if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+        // Observe returned thenables so rejected async listeners are routed
+        // through the same guarded path without becoming unhandled rejections.
+        void Promise.resolve(result).catch(err => this._handleListenerFailure(err, evt));
+      }
     } catch (err) {
       // Surface the listener error via the event system rather than re-throwing
       // it asynchronously (which would crash the process as an uncaught error).
       // Guard against recursion: if an "error" listener itself throws, swallow it.
-      try {
-        this.emit("error", { payload: { error: err, source: evt.type } });
-      } catch {
-        // ignore — an error listener threw while handling another error
+      this._handleListenerFailure(err, evt);
+    }
+  }
+
+  private _handleListenerFailure(error: unknown, sourceEvent: IEvent): void {
+    if (sourceEvent.type === "error") return;
+    this._reportListenerError(error, sourceEvent);
+  }
+
+  private _reportListenerError(error: unknown, sourceEvent: IEvent): void {
+    if (this._handlingListenerError) return;
+
+    const errorEvent: IEvent = {
+      id: generateId(),
+      type: "error",
+      payload: {
+        error,
+        source: sourceEvent.type,
+        event: sourceEvent,
+      },
+      ts: Date.now(),
+    };
+
+    this._handlingListenerError = true;
+    try {
+      if (this._events["error"]) {
+        for (const fn of this._events["error"]) this._invoke(fn, errorEvent);
       }
+      if (this._events["*"]) {
+        for (const fn of this._events["*"]) this._invoke(fn, errorEvent);
+      }
+    } finally {
+      this._handlingListenerError = false;
     }
   }
 }

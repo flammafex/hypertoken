@@ -445,6 +445,17 @@ await engine.dispatch('stack:shuffle');
 await engine.dispatch('game:dealHands', { cardsPerPlayer: 5 });
 ```
 
+All supplied components must be backed by the same exact Chronicle. Pass the
+session explicitly when that makes ownership clearer:
+
+```javascript
+const explicitEngine = new Engine({ session, stack: deck, space: board });
+```
+
+The Engine initializes missing Space/GameLoop state on this canonical session,
+and `engine.fork()` rebinds every child facade to its forked session before
+construction.
+
 ---
 
 ## Best Practices

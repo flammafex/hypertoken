@@ -22,6 +22,10 @@ function assert(condition: any, message: string): void {
   if (!condition) throw new Error(message);
 }
 
+function historyTypes(engine: Engine): string[] {
+  return engine.history.map((action) => action.type);
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -56,6 +60,10 @@ async function runTests(): Promise<void> {
 
     // A initializes the game with a fixed seed
     await engineA.dispatch("cuttle:init", { seed: 12345, variant: "classic" });
+    assert(
+      JSON.stringify(historyTypes(engineA)) === JSON.stringify(["cuttle:init"]),
+      `init history should contain only cuttle:init, got ${JSON.stringify(historyTypes(engineA))}`,
+    );
 
     const gameA = getGameInstance(engineA);
     const stateA = gameA!.getState();
@@ -71,6 +79,7 @@ async function runTests(): Promise<void> {
     // B should have received the game state
     const gameB = getGameInstance(engineB);
     assert(gameB !== null, "B should have a CuttleGame instance after sync");
+    assert(engineB.history.length === 0, "remote init sync must not add receiver history");
 
     const stateB = gameB!.getState();
     console.log(`    B: deck=${stateB.deck.length}, p0 hand=${stateB.players[0].hand.length}, p1 hand=${stateB.players[1].hand.length}`);
@@ -117,6 +126,15 @@ async function runTests(): Promise<void> {
     });
 
     await sleep(1500);
+
+    assert(
+      JSON.stringify(historyTypes(engineB)) === JSON.stringify(["cuttle:action"]),
+      `move history should contain only the outer cuttle action, got ${JSON.stringify(historyTypes(engineB))}`,
+    );
+    assert(
+      JSON.stringify(historyTypes(engineA)) === JSON.stringify(["cuttle:init"]),
+      `remote move sync must not add receiver history, got ${JSON.stringify(historyTypes(engineA))}`,
+    );
 
     // A should see the updated state
     const gameA = getGameInstance(engineA);

@@ -22,7 +22,7 @@ import { Stack } from "../core/Stack.js";
 import { Space } from "../core/Space.js";
 import { Source } from "../core/Source.js";
 import { Action } from "./Action.js";
-import { ActionRegistry } from "./actions.js";
+import { ActionExecutionContext, ActionRegistry } from "./actions.js";
 import { IActionPayload } from "../core/types.js";
 import { Chronicle } from "../core/Chronicle.js";
 import type { IChronicle } from '../core/IChronicle.js';
@@ -35,6 +35,15 @@ import type { MessageCodec, CodecConfig } from "../network/MessageCodec.js";
 import type { ReconnectConfig } from "../network/PeerConnection.js";
 import { HistoryManager } from "./HistoryManager.js";
 import { NetworkManager } from "./NetworkManager.js";
+import {
+  assertSourceOrdering,
+  assertSpaceOrdering,
+  assertStackOrdering,
+  canonicalContentFingerprint,
+  deterministicLegacyId,
+  ORDERING_VERSION,
+  OrderingCorruptionError,
+} from "../core/order.js";
 
 /**
  * Minimal profiler contract consumed by the Engine.
@@ -57,6 +66,8 @@ export interface EngineNetworkOptions {
 }
 
 export interface EngineOptions {
+  /** Canonical CRDT session for every supplied and constructed component. */
+  session?: IChronicle;
   stack?: Stack | null;
   space?: Space | null;
   source?: Source | null;
@@ -69,6 +80,15 @@ export interface EngineOptions {
    * structurally compatible profiler to collect per-action timing.
    */
   profiler?: IActionProfiler | null;
+}
+
+export interface LegacySourceBinding {
+  stackId: string;
+  stack: Stack;
+}
+
+export interface LegacyContainerMigrationOptions {
+  sourceBindings?: readonly LegacySourceBinding[];
 }
 
 export type DispatchErrorCode =
@@ -85,6 +105,7 @@ export interface DispatchFailure {
   error: {
     code: DispatchErrorCode;
     message: string;
+    stateMayHaveChanged: boolean;
   };
 }
 
@@ -93,13 +114,295 @@ export type DispatchOutcome<T = unknown> = DispatchSuccess<T> | DispatchFailure;
 export class DispatchError extends Error {
   readonly code: DispatchErrorCode;
   readonly actionId: string;
+  stateMayHaveChanged: boolean;
 
-  constructor(code: DispatchErrorCode, message: string, actionId: string, cause?: unknown) {
+  constructor(
+    code: DispatchErrorCode,
+    message: string,
+    actionId: string,
+    cause?: unknown,
+    stateMayHaveChanged = false,
+  ) {
     super(message, cause === undefined ? undefined : { cause });
     this.name = "DispatchError";
     this.code = code;
     this.actionId = actionId;
+    this.stateMayHaveChanged = stateMayHaveChanged;
   }
+}
+
+type AnyRecord = Record<string, any>;
+
+interface StackMigrationPlan {
+  entries: any[];
+  ranks: Record<string, number>;
+}
+
+interface SpaceMigrationPlan {
+  zones: Record<string, any[]>;
+  ranks: Record<string, Record<string, number>>;
+}
+
+interface SourceMigrationPlan {
+  stackIds: string[];
+  entries: any[];
+  ranks: Record<string, number>;
+  bindings: LegacySourceBinding[];
+}
+
+interface ContainerMigrationPlan {
+  stack?: StackMigrationPlan;
+  space?: SpaceMigrationPlan;
+  source?: SourceMigrationPlan;
+}
+
+function materialize<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+function resolveCanonicalSession(
+  explicitSession: IChronicle | undefined,
+  stack: Stack | null,
+  space: Space | null,
+  source: Source | null,
+): IChronicle {
+  // Preserve the documented precedence: explicit session, then the first
+  // supplied component in Stack/Space/Source order, then a fresh Chronicle.
+  const canonical = explicitSession ?? stack?.session ?? space?.session ?? source?.session ?? new Chronicle();
+  const supplied = [stack, space, source].filter((component): component is Stack | Space | Source => component !== null);
+  for (const component of supplied) {
+    if (component.session !== canonical) {
+      throw new Error("Engine components must share the exact same session.");
+    }
+  }
+  return canonical;
+}
+
+function isLegacyOrderingVersion(value: unknown): boolean {
+  return value === undefined || value === null;
+}
+
+function assertMigrationVersion(value: unknown, container: string): void {
+  if (isLegacyOrderingVersion(value)) return;
+  if (value !== ORDERING_VERSION) {
+    throw new OrderingCorruptionError(`${container} ordering version must be ${ORDERING_VERSION}.`);
+  }
+}
+
+function planLegacyStack(raw: AnyRecord): StackMigrationPlan {
+  if (!Array.isArray(raw.stack)) {
+    throw new OrderingCorruptionError("Legacy Stack membership is not a list.");
+  }
+
+  const occurrences = new Map<string, number>();
+  const ids = new Set<string>();
+  const entries = materialize(raw.stack) as any[];
+  const ranks: Record<string, number> = {};
+  for (let index = 0; index < entries.length; index++) {
+    const fingerprint = canonicalContentFingerprint(entries[index]);
+    const occurrence = occurrences.get(fingerprint) ?? 0;
+    occurrences.set(fingerprint, occurrence + 1);
+    const entryId = deterministicLegacyId("stack-entry", fingerprint, occurrence);
+    if (ids.has(entryId)) {
+      throw new OrderingCorruptionError("Legacy Stack identity collision.");
+    }
+    ids.add(entryId);
+    entries[index]._entryId = entryId;
+    ranks[entryId] = index;
+  }
+  return { entries, ranks };
+}
+
+function planLegacySpace(raw: AnyRecord): SpaceMigrationPlan {
+  if (!raw.zones || typeof raw.zones !== "object") {
+    throw new OrderingCorruptionError("Legacy Space zones are missing.");
+  }
+
+  const zones: Record<string, any[]> = {};
+  const ranks: Record<string, Record<string, number>> = {};
+  for (const zoneName of Object.keys(raw.zones)) {
+    const zoneValue = raw.zones[zoneName];
+    if (zoneName.startsWith("_lock:")) {
+      zones[zoneName] = zoneValue;
+      continue;
+    }
+    if (!Array.isArray(zoneValue)) {
+      throw new OrderingCorruptionError(`Legacy Space zone ${zoneName} is not a list.`);
+    }
+    const entries = materialize(zoneValue) as any[];
+    const occurrences = new Map<string, number>();
+    const seen = new Set<string>();
+    const zoneRanks: Record<string, number> = {};
+    for (let index = 0; index < entries.length; index++) {
+      const originalId = typeof entries[index].id === "string" ? entries[index].id : "";
+      const fingerprintValue = { ...entries[index] };
+      delete fingerprintValue.id;
+      const fingerprint = canonicalContentFingerprint(fingerprintValue);
+      const occurrence = occurrences.get(fingerprint) ?? 0;
+      occurrences.set(fingerprint, occurrence + 1);
+      const placementId = originalId && !seen.has(originalId)
+        ? originalId
+        : deterministicLegacyId(`space-${zoneName}`, fingerprint, occurrence);
+      if (seen.has(placementId)) {
+        throw new OrderingCorruptionError(`Legacy Space identity collision in zone ${zoneName}.`);
+      }
+      seen.add(placementId);
+      entries[index].id = placementId;
+      zoneRanks[placementId] = index;
+    }
+    zones[zoneName] = entries;
+    ranks[zoneName] = zoneRanks;
+  }
+  return { zones, ranks };
+}
+
+function validateBindings(
+  source: AnyRecord,
+  bindings: readonly LegacySourceBinding[] | undefined,
+): LegacySourceBinding[] {
+  if (!bindings) {
+    throw new OrderingCorruptionError("Legacy Source migration requires complete sourceBindings.");
+  }
+  if (!Array.isArray(source.stackIds) || bindings.length !== source.stackIds.length) {
+    throw new OrderingCorruptionError("Legacy Source bindings do not match persisted stack IDs.");
+  }
+
+  const persisted = new Set<string>();
+  for (const stackId of source.stackIds) {
+    if (typeof stackId !== "string" || stackId.length === 0 || persisted.has(stackId)) {
+      throw new OrderingCorruptionError("Legacy Source stack IDs are missing or colliding.");
+    }
+    persisted.add(stackId);
+  }
+  const seenStackIds = new Set<string>();
+  const seenStacks = new Set<Stack>();
+  for (const binding of bindings) {
+    if (!binding || typeof binding.stackId !== "string" || !persisted.has(binding.stackId) ||
+        seenStackIds.has(binding.stackId) || !binding.stack) {
+      throw new OrderingCorruptionError("Legacy Source contains an invalid or incomplete stack binding.");
+    }
+    if (seenStacks.has(binding.stack)) {
+      throw new OrderingCorruptionError("Legacy Source stack bindings contain a duplicate Stack facade.");
+    }
+    seenStackIds.add(binding.stackId);
+    seenStacks.add(binding.stack);
+  }
+  if (seenStackIds.size !== persisted.size) {
+    throw new OrderingCorruptionError("Legacy Source bindings do not cover every persisted stack ID.");
+  }
+  const byId = new Map(bindings.map(binding => [binding.stackId, binding]));
+  return source.stackIds.map(stackId => byId.get(stackId)!);
+}
+
+function planLegacySource(
+  raw: AnyRecord,
+  bindings: readonly LegacySourceBinding[] | undefined,
+): SourceMigrationPlan {
+  if (!Array.isArray(raw.tokens)) {
+    throw new OrderingCorruptionError("Legacy Source tokens are not a list.");
+  }
+  const orderedBindings = validateBindings(raw, bindings);
+  const candidates = new Map<string, Array<{ stackId: string }>>();
+
+  for (const binding of orderedBindings) {
+    const stackState = binding.stack.session.state.stack as any;
+    if (!stackState || !Array.isArray(stackState.stack)) {
+      throw new OrderingCorruptionError(`Legacy Source binding ${binding.stackId} has no Stack membership.`);
+    }
+    assertMigrationVersion(stackState.orderingVersion, "Bound Stack");
+    if (stackState.orderingVersion === ORDERING_VERSION) assertStackOrdering(stackState);
+    for (const token of materialize(stackState.stack) as any[]) {
+      const fingerprint = canonicalContentFingerprint(token);
+      const list = candidates.get(fingerprint) ?? [];
+      list.push({ stackId: binding.stackId });
+      candidates.set(fingerprint, list);
+    }
+  }
+
+  const sourceFingerprintCounts = new Map<string, number>();
+  for (const token of materialize(raw.tokens) as any[]) {
+    const fingerprint = canonicalContentFingerprint(token);
+    sourceFingerprintCounts.set(fingerprint, (sourceFingerprintCounts.get(fingerprint) ?? 0) + 1);
+  }
+  // Candidate-only fingerprints are valid: those entries may have already
+  // been drawn or burned from the legacy Source. Only active source entries
+  // need a candidate, and active occurrences may never exceed candidates.
+  for (const fingerprint of sourceFingerprintCounts.keys()) {
+    const candidateCount = candidates.get(fingerprint)?.length ?? 0;
+    const sourceCount = sourceFingerprintCounts.get(fingerprint) ?? 0;
+    if (sourceCount > candidateCount) {
+      throw new OrderingCorruptionError(
+        `Legacy Source fingerprint ${fingerprint} has an inconsistent candidate count.`,
+      );
+    }
+  }
+
+  const sourceOccurrences = new Map<string, number>();
+  const stackOccurrences = new Map<string, number>();
+  const entries = materialize(raw.tokens) as any[];
+  const ranks: Record<string, number> = {};
+  const entryIds = new Set<string>();
+  for (let index = 0; index < entries.length; index++) {
+    const fingerprint = canonicalContentFingerprint(entries[index]);
+    const occurrence = sourceOccurrences.get(fingerprint) ?? 0;
+    sourceOccurrences.set(fingerprint, occurrence + 1);
+    const candidate = candidates.get(fingerprint)?.[occurrence];
+    if (!candidate) {
+      throw new OrderingCorruptionError(
+        `Legacy Source token ${fingerprint} is unmatched or has an inconsistent candidate count.`,
+      );
+    }
+    const stackOccurrenceKey = `${candidate.stackId}\u0000${fingerprint}`;
+    const stackOccurrence = stackOccurrences.get(stackOccurrenceKey) ?? 0;
+    stackOccurrences.set(stackOccurrenceKey, stackOccurrence + 1);
+    const entryId = deterministicLegacyId(`source-entry-${candidate.stackId}`, fingerprint, stackOccurrence);
+    if (entryIds.has(entryId)) throw new OrderingCorruptionError("Legacy Source entry identity collision.");
+    entryIds.add(entryId);
+    entries[index]._entryId = entryId;
+    entries[index]._sourceStackId = candidate.stackId;
+    ranks[entryId] = index;
+  }
+
+  return {
+    stackIds: materialize(raw.stackIds),
+    entries,
+    ranks,
+    bindings: orderedBindings,
+  };
+}
+
+function buildContainerMigrationPlan(
+  state: AnyRecord,
+  options: LegacyContainerMigrationOptions | undefined,
+): ContainerMigrationPlan {
+  const plan: ContainerMigrationPlan = {};
+  if (state.stack) {
+    assertMigrationVersion(state.stack.orderingVersion, "Stack");
+    if (isLegacyOrderingVersion(state.stack.orderingVersion)) plan.stack = planLegacyStack(state.stack);
+    else assertStackOrdering(state.stack);
+  }
+  if (!state.zones && state.zoneOrderingVersion === undefined) {
+    plan.space = { zones: {}, ranks: {} };
+  } else if (state.zones || state.zoneOrderingVersion !== undefined) {
+    assertMigrationVersion(state.zoneOrderingVersion, "Space");
+    if (isLegacyOrderingVersion(state.zoneOrderingVersion)) {
+      plan.space = { zones: {}, ranks: {} };
+      if (state.zones) plan.space = planLegacySpace(state);
+    }
+    else if (!state.zones && !state.zoneRanks && state.zoneOrderingVersion === ORDERING_VERSION) {
+      plan.space = { zones: {}, ranks: {} };
+    }
+    else assertSpaceOrdering(state);
+  }
+  if (state.source) {
+    assertMigrationVersion(state.source.orderingVersion, "Source");
+    if (isLegacyOrderingVersion(state.source.orderingVersion)) {
+      plan.source = planLegacySource(state.source, options?.sourceBindings);
+    } else {
+      assertSourceOrdering(state.source);
+    }
+  }
+  return plan;
 }
 
 export class Engine extends Emitter {
@@ -121,12 +424,21 @@ export class Engine extends Emitter {
   private _networkOptions: EngineNetworkOptions;
   private _profiler: IActionProfiler | null;
   private _policyDepth = 0;
+  private _postCommitReported = new WeakSet<object>();
+  private _activeDispatchActions = new WeakSet<object>();
+  private _suppressStateRelay = false;
   private static readonly MAX_POLICY_DEPTH = 10;
 
-  constructor({ stack = null, space = null, source = null, autoConnect, useWebRTC = false, networkOptions = {}, profiler = null }: EngineOptions = {}) {
+  constructor({ session: explicitSession, stack = null, space = null, source = null, autoConnect, useWebRTC = false, networkOptions = {}, profiler = null }: EngineOptions = {}) {
     super();
 
-    this.session = new Chronicle();
+    const canonicalSession = resolveCanonicalSession(explicitSession, stack, space, source);
+    this.session = canonicalSession;
+
+    // Emitter isolates listener failures. This hook turns a committed
+    // engine:action listener failure into one post-commit engine:error event.
+    this.on("error", (evt: any) => this._handleEmitterError(evt));
+
     this.space = space ?? new Space(this.session as Chronicle, "main-space");
     this.stack = stack;
     this.source = source;
@@ -141,7 +453,9 @@ export class Engine extends Emitter {
     this.net = new NetworkManager();
 
     this.loop = new GameLoop(this);
-    this.session.on("state:changed", (e: any) => this.emit("state:updated", e));
+    this.session.on("state:changed", (e: any) => {
+      if (!this._suppressStateRelay) this.emit("state:updated", e);
+    });
 
     if (autoConnect) {
       this.connect(autoConnect);
@@ -233,37 +547,56 @@ export class Engine extends Emitter {
         error: {
           code: dispatchError.code,
           message: dispatchError.message,
+          stateMayHaveChanged: dispatchError.stateMayHaveChanged,
         },
       };
     }
   }
 
   private _dispatchAction(action: Action): Promise<any> {
-    const { type, payload } = action;
-    if (this.debug) console.log("🧩 dispatch:", type, payload);
+    if (this.debug) console.log("🧩 dispatch:", action.type, action.payload);
 
     // Only snapshot at checkpoint intervals (fixes O(n²) memory + CPU)
     const snapshot = this.historyManager.shouldCheckpoint()
       ? this.session.saveToBase64()
       : null;
+    const stateBefore = this.session.state;
+    const context = this._createActionExecutionContext();
+    this._activeDispatchActions.add(action);
 
-    const result = this.apply(action);
-    if (this._isPromiseLike(result)) {
-      return Promise.resolve(result).then(resolved => this._recordSuccessfulAction(action, snapshot, resolved));
+    let result: unknown;
+    try {
+      // Keep the public hook overridable for existing Engine subclasses. The
+      // base implementation receives the outer context and the internal
+      // mutate path remains lifecycle-free.
+      result = this.apply(action, context);
+    } catch (err) {
+      this._activeDispatchActions.delete(action);
+      return Promise.reject(this._handleDispatchFailure(action, err, stateBefore));
     }
 
+    if (this._isPromiseLike(result)) {
+      return Promise.resolve(result).then(
+        resolved => {
+          this._activeDispatchActions.delete(action);
+          return this._recordSuccessfulAction(action, snapshot, resolved);
+        },
+        err => {
+          this._activeDispatchActions.delete(action);
+          return Promise.reject(this._handleDispatchFailure(action, err, stateBefore));
+        },
+      );
+    }
+
+    this._activeDispatchActions.delete(action);
     return Promise.resolve(this._recordSuccessfulAction(action, snapshot, result));
   }
 
   private _recordSuccessfulAction(action: Action, snapshot: string | null, result: unknown): unknown {
     this.historyManager.recordAction(action, snapshot);
-    try {
-      this.emit("engine:action", { payload: action });
-    } catch (err) {
-      // The handler has completed and history is committed. Listener failures
-      // are post-commit errors and must not change the dispatch outcome.
-      this._reportPostCommitError(action, "engine:action", err);
-    }
+    // Emitter isolates listener failures. Engine's error listener maps a
+    // committed engine:action failure to post-commit engine:error reporting.
+    this.emit("engine:action", { payload: action });
 
     for (const [, policy] of this._policies) {
       // Re-entry guard: a policy's effect may dispatch actions, which re-enter
@@ -289,37 +622,73 @@ export class Engine extends Emitter {
     return result;
   }
 
-  apply(action: Action): any {
-    const fn = ActionRegistry[action.type];
-    if (fn) {
-      try {
-        // Hot path: when no profiler is configured, call the handler directly
-        // without allocating a closure. Only wrap when profiling is active.
-        const profiler = this._profiler;
-        const result = profiler
-          ? profiler.record(action.type, () => fn(this, action.payload))
-          : fn(this, action.payload);
-        if (this._isPromiseLike(result)) {
-          return Promise.resolve(result).then(
-            resolved => {
-              action.result = resolved;
-              return resolved;
-            },
-            err => {
-              this.emit("engine:error", { payload: { action, err } });
-              throw new DispatchError("ACTION_HANDLER_ERROR", this._errorMessage(err), action.id, err);
-            },
-          );
-        }
-        action.result = result;
-        return result;
-      } catch (err) {
-        this.emit("engine:error", { payload: { action, err } });
-        throw new DispatchError("ACTION_HANDLER_ERROR", this._errorMessage(err), action.id, err);
+  apply(action: Action, executionContext?: ActionExecutionContext): any {
+    try {
+      const result = this._applyAction(action, executionContext ?? this._createActionExecutionContext());
+      if (this._isPromiseLike(result)) {
+        return Promise.resolve(result).catch(err => {
+          if (!this._activeDispatchActions.has(action)) {
+            this.emit("engine:error", {
+              payload: { action, err: (err as any)?.cause ?? err },
+            });
+          }
+          throw err;
+        });
       }
-    } else {
-      this.emit("engine:error", { payload: { action, msg: "Unknown action" } });
+      return result;
+    } catch (err) {
+      if (!this._activeDispatchActions.has(action)) {
+        this.emit("engine:error", {
+          payload: { action, err: (err as any)?.cause ?? err },
+        });
+      }
+      throw err;
+    }
+  }
+
+  private _createActionExecutionContext(): ActionExecutionContext {
+    let context!: ActionExecutionContext;
+    context = Object.freeze({
+      mutate: (type: string, payload: IActionPayload = {}) => this._applyHandler(type, payload, context),
+    });
+    return context;
+  }
+
+  /** Invoke a registry handler without creating a nested public lifecycle. */
+  private _applyHandler(type: string, payload: IActionPayload, context: ActionExecutionContext): unknown {
+    const fn = ActionRegistry[type];
+    if (!fn) throw new Error(`Unknown action: ${type}`);
+
+    // Profile internal mutations as well as the outer action, while keeping
+    // history/checkpoint/event/policy ownership with the outer dispatch.
+    const profiler = this._profiler;
+    return profiler
+      ? profiler.record(type, () => fn(this, payload, context))
+      : fn(this, payload, context);
+  }
+
+  private _applyAction(action: Action, context: ActionExecutionContext): unknown {
+    if (!ActionRegistry[action.type]) {
       throw new DispatchError("UNKNOWN_ACTION", `Unknown action: ${action.type}`, action.id);
+    }
+
+    try {
+      const result = this._applyHandler(action.type, action.payload, context);
+      if (this._isPromiseLike(result)) {
+        return Promise.resolve(result).then(
+          resolved => {
+            action.result = resolved;
+            return resolved;
+          },
+          err => {
+            throw new DispatchError("ACTION_HANDLER_ERROR", this._errorMessage(err), action.id, err);
+          },
+        );
+      }
+      action.result = result;
+      return result;
+    } catch (err) {
+      throw new DispatchError("ACTION_HANDLER_ERROR", this._errorMessage(err), action.id, err);
     }
   }
 
@@ -331,6 +700,48 @@ export class Engine extends Emitter {
 
   private _errorMessage(err: unknown): string {
     return err instanceof Error ? err.message : String(err);
+  }
+
+  private _handleDispatchFailure(action: Action, err: unknown, stateBefore: unknown): never {
+    const stateMayHaveChanged = this.session.state !== stateBefore;
+    const dispatchError = err instanceof DispatchError
+      ? err
+      : new DispatchError("ACTION_HANDLER_ERROR", this._errorMessage(err), action.id, err);
+    dispatchError.stateMayHaveChanged = stateMayHaveChanged;
+
+    if (stateMayHaveChanged) {
+      // The failed handler may have committed a partial CRDT transaction. Do
+      // not roll it back and do not discard successful history; only snapshots
+      // that predate the unknown state must be invalidated.
+      this.historyManager.invalidateCheckpoints();
+    }
+
+    const cause = err instanceof DispatchError ? ((err as any).cause ?? err) : err;
+    this.emit("engine:error", {
+      payload: {
+        action,
+        err: cause,
+        ...(dispatchError.code === "UNKNOWN_ACTION" ? { msg: "Unknown action" } : {}),
+        stateMayHaveChanged,
+      },
+    });
+    this.emit("engine:dispatchFailed", {
+      payload: { action, error: dispatchError, stateMayHaveChanged },
+    });
+
+    throw dispatchError;
+  }
+
+  private _handleEmitterError(evt: any): void {
+    const details = evt?.payload;
+    if (details?.source !== "engine:action") return;
+
+    const actionEvent = details.event;
+    const action = actionEvent?.payload?.payload ?? actionEvent?.payload;
+    if (!(action instanceof Action) || this._postCommitReported.has(action)) return;
+
+    this._postCommitReported.add(action);
+    this._reportPostCommitError(action, "engine:action", details.error);
   }
 
   private _reportPostCommitError(action: Action, phase: string, err: unknown, policy?: unknown): void {
@@ -367,13 +778,53 @@ export class Engine extends Emitter {
   toJSON(): IEngineSnapshot { return this.snapshot(); }
 
   restore(snapshot: IEngineSnapshot): this {
+    this._assertDocumentLoadAllowed("restore");
     if (!snapshot) return this;
     if (snapshot.crdt) {
-      this.session.loadFromBase64(snapshot.crdt);
+      this._loadAndRehydrate(snapshot.crdt, false);
+    } else {
+      this._rehydrateFacades();
     }
-    this.history = snapshot.history ?? [];
+    this.historyManager.restoreHistory(snapshot.history ?? []);
+    if (snapshot.crdt) this._emitLoadedStateUpdated();
     this.emit("engine:restored", { payload: { history: this.historyManager.history.length } });
     return this;
+  }
+
+  private _assertDocumentLoadAllowed(operation: string): void {
+    if (this.network !== undefined || this.sync !== undefined) {
+      throw new Error(`Cannot ${operation} while network or sync is attached; disconnect first.`);
+    }
+  }
+
+  /** Rebind all document-backed facades without writing initialization state. */
+  private _rehydrateFacades(): void {
+    const session = this.session as Chronicle;
+    const spaceName = this.space?.name ?? "main-space";
+    const state = session.state as any;
+
+    this.space = Space.fromDocument(session, spaceName);
+    this.stack = state.stack ? Stack.fromDocument(session) : null;
+    this.source = state.source ? Source.fromDocument(session) : null;
+  }
+
+  private _loadAndRehydrate(data: string, emitStateUpdated = true): void {
+    this._suppressStateRelay = true;
+    try {
+      this.session.loadFromBase64(data);
+    } finally {
+      this._suppressStateRelay = false;
+    }
+    this._rehydrateFacades();
+    if (emitStateUpdated) this._emitLoadedStateUpdated();
+  }
+
+  private _emitLoadedStateUpdated(): void {
+    this.emit("state:updated", {
+      type: "state:updated",
+      payload: { doc: this.session.state, source: "load" },
+      ts: Date.now(),
+    });
   }
 
   // ── Compaction / Fork / Merge ──────────────────────────────────────────────
@@ -385,13 +836,60 @@ export class Engine extends Emitter {
    *
    * Important: After compaction, the document cannot merge with pre-compaction
    * documents. All peers must compact at the same point (epoch boundary).
+   * Compaction is rejected while network or sync is attached; disconnect first.
    * Use this at game-phase boundaries or when document size becomes problematic.
    */
   compact(): void {
+    if (this.network !== undefined || this.sync !== undefined) {
+      throw new Error("Cannot compact while network or sync is attached; disconnect first.");
+    }
+
     this.session.newEpoch();
     // Clear history — old snapshots are invalid after compaction
     this.historyManager.clear();
     this.emit("engine:compacted", {});
+  }
+
+  /**
+   * Convert pre-sidecar Stack, Space, and Source state in one atomic change.
+   *
+   * Legacy Source state cannot be inferred safely from nominal token IDs. Its
+   * persisted stack IDs must therefore be paired explicitly with their Stack
+   * facades. All validation and deterministic identity assignment happens
+   * before the Chronicle transaction; the Source facade is rebound only after
+   * that transaction succeeds.
+   */
+  migrateLegacyContainers(options?: LegacyContainerMigrationOptions): void {
+    if (this.network !== undefined || this.sync !== undefined) {
+      throw new Error("Cannot migrate legacy containers while network or sync is attached; disconnect first.");
+    }
+
+    const state = this.session.state as any;
+    const plan = buildContainerMigrationPlan(state, options);
+
+    this.session.change("migrate legacy containers", (doc) => {
+      const target = doc as any;
+      if (plan.stack && target.stack) {
+        target.stack.stack = plan.stack.entries;
+        target.stack.stackRanks = plan.stack.ranks;
+        target.stack.orderingVersion = ORDERING_VERSION;
+      }
+      if (plan.space) {
+        target.zones = plan.space.zones;
+        target.zoneRanks = plan.space.ranks;
+        target.zoneOrderingVersion = ORDERING_VERSION;
+      }
+      if (plan.source && target.source) {
+        target.source.stackIds = plan.source.stackIds;
+        target.source.tokens = plan.source.entries;
+        target.source.tokenRanks = plan.source.ranks;
+        target.source.orderingVersion = ORDERING_VERSION;
+      }
+    });
+
+    if (plan.source && this.source) {
+      this.source._rebindStackBindings(plan.source.bindings);
+    }
   }
 
   /**
@@ -406,26 +904,18 @@ export class Engine extends Emitter {
    */
   fork(): Engine {
     const forkedSession = this.session.fork();
-    const forkedEngine = new Engine(); // fork uses TS path
-    forkedEngine.session = forkedSession as any;
-    forkedEngine.space = new Space(forkedSession as any, "main-space");
-    // Reconstruct Stack/Source bound to the forked session (autoInit: false so
-    // the forked session's existing stack/source state is preserved rather than
-    // overwritten). Aliasing this.stack/this.source would bind them to the
-    // ORIGINAL session, breaking fork isolation in both directions.
-    const forkedStackState = (forkedSession.state as any)?.stack;
-    if (forkedStackState) {
-      forkedEngine.stack = new Stack(forkedSession as any, [], { autoInit: false });
-    }
-    const forkedSourceState = (forkedSession.state as any)?.source;
-    if (forkedSourceState) {
-      forkedEngine.source = new Source(forkedSession as any, [], { autoInit: false });
-    }
-    // Re-attach the state:changed → state:updated relay to the forked session.
-    // The constructor's relay is bound to the throwaway Chronicle created in
-    // new Engine(), not to forkedSession.
-    forkedSession.on("state:changed", (e: any) => forkedEngine.emit("state:updated", e));
-    return forkedEngine;
+    const forkedChronicle = forkedSession as Chronicle;
+    // Bind no-write facades before construction so the constructor validates
+    // one canonical session and installs exactly one state relay on it.
+    return new Engine({
+      session: forkedSession,
+      stack: this.stack ? Stack.fromDocument(forkedChronicle) : null,
+      space: Space.fromDocument(forkedChronicle, this.space?.name ?? "main-space"),
+      source: this.source ? Source.fromDocument(forkedChronicle) : null,
+      useWebRTC: this._useWebRTC,
+      networkOptions: this._networkOptions,
+      profiler: this._profiler,
+    });
   }
 
   /**
@@ -474,10 +964,20 @@ export class Engine extends Emitter {
    * @returns true if a save was found and loaded, false if no save exists
    */
   async resume(name: string = 'autosave'): Promise<boolean> {
+    this._assertDocumentLoadAllowed("resume");
     if (!this._storageAdapter) throw new Error('No storage adapter attached. Call engine.useStorage(adapter) first.');
     const saved = await this._storageAdapter.load(name);
+    // A connection may have been attached while storage was awaiting I/O.
+    this._assertDocumentLoadAllowed("resume");
     if (!saved) return false;
-    this.session.loadFromBase64(saved.data);
+    // Keep the guard immediately adjacent to document application and facade
+    // rehydration so a loaded document is never applied to a live sync.
+    this._assertDocumentLoadAllowed("resume");
+    this._loadAndRehydrate(saved.data, false);
+    // A resumed document has no relationship to the current action log or
+    // checkpoint snapshots. Keep the loaded state, but discard stale history.
+    this.historyManager.clear();
+    this._emitLoadedStateUpdated();
     this.emit('engine:restored', { payload: { name, timestamp: saved.metadata.timestamp } });
     return true;
   }

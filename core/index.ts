@@ -21,4 +21,5 @@ export { Chronicle as Chronicle } from "./Chronicle.js";
 export { Emitter } from "./events.js";
 export { mulberry32, shuffleArray } from "./random.js";
 export { parseTokenSetObject } from "./loaders/tokenSetLoader.js";
+export { loadTokenSetJSON } from "./loaders/tokenSetLoader.js";
 export { Engine } from "../engine/Engine.js";

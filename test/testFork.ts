@@ -67,19 +67,26 @@ function makeEngine(): Engine {
 
 console.log("\n🧪 Testing Engine.fork()\n");
 
-test("fork reconstructs stack/source bound to the forked session", () => {
+async function runTests(): Promise<void> {
+await test("fork reconstructs stack/source bound to the forked session", () => {
   const engine = makeEngine();
+  const parentBeforeFork = engine.session.saveToBase64();
   const fork = engine.fork();
 
+  assert(engine.session.saveToBase64() === parentBeforeFork, "fork construction must not mutate the parent document");
+  assert(fork.session.saveToBase64() === parentBeforeFork, "fork construction must not write its cloned document");
   assert(fork.stack !== null, "fork should have a stack");
   assert(fork.source !== null, "fork should have a source");
   assert(fork.stack!.session !== engine.stack!.session, "fork stack must be bound to a different session than the parent");
+  assert(fork.stack!.session === fork.session, "fork stack must use the fork Engine session");
+  assert(fork.space.session === fork.session, "fork space must use the fork Engine session");
   assert(fork.source!.session !== engine.source!.session, "fork source must be bound to a different session than the parent");
+  assert(fork.source!.session === fork.session, "fork source must use the fork Engine session");
   assert(fork.stack!.size === engine.stack!.size, "fork stack should start with the same contents as the parent");
   assert(fork.source!.tokens.length === engine.source!.tokens.length, "fork source should start with the same contents as the parent");
 });
 
-test("mutating the fork's stack does not affect the parent", () => {
+await test("mutating the fork's stack does not affect the parent", () => {
   const engine = makeEngine();
   const fork = engine.fork();
 
@@ -91,7 +98,7 @@ test("mutating the fork's stack does not affect the parent", () => {
   assert(engine.stack!.size === parentSizeBefore, "parent stack size must be unchanged by fork mutation");
 });
 
-test("mutating the fork's source does not affect the parent", () => {
+await test("mutating the fork's source does not affect the parent", () => {
   const engine = makeEngine();
   const fork = engine.fork();
 
@@ -102,7 +109,59 @@ test("mutating the fork's source does not affect the parent", () => {
   assert(engine.source!.tokens.length === parentTokensBefore, "parent source must be unchanged by fork mutation");
 });
 
-test("fork emits state:updated when its session changes", () => {
+await test("fork facades preserve document-owned reset templates", () => {
+  const engine = makeEngine();
+  engine.stack!.draw(2);
+  engine.source!.draw(2);
+  const fork = engine.fork();
+
+  fork.stack!.reset();
+  fork.source!.reset();
+
+  assert(fork.stack!.tokens.length === 5, "fork Stack reset should use its persisted template");
+  assert(fork.source!.tokens.length === 5, "fork Source reset should use its persisted templates");
+  assert(engine.stack!.tokens.length === 3, "fork Stack reset must not affect parent");
+  assert(engine.source!.tokens.length === 3, "fork Source reset must not affect parent");
+});
+
+await test("fork Source accepts persisted stackId removal immediately", async () => {
+  const engine = makeEngine();
+  const fork = engine.fork();
+  const stackId = fork.source!.inspect().stackIds[0];
+
+  await fork.dispatch("source:removeStack", { stackId });
+  assert(fork.source!.inspect().stacks === 0, "fork Source should remove by persisted stackId");
+  assert(engine.source!.inspect().stacks === 1, "fork removal must not affect the parent Source");
+});
+
+await test("concurrent Stack and Source resets merge without duplicate membership", () => {
+  const engine = makeEngine();
+  engine.stack!.draw(2);
+  engine.source!.draw(2);
+
+  const left = engine.session.fork();
+  const right = engine.session.fork();
+  Stack.fromDocument(left as any).reset();
+  Stack.fromDocument(right as any).reset();
+  Source.fromDocument(left as any).reset();
+  Source.fromDocument(right as any).reset();
+
+  engine.session.merge(left);
+  engine.session.merge(right);
+  const stackState = engine.session.state.stack! as any;
+  const sourceState = engine.session.state.source! as any;
+  const stackIds = engine.stack!.tokens.map(entry => entry._entryId!);
+  const sourceIds = engine.source!.tokens.map(entry => entry._entryId!);
+
+  assert(stackIds.length === 5 && new Set(stackIds).size === 5, "concurrent Stack resets should produce one full membership");
+  assert(stackIds.every(id => typeof stackState.stackRanks[id] === "number"),
+    "Stack reset ranks should cover the merged logical membership");
+  assert(sourceIds.length === 5 && new Set(sourceIds).size === 5, "concurrent Source resets should produce one full membership");
+  assert(sourceIds.every(id => typeof sourceState.tokenRanks[id] === "number"),
+    "Source reset ranks should cover the merged logical membership");
+});
+
+await test("fork emits state:updated when its session changes", () => {
   const engine = makeEngine();
   const fork = engine.fork();
 
@@ -110,10 +169,10 @@ test("fork emits state:updated when its session changes", () => {
   fork.on("state:updated", () => { updated++; });
 
   fork.stack!.shuffle(7);
-  assert(updated > 0, "fork should emit state:updated after a stack mutation");
+  assert(updated === 1, `fork should emit exactly one state:updated relay, got ${updated}`);
 });
 
-test("mergeFrom propagates fork changes back to the parent", () => {
+await test("mergeFrom propagates fork changes back to the parent", () => {
   const engine = makeEngine();
   const fork = engine.fork();
 
@@ -124,5 +183,11 @@ test("mergeFrom propagates fork changes back to the parent", () => {
   assert(engine.stack!.size === parentSizeBefore - 1, "parent should see the fork's draw after merge");
 });
 
-console.log(`\n${passCount} passed, ${failCount} failed, ${testCount} total`);
-if (failCount > 0) process.exit(1);
+  console.log(`\n${passCount} passed, ${failCount} failed, ${testCount} total`);
+  if (failCount > 0) process.exitCode = 1;
+}
+
+runTests().catch((err) => {
+  console.error(`✗ Fork test harness failed: ${err instanceof Error ? err.message : String(err)}`);
+  process.exitCode = 1;
+});

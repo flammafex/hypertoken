@@ -48,7 +48,7 @@ export class ConsensusCore extends Emitter {
 
     // FIX: Check the source of the change to avoid echoing back to sender
     this.session.on("state:changed", (evt: any) => {
-      const source = evt.source || "local";
+      const source = evt?.payload?.source || "local";
       this.updatePeers(source);
     });
 

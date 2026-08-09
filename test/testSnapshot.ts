@@ -53,6 +53,16 @@ function assert(condition: unknown, message: string): asserts condition {
   if (!condition) throw new Error(message);
 }
 
+function assertThrows(fn: () => void, message: string): void {
+  let threw = false;
+  try {
+    fn();
+  } catch {
+    threw = true;
+  }
+  assert(threw, message);
+}
+
 function makeTokens(n: number): IToken[] {
   return Array.from({ length: n }, (_, i) => ({
     id: `card-${i}`,
@@ -138,6 +148,43 @@ test("restore() round-trips a full engine with stack and source", () => {
     "restored stack tokens should match");
   assert(source2.tokens.map(t => t.id).join(",") === engine.source!.tokens.map(t => t.id).join(","),
     "restored source tokens should match");
+});
+
+test("restore() rehydrates facades before immediate dispatches", () => {
+  const engine = makeEngine();
+  const snapshot = engine.snapshot();
+  const engine2 = new Engine();
+  engine2.restore(snapshot);
+
+  const historyBefore = engine2.history.length;
+  engine2.dispatch("stack:draw");
+  engine2.dispatch("source:draw");
+  engine2.dispatch("space:createZone", { name: "restored-zone" });
+  const restoredStackId = engine2.source!.inspect().stackIds[0];
+  engine2.dispatch("source:removeStack", { stackId: restoredStackId });
+
+  assert(engine2.stack !== null && engine2.stack.size === 4, "restored Stack facade should be dispatch-ready");
+  assert(engine2.source !== null && engine2.source.tokens.length === 0, "restored Source facade should be dispatch-ready");
+  assert(engine2.space.zones.includes("restored-zone"), "restored Space facade should be dispatch-ready");
+  assert(engine2.history.length === historyBefore + 4, "immediate dispatches should use one lifecycle each");
+});
+
+test("restore() rejects while network or sync is attached", () => {
+  const engine = makeEngine();
+  const snapshot = engine.snapshot();
+  const before = engine.session.saveToBase64();
+
+  (engine.net as any)._network = { disconnect() {} };
+  assertThrows(() => engine.restore(snapshot), "restore should reject with a network attachment");
+  assert(engine.session.saveToBase64() === before, "rejected restore must not mutate the document");
+
+  (engine.net as any)._network = undefined;
+  (engine.net as any)._sync = {};
+  assertThrows(() => engine.restore(snapshot), "restore should reject with a sync attachment");
+
+  engine.disconnect();
+  engine.restore(snapshot);
+  assert(engine.stack !== null, "restore should work again after disconnect");
 });
 
 console.log(`\n${passed} passed, ${failed} failed\n`);

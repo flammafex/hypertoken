@@ -292,6 +292,27 @@ engine.on('state:updated', () => console.log('State changed'));
 engine.on('net:ready', () => console.log('Connected to server'));
 ```
 
+#### Engine session identity
+
+`Engine` uses one canonical CRDT session for the entire setup. Pass
+`session` explicitly when you already have a document; otherwise the Engine
+adopts the first supplied Stack, Space, or Source session. If no component is
+supplied, it creates a Chronicle. Every supplied component must reference that
+same session object exactly; mismatches are rejected before any document
+initialization. Missing Space and GameLoop state are initialized on the
+canonical session, and networking uses that same session.
+
+```javascript
+const session = new Chronicle();
+const deck = new Stack(session, cards);
+const board = new Space(session, 'board');
+const engine = new Engine({ session, stack: deck, space: board });
+```
+
+For a fork, `engine.fork()` creates no-write facades bound to the forked
+session before constructing the child Engine, preserving strict session
+identity and one `state:updated` relay.
+
 **Key features:**
 - **Action dispatch**: Unified interface for all game operations
 - **Networking**: Built-in P2P and WebSocket support
@@ -441,10 +462,11 @@ HyperToken can be customized with custom actions, rules, policies, and agents. S
 
 ### Action Profiling
 
-HyperToken wires the `ActionProfiler` into `Engine.dispatch` via `globalProfiler`
-(from `benchmark/ActionProfiler.js`). When profiling is enabled, every action
-handler is timed and per-action-type statistics are collected, so bottlenecks can
-be identified and optimized.
+HyperToken supports explicit `ActionProfiler` injection through
+`EngineOptions.profiler`. Pass `globalProfiler` from `benchmark/ActionProfiler.js`
+when profiling is desired; ordinary Engine instances do not auto-profile. When a
+profiler is supplied, every action handler is timed and per-action-type
+statistics are collected.
 
 For typical games, TypeScript is fast enough.
 

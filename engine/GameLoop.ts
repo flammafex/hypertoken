@@ -41,7 +41,16 @@ export class GameLoop extends Emitter {
     this.delay = delay;
 
     if (!this.engine.session.state.gameLoop) {
-      this.engine.dispatch("game:loopInit", { maxTurns });
+      const safeMaxTurns = Number.isFinite(maxTurns) ? maxTurns : 100;
+      this.engine.session.change("init loop", (doc: any) => {
+        doc.gameLoop = {
+          turn: 0,
+          running: false,
+          activeAgentIndex: -1,
+          phase: "setup",
+          maxTurns: safeMaxTurns,
+        };
+      });
     }
 
     // Listen for state changes to trigger events

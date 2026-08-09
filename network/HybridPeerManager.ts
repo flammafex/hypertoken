@@ -413,9 +413,39 @@ export class HybridPeerManager extends Emitter {
 
     // Forward data from WebRTC to application
     rtcConn.on('rtc:data', (evt) => {
+      const decoded = evt?.payload?.payload;
+      if (
+        !decoded ||
+        typeof decoded !== 'object' ||
+        Array.isArray(decoded) ||
+        typeof (decoded as any).type !== 'string' ||
+        (decoded as any).type.length === 0
+      ) {
+        return;
+      }
+
+      // Only sync messages have a transport-level data requirement. Generic
+      // application messages, including { type, payload }, must pass through
+      // unchanged apart from the authoritative connection identity.
+      if (
+        (decoded as any).type === 'sync' &&
+        (typeof (decoded as any).data !== 'string' || (decoded as any).data.length === 0)
+      ) return;
+
+      // Keep WebRTC's application-facing message shape identical to the
+      // WebSocket path. The peer ID captured for this connection is
+      // authoritative; never trust an ID carried inside the data channel.
+      const message = {
+        ...(decoded as Record<string, unknown>),
+        fromPeerId: peerId,
+      };
+
+      // Pass a complete event object so Emitter does not reinterpret the
+      // canonical message payload as an event-shaped payload.
       this.emit('net:message', {
-        payload: evt.payload.payload,
-        fromPeerId: peerId
+        type: 'net:message',
+        payload: message,
+        ts: Date.now(),
       });
     });
 

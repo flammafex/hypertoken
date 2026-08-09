@@ -49,6 +49,11 @@ export interface IToken {
   _splitFrom?: string;
   _splitIndex?: number;
   _splitAt?: number;
+
+  /** Internal identity for one membership entry (distinct from nominal id). */
+  _entryId?: string;
+  /** Source-only association used to remove one source stack precisely. */
+  _sourceStackId?: string;
 }
 
 export interface ReversalPolicy {
@@ -86,6 +91,14 @@ export interface IStackState {
   stack: IToken[];
   drawn: IToken[];
   discards: IToken[];
+  /** Version of the stable-identity/rank sidecar format. */
+  orderingVersion?: number;
+  /** CRDT sidecar ordering for stack membership entries. */
+  stackRanks?: Record<string, number>;
+  /** Nominal token template used to restore this stack. */
+  resetTemplate?: IToken[];
+  /** Reset-created membership entries keyed by stable entry identity. */
+  resetEntries?: Record<string, IToken>;
 }
 
 export interface ReshufflePolicy {
@@ -99,6 +112,14 @@ export interface ISourceState {
   burned: IToken[];
   seed: number | null;
   reshufflePolicy: ReshufflePolicy;
+  /** Version of the stable-identity/rank sidecar format. */
+  orderingVersion?: number;
+  /** CRDT sidecar ordering for source membership entries. */
+  tokenRanks?: Record<string, number>;
+  /** Nominal reset templates keyed by persisted stable stack ID. */
+  resetTemplates?: Record<string, IToken[]>;
+  /** Reset-created membership entries keyed first by persisted stack ID. */
+  resetEntries?: Record<string, Record<string, IToken>>;
 }
 
 export interface IGameLoopState {
@@ -116,6 +137,10 @@ export interface IRuleState {
 
 export interface HyperTokenState {
   zones?: Record<string, IPlacementCRDT[]>;
+  /** CRDT sidecar ordering, keyed first by zone and then placement id. */
+  zoneRanks?: Record<string, Record<string, number>>;
+  /** Version of the stable-identity/rank sidecar format for zones. */
+  zoneOrderingVersion?: number;
   stack?: IStackState;
   source?: ISourceState;
   gameLoop?: IGameLoopState;

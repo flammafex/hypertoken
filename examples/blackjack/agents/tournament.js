@@ -32,8 +32,8 @@ class Tournament {
     }
   }
   
-  playAgentRound(game, agent) {
-    let state = game.deal();
+  async playAgentRound(game, agent) {
+    let state = await game.deal();
     
     // Handle immediate blackjack
     if (state.gameOver) {
@@ -45,14 +45,14 @@ class Tournament {
       const decision = agent.decide(state);
       
       if (decision === "hit" && state.canHit) {
-        state = game.hit();
+        state = await game.hit();
       } else if (decision === "stand" && state.canStand) {
-        state = game.stand();
+        state = await game.stand();
         break;
       } else {
         // If agent gives invalid decision, stand
         if (state.canStand) {
-          state = game.stand();
+          state = await game.stand();
         }
         break;
       }
@@ -61,7 +61,7 @@ class Tournament {
     return state;
   }
   
-  run() {
+  async run() {
     console.log('🎰 Starting Blackjack AI Tournament');
     console.log(`Rounds per agent: ${this.rounds}`);
     console.log(`Seed: ${this.seed || 'random'}\n`);
@@ -73,11 +73,12 @@ class Tournament {
         numStacks: 6, 
         seed: this.seed 
       });
+      await game._ready;
       
       const stats = this.results.get(agent.name);
       
       for (let i = 0; i < this.rounds; i++) {
-        const state = this.playAgentRound(game, agent);
+        const state = await this.playAgentRound(game, agent);
         
         // Record results
         const result = state.result;
@@ -110,7 +111,7 @@ class Tournament {
         
         // Start new round
         if (i < this.rounds - 1) {
-          game.newRound();
+          await game.newRound();
         }
         
         // Progress indicator
@@ -171,4 +172,4 @@ const rounds = parseInt(process.argv[2]) || 1000;
 const seed = process.argv[3] ? parseInt(process.argv[3]) : null;
 
 const tournament = new Tournament(agents, rounds, seed);
-tournament.run();
+await tournament.run();

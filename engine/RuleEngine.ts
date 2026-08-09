@@ -22,7 +22,7 @@ import { Script } from "./Script.js";
 import { Action } from "./Action.js";
 import { Engine } from "./Engine.js";
 
-export type RuleCondition = (engine: Engine, lastAction?: Action | null) => boolean;
+export type RuleCondition = (engine: Engine, lastAction?: Action | null) => boolean | PromiseLike<boolean>;
 export type RuleSequence = any; 
 
 export interface Rule {
@@ -44,12 +44,11 @@ export class RuleEngine {
     this.rules = [];
     this.debug = false;
 
-    // Initialize CRDT state if missing.
-    // On the TS path a failure here indicates a real bug and must not be
-    // silently swallowed — surface it via the rule:error event.
+    // Initialize CRDT state directly: construction is not a public action
+    // lifecycle and must not add rule initialization to Engine history.
     if (!this.engine.session.state.rules) {
-      this.engine.dispatch("rule:initRules", {}).catch((e) => {
-        this.engine.emit("rule:error", { payload: { name: "rule:initRules", error: e } });
+      this.engine.session.change("init rules", (doc: any) => {
+        doc.rules = { fired: {} };
       });
     }
 
@@ -71,57 +70,113 @@ export class RuleEngine {
     return this;
   }
 
-  private _evaluateDepth = 0;
-  private static readonly MAX_EVALUATE_DEPTH = 10;
+  private _queue: Array<{ lastAction: Action | null; resolve: () => void }> = [];
+  private _draining = false;
+  private _idleWaiters: Array<() => void> = [];
+  private _reservedOnce = new Set<string>();
 
   async evaluate(lastAction: Action | null = null): Promise<void> {
-    // Re-entry guard: rule sequences dispatch actions, which emit
-    // `engine:action`, which re-enters this method. A rule whose condition
-    // stays true would otherwise recurse forever. Stop re-evaluating beyond
-    // the depth limit instead of spinning indefinitely.
-    if (this._evaluateDepth >= RuleEngine.MAX_EVALUATE_DEPTH) {
-      if (this.debug) {
-        console.warn(`RuleEngine: max evaluate depth (${RuleEngine.MAX_EVALUATE_DEPTH}) reached; skipping re-evaluation`);
-      }
-      return;
-    }
-    this._evaluateDepth++;
+    return new Promise<void>((resolve) => {
+      this._queue.push({ lastAction, resolve });
+      this._drain();
+    });
+  }
 
+  /** Resolve after this job and all rule-generated cascades are idle. */
+  whenIdle(): Promise<void> {
+    if (!this._draining && this._queue.length === 0) return Promise.resolve();
+    return new Promise<void>((resolve) => this._idleWaiters.push(resolve));
+  }
+
+  private _drain(): void {
+    if (this._draining) return;
+    this._draining = true;
+    void this._drainQueue();
+  }
+
+  private async _drainQueue(): Promise<void> {
     try {
-      // Get fired state from CRDT
-      const firedRules = this.engine.session.state.rules?.fired || {};
-
-      for (const rule of this.rules) {
-        // Check CRDT state for 'once' rules
-        if (rule.once && firedRules[rule.name]) continue;
-
-        let shouldFire = false;
+      while (this._queue.length > 0) {
+        const job = this._queue.shift()!;
         try {
-          shouldFire = !!rule.condition(this.engine, lastAction);
+          await this._evaluateJob(job.lastAction);
         } catch (err) {
-          this.engine.emit("rule:error", { payload: { name: rule.name, error: err } });
-          continue;
-        }
-
-        if (shouldFire) {
-          if (this.debug) console.log(`⚡ Rule triggered: ${rule.name}`);
-
-          // Mark as fired in CRDT immediately (prevents double-fire in async scenarios)
-          if (rule.once) {
-            await this.engine.dispatch("rule:markFired", { name: rule.name, timestamp: Date.now() });
-          }
-
-          try {
-            await this._execute(rule.sequence);
-            this.engine.emit("rule:triggered", { payload: { name: rule.name } });
-          } catch (err) {
-            this.engine.emit("rule:error", { payload: { name: rule.name, error: err } });
-          }
+          this._emitRuleError(undefined, err);
+        } finally {
+          job.resolve();
         }
       }
     } finally {
-      this._evaluateDepth--;
+      this._draining = false;
+      if (this._queue.length > 0) {
+        this._drain();
+      } else {
+        const waiters = this._idleWaiters.splice(0);
+        for (const resolve of waiters) resolve();
+      }
     }
+  }
+
+  private async _evaluateJob(lastAction: Action | null): Promise<void> {
+    // Refresh from the CRDT for every queued job. Earlier jobs or remote peers
+    // may have claimed a once rule since this job was enqueued.
+    const firedRules = this.engine.session.state.rules?.fired || {};
+
+    for (const rule of this.rules) {
+      if (rule.once && (this._hasFired(firedRules, rule.name) || this._reservedOnce.has(rule.name))) {
+        continue;
+      }
+
+      let shouldFire = false;
+      try {
+        shouldFire = !!(await rule.condition(this.engine, lastAction));
+      } catch (err) {
+        this._emitRuleError(rule.name, err);
+        continue;
+      }
+      if (!shouldFire) continue;
+      if (this.debug) console.log(`⚡ Rule triggered: ${rule.name}`);
+
+      if (rule.once) {
+        // Reserve before the public claim awaits so reentrant jobs cannot
+        // perform a second local claim for this rule.
+        this._reservedOnce.add(rule.name);
+        let claimed = false;
+        try {
+          claimed = await this.engine.dispatch("rule:markFired", {
+            name: rule.name,
+            timestamp: Date.now(),
+          });
+        } catch (err) {
+          this._reservedOnce.delete(rule.name);
+          this._emitRuleError(rule.name, err);
+          continue;
+        }
+        if (!claimed) {
+          this._reservedOnce.delete(rule.name);
+          continue;
+        }
+      }
+
+      try {
+        await this._execute(rule.sequence);
+        this.engine.emit("rule:triggered", { payload: { name: rule.name } });
+      } catch (err) {
+        this._emitRuleError(rule.name, err);
+      } finally {
+        if (rule.once) this._reservedOnce.delete(rule.name);
+      }
+    }
+  }
+
+  private _hasFired(firedRules: any, name: string): boolean {
+    return !!firedRules && Object.prototype.hasOwnProperty.call(firedRules, name);
+  }
+
+  private _emitRuleError(name: string | undefined, error: unknown): void {
+    this.engine.emit("rule:error", {
+      payload: { ...(name === undefined ? {} : { name }), error },
+    });
   }
 
   async _execute(seq: RuleSequence): Promise<void> {

@@ -356,6 +356,95 @@ async function runTests(): Promise<void> {
     assert(mismatches > 0, "Shuffled deck should have different commitments");
   });
 
+  // --- Test 8: Pre-commit local rollback ---
+  await runTest("Failed pre-commit game:setState restores local Cuttle state", async () => {
+    const engine = new Engine();
+    setupCuttleSync(engine);
+    await engine.dispatch("cuttle:init", { seed: 24680, variant: "classic" });
+
+    const game = getGameInstance(engine)!;
+    const stateBefore = game.getState();
+    const chronicleBefore = JSON.parse(JSON.stringify((engine.session.state as any).cuttle));
+    const session: any = engine.session;
+    const originalChange = session.change;
+    session.change = function (message: string, callback: Function, source?: string): void {
+      if (message === "game:setState") {
+        throw new Error("forced pre-commit game:setState failure");
+      }
+      return originalChange.call(this, message, callback, source);
+    };
+
+    let dispatchError: Error | null = null;
+    try {
+      await engine.dispatch("cuttle:action", {
+        action: "draw",
+        playerIndex: stateBefore.currentPlayer,
+        expectedTurnNumber: stateBefore.turnNumber,
+      });
+    } catch (err) {
+      dispatchError = err as Error;
+    } finally {
+      session.change = originalChange;
+    }
+
+    assert(dispatchError !== null, "forced game:setState failure should reject the action");
+    assert(
+      JSON.stringify(game.getState()) === JSON.stringify(stateBefore),
+      "local CuttleGame state must be restored after pre-commit failure",
+    );
+    assert(
+      JSON.stringify((engine.session.state as any).cuttle) === JSON.stringify(chronicleBefore),
+      "Chronicle state must remain unchanged after pre-commit failure",
+    );
+    assert(
+      JSON.stringify(engine.history.map((action) => action.type)) === JSON.stringify(["cuttle:init"]),
+      "failed move must not enter engine history",
+    );
+  });
+
+  // --- Test 9: Pre-commit reset rollback ---
+  await runTest("Failed pre-commit reset restores local Cuttle state", async () => {
+    const engine = new Engine();
+    setupCuttleSync(engine);
+    await engine.dispatch("cuttle:init", { seed: 13579, variant: "classic" });
+
+    const game = getGameInstance(engine)!;
+    const stateBefore = game.getState();
+    const chronicleBefore = JSON.parse(JSON.stringify((engine.session.state as any).cuttle));
+    const historyBefore = engine.history.map((action) => action.type);
+    const session: any = engine.session;
+    const originalChange = session.change;
+    session.change = function (message: string, callback: Function, source?: string): void {
+      if (message === "game:setState") {
+        throw new Error("forced pre-commit reset failure");
+      }
+      return originalChange.call(this, message, callback, source);
+    };
+
+    let dispatchError: Error | null = null;
+    try {
+      await engine.dispatch("cuttle:reset", { seed: 97531 });
+    } catch (err) {
+      dispatchError = err as Error;
+    } finally {
+      session.change = originalChange;
+    }
+
+    assert(dispatchError !== null, "forced reset failure should reject the action");
+    assert(
+      JSON.stringify(game.getState()) === JSON.stringify(stateBefore),
+      "local CuttleGame state must be restored after reset failure",
+    );
+    assert(
+      JSON.stringify((engine.session.state as any).cuttle) === JSON.stringify(chronicleBefore),
+      "Chronicle state must remain unchanged after reset failure",
+    );
+    assert(
+      JSON.stringify(engine.history.map((action) => action.type)) === JSON.stringify(historyBefore),
+      "failed reset must not enter engine history",
+    );
+  });
+
   // Summary
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);

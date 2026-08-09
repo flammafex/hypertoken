@@ -96,6 +96,7 @@ Read the [Architecture Guide](./ARCHITECTURE.md) to learn how HyperToken's compo
 
 ```javascript
 import { Token, Stack, Engine } from './core/index.js';
+import { Chronicle } from './core/Chronicle.js';
 
 // Create a simple deck
 const cards = [];
@@ -105,9 +106,12 @@ for (const suit of ['hearts', 'diamonds', 'clubs', 'spades']) {
   }
 }
 
-// Create engine with a stack
+// Create all components on one shared session
+const session = new Chronicle();
+const deck = new Stack(session, cards);
 const engine = new Engine({
-  stack: new Stack(cards)
+  session,
+  stack: deck,
 });
 
 // Shuffle and draw
@@ -115,6 +119,11 @@ engine.dispatch('shuffle');
 const hand = engine.dispatch('draw', { count: 5 });
 console.log('Your hand:', hand);
 ```
+
+`Engine` accepts `session` explicitly, or infers it from the first supplied
+Stack, Space, or Source. Supplied components must all use the exact same
+session object; this prevents dispatch, history, persistence, and networking
+from diverging across documents.
 
 ## Multiplayer Quick Start
 

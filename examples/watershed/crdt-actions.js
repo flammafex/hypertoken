@@ -2,7 +2,7 @@
  * Watershed CRDT Actions
  *
  * Registers watershed:* actions with the ActionRegistry. Game-specific state
- * writes go through engine.dispatch("game:setState", ...) — whole-key
+ * writes go through the current action's context.mutate("game:setState", ...) — whole-key
  * replacement for init, field-level patch batches for players/tokens/ops/
  * consumed. Each handler performs ONE dispatch per game action, so concurrent
  * writes to different tokens merge cleanly in the CRDT.
@@ -56,6 +56,9 @@ function loadFromChronicle(engine) {
  * When Chronicle receives remote state, emit watershed:updated.
  */
 export function setupWatershedSync(engine) {
+  if (engine._watershedSyncSetup) return;
+  engine._watershedSyncSetup = true;
+
   engine.on("state:updated", (e) => {
     const source = e?.source || e?.payload?.source;
     if (source !== "local" && source !== undefined) {
@@ -109,14 +112,14 @@ Object.assign(ActionRegistry, {
   /**
    * Initialize a new Watershed game.
    */
-  "watershed:init": async (engine, { width, height, durationMs, energyConfig } = {}) => {
+  "watershed:init": async (engine, { width, height, durationMs, energyConfig } = {}, context) => {
     const config = {
       width: width ?? 10,
       height: height ?? 10,
       durationMs: durationMs ?? DURATION_PRESETS.sprint,
     };
     const energy = energyConfig || ENERGY_PRESETS.standard;
-    await engine.dispatch("game:setState", {
+    await context.mutate("game:setState", {
       key: "watershed",
       value: {
         config: {
@@ -136,10 +139,7 @@ Object.assign(ActionRegistry, {
       replace: true,
     });
 
-    if (!engine._watershedSyncSetup) {
-      setupWatershedSync(engine);
-      engine._watershedSyncSetup = true;
-    }
+    setupWatershedSync(engine);
 
     engine.emit("watershed:ready", {});
   },
@@ -147,7 +147,7 @@ Object.assign(ActionRegistry, {
   /**
    * Register a player.
    */
-  "watershed:register": async (engine, { peerId, name } = {}) => {
+  "watershed:register": async (engine, { peerId, name } = {}, context) => {
     if (!peerId) throw new Error("peerId required");
 
     // Read current state, modify, write back
@@ -161,7 +161,7 @@ Object.assign(ActionRegistry, {
     const colorIndex = Object.keys(state.players).length % colors.length;
     const energyMax = state.config?.energy?.max ?? 15;
 
-    await engine.dispatch("game:setState", {
+    await context.mutate("game:setState", {
       key: "watershed",
       patches: [
         {
@@ -186,7 +186,7 @@ Object.assign(ActionRegistry, {
    * Uses field-level write: only adds to doc.watershed.tokens[tokenId]
    * and doc.watershed.ops[opId]. Does NOT replace the entire state.
    */
-  "watershed:place": async (engine, { x, y, peerId } = {}) => {
+  "watershed:place": async (engine, { x, y, peerId } = {}, context) => {
     if (x === undefined || y === undefined) throw new Error("x and y required");
     if (!peerId) throw new Error("peerId required");
 
@@ -228,7 +228,7 @@ Object.assign(ActionRegistry, {
 
     // Field-level writes: all four fields land in ONE atomic game:setState
     // dispatch (energy, lastEnergyTime, token, op).
-    await engine.dispatch("game:setState", {
+    await context.mutate("game:setState", {
       key: "watershed",
       patches: [
         {
@@ -272,7 +272,7 @@ Object.assign(ActionRegistry, {
    * Merge two adjacent same-player tokens into a stronger one.
    * Marks parents as consumed, creates new token with _mergedFrom.
    */
-  "watershed:merge": async (engine, { tokenIdA, tokenIdB, peerId } = {}) => {
+  "watershed:merge": async (engine, { tokenIdA, tokenIdB, peerId } = {}, context) => {
     if (!tokenIdA || !tokenIdB) throw new Error("tokenIdA and tokenIdB required");
     if (!peerId) throw new Error("peerId required");
 
@@ -306,7 +306,7 @@ Object.assign(ActionRegistry, {
 
     // Field-level writes: consumed entries are created by the path-walk in
     // game:setState. All four patches land in ONE atomic dispatch.
-    await engine.dispatch("game:setState", {
+    await context.mutate("game:setState", {
       key: "watershed",
       patches: [
         { path: ["consumed", tokenIdA, opId], value: true },
@@ -344,7 +344,7 @@ Object.assign(ActionRegistry, {
    * Split a strength-2+ token into two strength-1 tokens.
    * Marks parent as consumed, creates two new tokens with _splitFrom.
    */
-  "watershed:split": async (engine, { tokenId, targetX, targetY, peerId } = {}) => {
+  "watershed:split": async (engine, { tokenId, targetX, targetY, peerId } = {}, context) => {
     if (!tokenId) throw new Error("tokenId required");
     if (targetX === undefined || targetY === undefined) throw new Error("targetX and targetY required");
     if (!peerId) throw new Error("peerId required");
@@ -375,7 +375,7 @@ Object.assign(ActionRegistry, {
 
     // Field-level writes: consumed entry created by the path-walk in
     // game:setState. All four patches land in ONE atomic dispatch.
-    await engine.dispatch("game:setState", {
+    await context.mutate("game:setState", {
       key: "watershed",
       patches: [
         { path: ["consumed", tokenId, opId], value: true },
@@ -426,11 +426,11 @@ Object.assign(ActionRegistry, {
    * Start the game (syncs to all peers via CRDT).
    * Sets startTime and phase to "playing" so the timer begins for everyone.
    */
-  "watershed:start": async (engine, { peerId } = {}) => {
+  "watershed:start": async (engine, { peerId } = {}, context) => {
     const state = engine.session.state?.watershed;
     if (!state) throw new Error("Game not initialized");
 
-    await engine.dispatch("game:setState", {
+    await context.mutate("game:setState", {
       key: "watershed",
       patches: [
         { path: ["startTime"], value: Date.now() },
@@ -444,7 +444,7 @@ Object.assign(ActionRegistry, {
   /**
    * End the game and compute final scores.
    */
-  "watershed:end": async (engine, { peerId } = {}) => {
+  "watershed:end": async (engine, { peerId } = {}, context) => {
     const state = engine.session.state?.watershed;
     if (!state) throw new Error("Game not initialized");
     if (state.phase === "ended") throw new Error("Game already ended");
@@ -455,7 +455,7 @@ Object.assign(ActionRegistry, {
     plainState.phase = "ended"; // deriveResult only computes winner when phase === "ended"
     const result = deriveResult(plainState);
 
-    await engine.dispatch("game:setState", {
+    await context.mutate("game:setState", {
       key: "watershed",
       patches: [
         { path: ["phase"], value: "ended" },

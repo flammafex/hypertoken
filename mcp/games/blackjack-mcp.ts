@@ -22,24 +22,25 @@ export class BlackjackMCPGame {
   /**
    * Start a new round. Deals two cards to player and dealer.
    */
-  deal(): string {
+  async deal(): Promise<string> {
     // BlackjackGame creates its own Engine; seed with Date.now() for variety.
     // Cast options as any: game.js is untyped JS and infers `seed: null` from
     // its default value, which would reject a number.
     this.game = new BlackjackGame({ numStacks: 6, seed: Date.now() } as any);
-    this.game.deal();
+    await this.game._ready;
+    await this.game.deal();
     return this.describe();
   }
 
   /**
    * Take another card.
    */
-  hit(): string {
+  async hit(): Promise<string> {
     if (!this.game) {
       return 'No game in progress. Call blackjack_new_game first.';
     }
     try {
-      this.game.hit();
+      await this.game.hit();
     } catch (error) {
       return `Cannot hit: ${error instanceof Error ? error.message : 'Unknown error'}`;
     }
@@ -49,12 +50,12 @@ export class BlackjackMCPGame {
   /**
    * Keep current hand; dealer plays out.
    */
-  stand(): string {
+  async stand(): Promise<string> {
     if (!this.game) {
       return 'No game in progress. Call blackjack_new_game first.';
     }
     try {
-      this.game.stand();
+      await this.game.stand();
     } catch (error) {
       return `Cannot stand: ${error instanceof Error ? error.message : 'Unknown error'}`;
     }

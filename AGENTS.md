@@ -30,13 +30,15 @@ benchmark/     Benchmark scripts
 test/          Custom test runner (no Jest/Vitest)
 ```
 
-**Library entrypoint:** `core/index.js` exports `Token, Stack, Space, Source, Chronicle, Engine, Emitter, random helpers, token-set loaders`. Note: `package.json` has **no `main`/`exports`** — consumers import directly from `core/index.js` or specific module paths.
+**Library entrypoint:** source `core/index.ts` publishes `Token, Stack, Space, Source, Chronicle, Engine, Emitter, random helpers, and token-set loaders` at `dist/core/index.js`. The package root and documented deep `.js` imports are exported explicitly.
 
 ## Setup, run, test, lint, build
 
 ```bash
 npm install              # install deps
-npm run build            # tsc + copy examples to dist/
+npm run build            # clean + shipping tsc build + copy required examples
+npm run test:package     # isolated npm pack/install smoke test
+npm run release:check    # verify + package smoke
 npm run build:browser    # Build any game for browser (shared esbuild config)
 npm run clean            # rm -rf dist
 
@@ -78,16 +80,16 @@ npm run mcp              # LLM MCP server
 - **Event naming** — `type:name` (e.g., `state:updated`, `net:ready`, `state:changed`).
 - **Everything extends `Emitter`** (`core/events.ts`) for event-based comms.
 - **Tokens are immutable** — never modified, only created/destroyed. Provenance via `_mergedFrom` / `_splitFrom`.
-- **State mutations go through `engine.dispatch()`** — never direct `session.change()` from caller code. Game-specific state writes use `game:setState` (whole-key `value` or field-level `patches`). The engine's own `ActionRegistry` handlers and game-registered handlers may mutate via `session.change` internally; the examples (watershed/cuttle/blackjack) are fully migrated.
+- **State mutations go through `engine.dispatch()`** — never direct `session.change()` from caller code. Game-specific state writes use `game:setState` (whole-key `value` or field-level `patches`). Registered action handlers use their frozen `ActionExecutionContext.mutate()` helper for internal registry writes, preserving one outer lifecycle; the examples (watershed/cuttle/blackjack) are fully migrated.
 - **Single-path dispatch** — all actions (`category:verb`) route through `engine.dispatch()` to the TypeScript `ActionRegistry`, which mutates the Automerge Chronicle via `session.change()`. There is no WASM backend; the TS Chronicle path is the only path.
-- **ActionProfiler wired into dispatch** — `Engine.dispatch` wraps each action handler with `globalProfiler` (from `benchmark/ActionProfiler.js`), so per-action timing is collected whenever profiling is enabled.
+- **ActionProfiler is opt-in** — `Engine.dispatch` wraps handlers with the explicitly supplied `EngineOptions.profiler`; pass `globalProfiler` from `benchmark/ActionProfiler.js` when profiling is desired.
 - **StorageAdapter pattern** — use `engine.useStorage(adapter)` + `await engine.persist(name)` / `await engine.resume(name)` for persistence (not the old save-state-plugin monkey-patching).
 - **HistoryManager uses periodic checkpoints** — not per-action snapshots. Checkpoints are taken every 50 actions, capped at 5. This bounds memory to O(checkpoints × docSize) instead of O(actions × docSize). Undo restores to the nearest checkpoint.
-- **Document compaction** — `engine.compact()` discards CRDT history via `A.from(A.toJS(doc))`, keeping only current state. Use at game-phase boundaries to bound document size. All peers must compact at the same epoch boundary.
+- **Document compaction** — `engine.compact()` discards CRDT history via `A.from(A.toJS(doc))`, keeping only current state. It rejects while a network or sync is attached; explicitly disconnect before compacting at a game-phase boundary. All peers must compact at the same epoch boundary.
 - **Forkable worlds** — `engine.fork()` creates a divergent CRDT branch with a new actor ID. `engine.mergeFrom(fork)` merges changes back via CRDT conflict resolution. Forked engines use the TS path.
 - **Automerge proxy issue** — `Object.values()` may not work on Automerge proxies; use `JSON.parse(JSON.stringify(state))` before derivation logic. Also, `doc.x = doc.x || {}` throws on existing objects — use `if (!doc.x) doc.x = {};`.
 - **Seeded randomness** — `mulberry32` + `shuffleArray` (`core/random.js`). Tests use fixed seeds for reproducibility.
-- **Apache 2.0 license header** on source files (see `core/index.js:1-15`).
+- **Apache 2.0 license header** on source files (see `core/index.ts:1-15`).
 
 ## Testing expectations
 

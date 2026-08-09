@@ -18,8 +18,8 @@
 /**
  * Regression tests for recursion hazards (I6/I7).
  *
- * 1. RuleEngine: a rule whose condition is always true and whose action
- *    re-triggers the rule must NOT recurse forever (bounded by the depth guard).
+ * 1. RuleEngine: reentrant once rules are claimed once, while deferred jobs
+ *    remain FIFO and queued cascades can be awaited.
  * 2. Engine policy evaluation: a policy that dispatches an action whenever its
  *    condition holds must NOT recurse synchronously forever (bounded).
  */
@@ -27,6 +27,9 @@
 import { Engine } from '../engine/Engine.js';
 import { RuleEngine } from '../engine/RuleEngine.js';
 import { Policy } from '../engine/Policy.js';
+import { Action } from '../engine/Action.js';
+import { Chronicle } from '../core/Chronicle.js';
+import { MemoryAdapter } from '../core/storage/MemoryAdapter.js';
 import { registerAction, unregisterAction } from '../engine/actions.js';
 
 // Test helpers
@@ -59,41 +62,156 @@ console.log('\n🧪 Testing Recursion Guards\n');
 console.log('═'.repeat(60));
 
 // ============================================================================
-// RULEENGINE RECURSION GUARD (I6)
+// RULEENGINE FIFO QUEUE (I6)
 // ============================================================================
 
-console.log('\n📜 RuleEngine Recursion Guard Tests\n');
+console.log('\n📜 RuleEngine FIFO Queue Tests\n');
 
-await test('RuleEngine: always-true rule that re-triggers itself is bounded', async () => {
-  registerAction("test:noop", () => undefined);
+await test('RuleEngine: reentrant once rule executes exactly once', async () => {
+  registerAction("test:reentrantOnce", () => undefined);
 
   const engine = new Engine();
   const ruleEngine = new RuleEngine(engine);
-  engine.useRuleEngine(ruleEngine);
 
   let fireCount = 0;
 
-  // Condition is always true; the sequence dispatches an action which emits
-  // `engine:action`, re-entering evaluate. Without the depth guard this would
-  // recurse forever (spinning asynchronously).
   ruleEngine.addRule(
-    "runaway",
-    () => true,
+    "reentrant-once",
+    (_eng: Engine, lastAction?: any) => lastAction?.type === "test:reentrantOnce",
     (eng: Engine) => {
       fireCount++;
-      return eng.dispatch("test:noop", {});
-    }
+      return eng.dispatch("test:reentrantOnce", {});
+    },
+    { once: true },
   );
 
-  // Kick off the cascade with a single dispatch.
-  await engine.dispatch("test:noop", {});
+  await engine.dispatch("test:reentrantOnce", {});
+  await ruleEngine.whenIdle();
 
-  // The guard must bound the recursion: it should have fired a bounded number
-  // of times (<= the max evaluate depth) rather than looping forever.
-  assert(fireCount > 0, `Rule should have fired at least once (got ${fireCount})`);
-  assert(fireCount <= 10, `Rule recursion should be bounded (fired ${fireCount} times)`);
+  assert(fireCount === 1, `once rule should execute exactly once (got ${fireCount})`);
+  assert(!!engine.session.state.rules?.fired?.["reentrant-once"], "once marker should be persisted");
 
-  unregisterAction("test:noop");
+  unregisterAction("test:reentrantOnce");
+});
+
+await test("RuleEngine: once claim initializes rules in a restored legacy document", async () => {
+  registerAction("test:legacyOnce", () => undefined);
+
+  const adapter = new MemoryAdapter();
+  const legacy = new Chronicle({ legacyMarker: true });
+  await adapter.save("legacy-without-rules", legacy.saveToBase64());
+
+  const engine = new Engine();
+  const ruleEngine = new RuleEngine(engine);
+  engine.useStorage(adapter);
+  assert(await engine.resume("legacy-without-rules"), "legacy snapshot should resume");
+  assert(!engine.session.state.rules, "legacy snapshot should still have no rules before the claim");
+
+  let sequenceRuns = 0;
+  ruleEngine.addRule(
+    "legacy-once",
+    (_eng: Engine, lastAction?: Action | null) => lastAction?.type === "test:legacyOnce",
+    () => { sequenceRuns++; },
+    { once: true },
+  );
+
+  await engine.dispatch("test:legacyOnce", {});
+  await ruleEngine.whenIdle();
+  await engine.dispatch("test:legacyOnce", {});
+  await ruleEngine.whenIdle();
+
+  const fired = engine.session.state.rules?.fired ?? {};
+  assert(sequenceRuns === 1, `legacy once sequence should run once (got ${sequenceRuns})`);
+  assert(Object.keys(fired).length === 1 && typeof fired["legacy-once"] === "number",
+    "legacy once claim should persist exactly one timestamp marker");
+
+  unregisterAction("test:legacyOnce");
+});
+
+await test("RuleEngine: concurrent deferred evaluations are FIFO and complete", async () => {
+  const engine = new Engine();
+  const ruleEngine = new RuleEngine(engine);
+  const completed: number[] = [];
+  let active = 0;
+  let maxActive = 0;
+  let currentIndex: number | undefined;
+
+  ruleEngine.addRule(
+    "deferred-fifo",
+    async (_eng: Engine, lastAction?: Action | null) => {
+      currentIndex = (lastAction as any)?.payload?.index;
+      active++;
+      maxActive = Math.max(maxActive, active);
+      await new Promise(resolve => setTimeout(resolve, 1));
+      active--;
+      return true;
+    },
+    () => { completed.push(currentIndex as number); },
+  );
+
+  const jobs = Array.from({ length: 12 }, (_, index) =>
+    ruleEngine.evaluate(new Action("test:deferred", { index })));
+  await Promise.all(jobs);
+  await ruleEngine.whenIdle();
+
+  assert(completed.length === 12, `all queued jobs should complete (got ${completed.length})`);
+  assert(completed.every((value, index) => value === index), `queued jobs should complete FIFO: ${completed.join(",")}`);
+  assert(maxActive === 1, `rule jobs should run one at a time (max active ${maxActive})`);
+});
+
+await test("RuleEngine: a queued job after an error still runs", async () => {
+  const engine = new Engine();
+  const ruleEngine = new RuleEngine(engine);
+  let errors = 0;
+  let completed = 0;
+  engine.on("rule:error", () => { errors++; });
+
+  ruleEngine.addRule(
+    "error-isolated",
+    (_eng: Engine, lastAction?: any) => {
+      if (lastAction?.type === "test:bad") throw new Error("condition failed");
+      return lastAction?.type === "test:good";
+    },
+    () => { completed++; },
+  );
+
+  await Promise.all([
+    ruleEngine.evaluate(new Action("test:bad", {})),
+    ruleEngine.evaluate(new Action("test:good", {})),
+  ]);
+  await ruleEngine.whenIdle();
+
+  assert(errors === 1, `one queued condition should report one error (got ${errors})`);
+  assert(completed === 1, `later queued job should complete (got ${completed})`);
+});
+
+await test("RuleEngine.whenIdle waits through generated action cascades", async () => {
+  registerAction("test:cascadeStart", () => undefined);
+  registerAction("test:cascadeStep", () => undefined);
+  const engine = new Engine();
+  const ruleEngine = new RuleEngine(engine);
+  const cascade: string[] = [];
+
+  ruleEngine.addRule(
+    "cascade-start",
+    (_eng: Engine, lastAction?: any) => lastAction?.type === "test:cascadeStart",
+    (eng: Engine) => {
+      cascade.push("start");
+      return eng.dispatch("test:cascadeStep", {});
+    },
+  );
+  ruleEngine.addRule(
+    "cascade-step",
+    (_eng: Engine, lastAction?: any) => lastAction?.type === "test:cascadeStep",
+    () => { cascade.push("step"); },
+  );
+
+  await engine.dispatch("test:cascadeStart", {});
+  await ruleEngine.whenIdle();
+  assert(cascade.join(",") === "start,step", `whenIdle should include generated cascades: ${cascade.join(",")}`);
+
+  unregisterAction("test:cascadeStart");
+  unregisterAction("test:cascadeStep");
 });
 
 await test('RuleEngine: normal non-recursive rule still fires exactly once', async () => {
@@ -113,6 +231,7 @@ await test('RuleEngine: normal non-recursive rule still fires exactly once', asy
   );
 
   await engine.dispatch("test:noop2", {});
+  await ruleEngine.whenIdle();
 
   assert(fireCount === 1, `Normal rule should fire exactly once (got ${fireCount})`);
 

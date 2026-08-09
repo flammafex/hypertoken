@@ -22,7 +22,10 @@ multiplayer with CRDT state convergence, no central server deciding state.
   TS `ActionRegistry` and the Automerge `Chronicle` sync methods.
 - **Snapshot-in-CRDT.** CuttleGame stays as a mutable rules engine. After each
   accepted action, a sanitized snapshot is written to Chronicle via
-  `session.change()`. Full-state replacement, not field-level CRDT ops.
+  `session.change()`. Full-state replacement, not field-level CRDT ops. The
+  local pre-action snapshot is restored if sanitization or the pre-commit
+  `game:setState` write fails, and nested state writes remain outside public
+  Cuttle action history.
 - **Turn/phase guards.** Actions include `expectedTurnNumber` to reject stale
   actions from out-of-sync peers.
 - **Disconnect/reconnect.** Peers can disconnect and rejoin; CRDT sync catches

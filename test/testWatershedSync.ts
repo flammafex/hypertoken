@@ -23,6 +23,49 @@ function assert(condition: any, message: string): void {
   if (!condition) throw new Error(message);
 }
 
+const WALL_CLOCK_FIELDS = new Set(["startTime", "joinedAt", "lastEnergyTime", "placedAt", "timestamp"]);
+
+function canonicalize(value: any): any {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === "object") {
+    const result: Record<string, any> = {};
+    for (const key of Object.keys(value).sort()) {
+      if (!WALL_CLOCK_FIELDS.has(key)) result[key] = canonicalize(value[key]);
+    }
+    return result;
+  }
+  return value;
+}
+
+function canonicalWatershedProjection(engine: Engine): string {
+  const state = JSON.parse(JSON.stringify(engine.session.state.watershed));
+  const tokens = Object.fromEntries(
+    Object.entries(state.tokens || {}).map(([tokenId, token]: [string, any]) => {
+      const { _mergedFrom, _splitFrom, ...tokenState } = token;
+      return [tokenId, tokenState];
+    }),
+  );
+  const provenance = Object.fromEntries(
+    Object.entries(state.tokens || {}).map(([tokenId, token]: [string, any]) => [
+      tokenId,
+      { _mergedFrom: token._mergedFrom, _splitFrom: token._splitFrom },
+    ]),
+  );
+
+  return JSON.stringify(canonicalize({
+    config: state.config,
+    phase: state.phase,
+    winner: state.winner,
+    players: state.players,
+    tokens,
+    provenance,
+    consumed: state.consumed,
+    ops: state.ops,
+    board: getBoard(engine),
+    scores: getScores(engine),
+  }));
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms));
 }
@@ -369,6 +412,65 @@ async function runTests(): Promise<void> {
     assert(ws.tokens[tokenId].createdByOp === opId, `token createdByOp should be ${opId}`);
     assert(ws.ops[opId] !== undefined, `op ${opId} should exist`);
     assert(ws.ops[opId].type === "place", `op type should be "place", got ${ws.ops[opId].type}`);
+  });
+
+  // --- Test 8: Semantic local replay ---
+  await runTest("Semantic watershed history replays without game:setState entries", async () => {
+    const engine = new Engine();
+    setupWatershedSync(engine);
+
+    const initPayload = {
+      width: 10,
+      height: 10,
+      durationMs: 60_000,
+      energyConfig: { ...ENERGY_PRESETS.standard, regenIntervalMs: 1_000_000 },
+    };
+    await engine.dispatch("watershed:init", initPayload, { seed: 424242 });
+    await engine.dispatch("watershed:register", { peerId: "p1", name: "Alice" });
+    await engine.dispatch("watershed:place", { x: 2, y: 2, peerId: "p1" });
+    await engine.dispatch("watershed:place", { x: 3, y: 2, peerId: "p1" });
+    await engine.dispatch("watershed:merge", {
+      tokenIdA: "tok-p1-0",
+      tokenIdB: "tok-p1-1",
+      peerId: "p1",
+    });
+    await engine.dispatch("watershed:split", {
+      tokenId: "tok-p1-2",
+      targetX: 3,
+      targetY: 3,
+      peerId: "p1",
+    });
+    await engine.dispatch("watershed:end", { peerId: "p1" });
+
+    const trace = engine.history.map((action: any) => ({
+      type: action.type,
+      payload: JSON.parse(JSON.stringify(action.payload)),
+      seed: action.seed,
+    }));
+    const historyTypes = trace.map((action) => action.type);
+    assert(
+      JSON.stringify(historyTypes) === JSON.stringify([
+        "watershed:init",
+        "watershed:register",
+        "watershed:place",
+        "watershed:place",
+        "watershed:merge",
+        "watershed:split",
+        "watershed:end",
+      ]),
+      `history should contain semantic watershed actions only, got ${JSON.stringify(historyTypes)}`,
+    );
+    assert(!historyTypes.includes("game:setState"), "history must not contain nested game:setState actions");
+
+    const replay = new Engine();
+    for (const action of trace) {
+      await replay.dispatch(action.type, action.payload, { seed: action.seed });
+    }
+
+    assert(
+      canonicalWatershedProjection(replay) === canonicalWatershedProjection(engine),
+      "replaying cloned watershed actions should produce the same canonical projection",
+    );
   });
 
   // Summary

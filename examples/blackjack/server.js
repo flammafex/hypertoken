@@ -49,16 +49,14 @@ let roundTransitioning = false;
 function startGameSequence(engine, game) {
     console.log("\n\n✅ All agents connected! Starting in 3 seconds...");
 
-    setTimeout(() => {
+    setTimeout(async () => {
+        await game._ready;
         console.log("🎲 Placing initial bets (Auto-Ante $10)...");
-        engine._agents.forEach(p => {
-            p.resources.currentBet = 10;
-        });
-        game.syncToChronicle();
+        await Promise.all([game.setBet("Alice", 10), game.setBet("Bob", 10)]);
 
-        setTimeout(() => {
+        setTimeout(async () => {
             console.log("🚀 Initial Deal...");
-            game.deal();
+            await game.deal();
         }, 1000);
 
     }, 3000);
@@ -73,28 +71,28 @@ function startGameSequence(engine, game) {
             roundTransitioning = true; // LOCK
             
             console.log("\n🛑 All agents finished. Dealer's turn.");
-            game.playDealer();
+            await game.playDealer();
             
             console.log("⏳ Next round in 10 seconds...");
             
-            setTimeout(() => {
+            setTimeout(async () => {
                 console.log("\n🎰 NEW ROUND - Place your bets!");
                 
-                engine._agents.forEach(p => p.resources.currentBet = 0);
-                game.syncToChronicle();
+                await Promise.all([game.setBet("Alice", 0), game.setBet("Bob", 0)]);
                 
-                setTimeout(() => {
+                setTimeout(async () => {
                     let autoBet = false;
-                    engine._agents.forEach(p => {
-                        if (p.resources.currentBet === 0 && p.resources.bankroll >= 10) {
-                            p.resources.currentBet = 10;
+                    for (const name of ["Alice", "Bob"]) {
+                        const agent = game.getAgent(name);
+                        if (agent?.resources.currentBet === 0 && agent.resources.bankroll >= 10) {
+                            await game.setBet(name, 10);
                             autoBet = true;
                         }
-                    });
+                    }
                     if (autoBet) console.log("🎲 Auto-bets placed for slow agents.");
                     
                     console.log("🚀 Dealing...");
-                    game.deal();
+                    await game.deal();
                     
                     roundTransitioning = false; // UNLOCK
                 }, 5000);

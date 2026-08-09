@@ -15,56 +15,84 @@
  *   node test/run-all.js --list          # print the mapping without running
  */
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
-const TIMEOUT_MS = 120_000;
+const DEFAULT_TIMEOUT_MS = 120_000;
 
-// Default set — mirrors the `test` chain in package.json.
+// Default set — the sequential functional release gate for Phases 1–3.
 const CATEGORIES = {
   unit: [
     { file: 'testCore.js' },
     { file: 'testEngine.js' },
     { file: 'testExporters.js' },
+    { file: 'testContainerShuffleMerge.ts' },
+    { file: 'testContainerMetadata.ts' },
   ],
   'engine-components': [
     { file: 'testScript.ts' },
     { file: 'testAgent.ts' },
     { file: 'testPolicy.ts' },
+    { file: 'testDispatchLifecycle.ts' },
   ],
   'core-components': [
     { file: 'testCrypto.ts' },
     { file: 'testRandom.ts' },
+    { file: 'testProxyLeaks.ts' },
   ],
-  integration: [
-    { file: 'testIntegration.js', integration: true },
+  safety: [
+    { file: 'testDispatchOutcomes.ts' },
+    { file: 'testAuthoritativeProjection.ts' },
+    { file: 'testEchoLoop.ts' },
+    { file: 'testEmitIsolation.ts' },
+    { file: 'testFork.ts' },
+    { file: 'testRecursionGuards.ts' },
+  ],
+  state: [
+    { file: 'testPersistence.ts' },
+    { file: 'testAutoSave.ts' },
+    { file: 'testSnapshot.ts' },
+    { file: 'testUndo.ts' },
+    { file: 'testSourceMerge.ts' },
+    { file: 'testSpaceMove.ts' },
+    { file: 'testDrawOrdering.ts' },
   ],
   network: [
     { file: 'testSync.ts' },
     { file: 'testRuleSync.ts' },
+    { file: 'testSyncSpike.ts' },
+    { file: 'testSyncHardening.ts' },
+    { file: 'testRoomMultiplexing.ts' },
+    { file: 'testWebRTC.ts' },
+  ],
+  cuttle: [
+    { file: 'testCuttleSync.ts' },
+    { file: 'testCuttleCrypto.ts' },
+    { file: 'testCuttleHardening.ts' },
+    { file: 'testCuttleAuthoritative.ts' },
+  ],
+  watershed: [
+    { file: 'testWatershedRules.ts' },
+    { file: 'testWatershedSync.ts' },
+  ],
+  integration: [
+    { file: 'testIntegration.js', integration: true },
+    { file: 'testBlackjackIntegration.ts' },
+  ],
+  loaders: [
+    { file: 'testTokenSetLoader.ts' },
   ],
 };
 
-// Extended suites — only run with --all.
+// Additional functional coverage — included by --all. Stress is intentionally
+// not part of the default release gate.
 const EXTENDED = {
   batch: [{ file: 'testBatchActions.ts' }],
-  'sync:spike': [{ file: 'testSyncSpike.ts' }],
-  'sync:hardening': [{ file: 'testSyncHardening.ts' }],
-  persistence: [{ file: 'testPersistence.ts' }],
-  'cuttle:sync': [{ file: 'testCuttleSync.ts' }],
-  'cuttle:crypto': [{ file: 'testCuttleCrypto.ts' }],
-  'cuttle:hardening': [{ file: 'testCuttleHardening.ts' }],
-  'watershed:rules': [{ file: 'testWatershedRules.ts' }],
-  'watershed:sync': [{ file: 'testWatershedSync.ts' }],
-  rooms: [{ file: 'testRoomMultiplexing.ts' }],
-  safety: [
-    { file: 'testDispatchOutcomes.ts' },
-    { file: 'testAuthoritativeProjection.ts' },
-  ],
-  stress: [{ file: 'stressTest.ts' }],
+  stress: [{ file: 'stressTest.ts', timeoutMs: 300_000 }],
 };
 
 function parseArgs(argv) {
@@ -95,7 +123,13 @@ function buildEntries(opts) {
   let entries = [];
   for (const [category, files] of Object.entries(map)) {
     for (const f of files) {
-      entries.push({ category, file: f.file, integration: !!f.integration });
+      entries.push({
+        category,
+        file: f.file,
+        integration: !!f.integration,
+        optional: !!f.optional,
+        timeoutMs: f.timeoutMs,
+      });
     }
   }
 
@@ -107,6 +141,18 @@ function buildEntries(opts) {
     entries = entries.filter(
       (e) => e.category.toLowerCase().includes(sub) || e.file.toLowerCase().includes(sub),
     );
+  }
+
+  entries = entries.filter(
+    (e) => !e.optional || existsSync(path.join(ROOT, 'test', e.file)),
+  );
+
+  const seen = new Set();
+  for (const entry of entries) {
+    if (seen.has(entry.file)) {
+      throw new Error(`Test file registered more than once: ${entry.file}`);
+    }
+    seen.add(entry.file);
   }
 
   return entries;
@@ -121,9 +167,8 @@ function printList(entries) {
   for (const [category, list] of byCat) {
     console.log(`[${category}]`);
     for (const e of list) {
-      const style = e.integration ? 'node' : 'node --loader ./test/ts-esm-loader.js';
-      const target = e.integration ? 'testIntegration.js' : `test/${e.file}`;
-      console.log(`  ${style} ${target}`);
+      const { cmd, args } = buildCommand(e);
+      console.log(`  ${cmd} ${args.join(' ')}`);
     }
   }
 }
@@ -131,6 +176,18 @@ function printList(entries) {
 function buildCommand(e) {
   if (e.integration) {
     return { cmd: 'node', args: ['testIntegration.js'] };
+  }
+  if (e.file === 'testWebRTC.ts') {
+    return {
+      cmd: 'node',
+      args: [
+        '--import',
+        './test/webrtc-test-shim.js',
+        '--loader',
+        './test/ts-esm-loader.js',
+        `test/${e.file}`,
+      ],
+    };
   }
   return {
     cmd: 'node',
@@ -145,6 +202,13 @@ function runFile(e) {
     const label = `[${e.category}] ${e.file}`;
     const start = Date.now();
     let timedOut = false;
+    const timeoutMs = e.timeoutMs ?? (
+      e.category === 'cuttle' || e.category === 'watershed'
+        ? 300_000
+        : e.category === 'network' || e.category === 'integration'
+          ? 180_000
+          : DEFAULT_TIMEOUT_MS
+    );
 
     const child = spawn(cmd, args, { cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'] });
 
@@ -159,9 +223,9 @@ function runFile(e) {
 
     const timer = setTimeout(() => {
       timedOut = true;
-      console.log(`${label} TIMED OUT after ${TIMEOUT_MS / 1000}s — killing`);
+      console.log(`${label} TIMED OUT after ${timeoutMs / 1000}s — killing`);
       child.kill('SIGKILL');
-    }, TIMEOUT_MS);
+    }, timeoutMs);
 
     child.on('error', (err) => {
       clearTimeout(timer);
@@ -218,10 +282,10 @@ async function main() {
   console.log(`${passed} passed, ${failed} failed`);
   console.log('='.repeat(60));
 
-  process.exit(failed > 0 ? 1 : 0);
+  process.exitCode = failed > 0 ? 1 : 0;
 }
 
 main().catch((err) => {
   console.error(err);
-  process.exit(1);
+  process.exitCode = 1;
 });

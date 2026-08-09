@@ -67,6 +67,11 @@ export class HistoryManager {
     this._checkpoints = [];
   }
 
+  /** Invalidate snapshots while preserving successfully recorded actions. */
+  invalidateCheckpoints(): void {
+    this._checkpoints = [];
+  }
+
   /**
    * Attempt undo: restores the session to the nearest checkpoint at or before
    * the current position and truncates history to match the restored state.
@@ -112,8 +117,8 @@ export class HistoryManager {
   }
 
   /** Replace history from a restored snapshot. Clears all checkpoints. */
-  restoreHistory(actions: Action[]): void {
-    this.history = [...actions];
+  restoreHistory(actions: Array<Action | any>): void {
+    this.history = actions.map(action => action instanceof Action ? action : Action.fromJSON(action));
     this._checkpoints = [];
   }
 }

@@ -142,7 +142,7 @@ class FixedConsensusCore extends Emitter {
     // FIXED: Uses source tracking to exclude originator
     this.session.on("state:changed", (evt) => {
       this.listenerInvocations++;
-      const source = evt.source || "local";
+      const source = evt.payload?.source || "local";
       this.updatePeers(source);
     });
 
@@ -512,6 +512,12 @@ async function run(): Promise<void> {
   const chronicleB = new Chronicle();
   const networkB = new MockNetwork("peer-B");
   const consensusB = new ConsensusCore(chronicleB, networkB);
+  let peerBGenerations = 0;
+  const originalPeerBGenerate = chronicleB.generateSyncMessage.bind(chronicleB);
+  (chronicleB as any).generateSyncMessage = (syncState: A.SyncState) => {
+    peerBGenerations++;
+    return originalPeerBGenerate(syncState);
+  };
 
   // Link peers together (bidirectional)
   networkA.linkPeer(networkB);
@@ -521,6 +527,7 @@ async function run(): Promise<void> {
   await sleep(100);
   networkA.messageLog = [];
   networkB.messageLog = [];
+  peerBGenerations = 0;
 
   // Peer A makes a change
   console.log("Peer A: Making a local change...");
@@ -546,12 +553,12 @@ async function run(): Promise<void> {
   const totalMessages = networkA.getTotalMessagesSent() + networkB.getTotalMessagesSent();
   console.log(`  → Total messages exchanged: ${totalMessages}`);
 
-  if (aSentToB >= 1 && totalMessages < 10) {
-    console.log("✅ Test 1 PASSED: Message count is bounded (no echo loop)\n");
+  if (aSentToB >= 1 && bSentToA === 1 && peerBGenerations === 1 && totalMessages < 10) {
+    console.log("✅ Test 1 PASSED: Sender ACK is preserved without an originator echo\n");
   } else {
     console.error("❌ Test 1 FAILED: Unexpected message pattern");
-    console.log(`   Expected: A→B ≥ 1, total < 10`);
-    console.log(`   Got: A→B = ${aSentToB}, total = ${totalMessages}`);
+    console.log(`   Expected: A→B ≥ 1, B→A = 1 ACK, B generations = 1, total < 10`);
+    console.log(`   Got: A→B = ${aSentToB}, B→A = ${bSentToA}, B generations = ${peerBGenerations}, total = ${totalMessages}`);
     process.exit(1);
   }
 

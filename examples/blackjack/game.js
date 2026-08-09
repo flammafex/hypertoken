@@ -1,22 +1,13 @@
 /**
- * Blackjack Game Implementation using HyperToken Engine
+ * Blackjack game implementation using the HyperToken engine.
  *
- * This is a simplified single-player blackjack implementation.
- * For multi-agent games with networking support, use MultiagentBlackjackGame.
- *
- * Features:
- * - Single player vs dealer
- * - Standard blackjack rules
- * - Optional betting system integration
- * - Deterministic replay with seeds
- * - Rule-based automatic dealer play
- *
- * @see multiagent-game.js for advanced multi-player support
+ * Blackjack owns its mutable state in `doc.blackjack`.  Engine agents remain
+ * identity records only: Engine._agents is a detached snapshot and is never a
+ * mutation surface for this game.
  */
 
 import { parseTokenSetObject } from '../../core/loaders/tokenSetLoader.js';
 import { Stack } from '../../core/Stack.js';
-import { Space } from '../../core/Space.js';
 import { Engine } from '../../engine/Engine.js';
 import { readFileSync, existsSync } from 'fs';
 import { fileURLToPath } from 'url';
@@ -29,676 +20,616 @@ import {
   determineWinner,
   canDoubleDown,
   canSplit,
-  canTakeInsurance
+  canTakeInsurance,
 } from './blackjack-utils.js';
 import { SideBetManager } from './side-bets.js';
 
-// Get the directory of this file (works in both source and compiled contexts)
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-// No ActionRegistry extensions needed - using direct method calls
+const clone = (value) => value === undefined ? undefined : JSON.parse(JSON.stringify(value));
 
-/**
- * BlackjackGame class - manages game flow for single-player blackjack
- */
+function defaultLifecycle(allowEarlySurrender) {
+  return {
+    dealerTurn: false,
+    gameOver: false,
+    agentStood: false,
+    result: null,
+    insuranceOffered: false,
+    insuranceTaken: false,
+    surrendered: false,
+    earlySurrenderOffered: allowEarlySurrender,
+    hasSplit: false,
+    currentSplitHand: 0,
+    splitHandsCount: 0,
+    splitHandZones: [],
+    splitHandStates: [],
+    splitResults: [],
+  };
+}
+
+function defaultResources(bankroll) {
+  return {
+    bankroll,
+    currentBet: 0,
+    insuranceBet: 0,
+    perfectPairsBet: 0,
+    twentyOnePlus3Bet: 0,
+    royalMatchBet: 0,
+    superSevensBet: 0,
+    splitHandBets: [],
+  };
+}
+
+/** Single-player Blackjack facade. */
 export class BlackjackGame {
-  constructor({ numStacks = 6, seed = null, initialBankroll = null, minBet = 5, maxBet = 500, variant = 'american', allowEarlySurrender = false, allowLateSurrender = false } = {}) {
-    // Initialize engine with Chronicle session
+  constructor({
+    numStacks = 6,
+    seed = null,
+    initialBankroll = null,
+    minBet = 5,
+    maxBet = 500,
+    variant = 'american',
+    allowEarlySurrender = false,
+    allowLateSurrender = false,
+  } = {}) {
     this.engine = new Engine();
-
-    // Game variant: 'american' (default) or 'european'
-    // European: Dealer receives only 1 card initially, hole card dealt after player actions
     this.variant = variant;
-
-    // Surrender options
-    // Early surrender: Can surrender before dealer checks for blackjack (more favorable to player)
-    // Late surrender: Can only surrender after dealer checks for blackjack (dealer BJ = full loss)
     this.allowEarlySurrender = allowEarlySurrender;
     this.allowLateSurrender = allowLateSurrender;
-
-    // Load standard deck - try multiple paths for source vs dist
-    let allTokens = [];
-    const possiblePaths = [
-      join(__dirname, 'token-sets', 'standard-deck.json'),  // When running from source
-      join(__dirname, '..', '..', 'examples', 'blackjack', 'token-sets', 'standard-deck.json')  // When running from dist
-    ];
-
-    let deckPath = possiblePaths.find(p => existsSync(p));
-
-    if (!deckPath) {
-      console.error("Failed to load deck file: Could not find standard-deck.json in any expected location");
-      console.error("Tried paths:", possiblePaths);
-    } else {
-      try {
-        const stackData = JSON.parse(readFileSync(deckPath, 'utf8'));
-        const baseTokens = parseTokenSetObject(stackData).tokens;
-
-        // Create multiple decks
-        for (let i = 0; i < numStacks; i++) {
-          const deckCopy = baseTokens.map(t => ({ ...t, id: `${t.id}-${i}` }));
-          allTokens.push(...deckCopy);
-        }
-      } catch (e) {
-        console.error("Failed to load deck file:", e.message);
-      }
-    }
-
-    // Create stack with new API (requires Chronicle session)
-    this.engine.stack = new Stack(this.engine.session, allTokens, { seed, autoInit: true });
-    if (seed !== null) {
-      this.engine.stack.shuffle(seed);
-    }
-
-    // Create zones
-    ['agent-hand', 'dealer-hand'].forEach(zone => {
-      if (!this.engine.space.zones.includes(zone)) {
-        this.engine.space.createZone(zone);
-      }
-    });
-
-    // Create a simple agent for single-player
-    this.engine.dispatch("agent:create", { name: "Player" });
-    this.engine.dispatch("game:setState", {
-      key: "agents",
-      patches: [{ path: ["Player", "resources"], value: { bankroll: initialBankroll || 1000, currentBet: 0 } }],
-    });
-
-    // Add game state tracking
-    this.gameState = {
-      dealerTurn: false,
-      gameOver: false,
-      agentStood: false,
-      result: null,
-      insuranceOffered: false,
-      insuranceTaken: false,
-      surrendered: false,
-      earlySurrenderOffered: false  // True after deal, before any action taken
-    };
-
-    // Betting configuration (if provided)
     this.hasBetting = initialBankroll !== null;
+    this.initialBankroll = initialBankroll ?? 1000;
     this.minBet = minBet;
     this.maxBet = maxBet;
-
-    // Side bets manager
     this.sideBetManager = new SideBetManager();
-
-    // No RuleEngine integration — the previous blackjack-rules.js registered
-    // blackjack:* actions that were never dispatched (dead code, now removed).
-    // Game flow is driven by direct method calls below.
-
-    // Re-load any state already present in Chronicle (e.g. when constructing
-    // a game over an existing engine that has synced state).
-    this.loadFromChronicle();
-
-    // When state arrives from a peer (CRDT sync/merge), load it back into
-    // local gameState / agent.resources. The source check avoids re-syncing
-    // our own local writes (which would be a no-op but could recurse).
-    this.engine.on("state:updated", (e) => {
-      if (e && (e.source === "sync" || e.source === "merge" || e.source === "load")) {
-        this.loadFromChronicle();
-      }
-    });
-
+    this._lifecycle = defaultLifecycle(allowEarlySurrender);
     this.debug = false;
-  }
-  
-  /**
-   * Sync game state and agent resources to the CRDT document.
-   * Called after each state mutation so peers receive updates via CRDT sync.
-   *
-   * This mirrors the snapshot-sync pattern used by examples/cuttle/crdt-actions.js:
-   * writes flow through engine.dispatch("game:setState", ...). Card movements
-   * (deal/hit/etc.) are already CRDT-backed via Stack/Space; this method covers
-   * the remaining plain-JS state: this.gameState and agent.resources.
-   */
-  syncToChronicle() {
-    // The game:setState handler runs synchronously (dispatch resolves the
-    // handler synchronously) and JSON-sanitizes centrally (strips undefined),
-    // so no async/await or deep clone is needed here.
-    this.engine.dispatch("game:setState", {
-      key: "gameState",
-      patches: [{ path: ["blackjack"], value: this.gameState }],
+
+    this._ready = this._initialize({ numStacks, seed });
+
+    this.engine.on('state:updated', (event) => {
+      const source = event?.payload?.source ?? event?.source;
+      // A peer id, merge source, load source, etc. all mean that the local
+      // facade must reload. Only an explicitly local change is ignored.
+      if (source !== undefined && source !== 'local') {
+        void this.loadFromChronicle();
+      }
     });
-    if (this.engine._agents && this.engine._agents.length > 0) {
-      for (const agent of this.engine._agents) {
-        this.engine.dispatch("game:setState", {
-          key: "agents",
-          patches: [{
-            path: [agent.name, "resources"],
-            value: {
-              bankroll: agent.resources?.bankroll,
-              currentBet: agent.resources?.currentBet,
-              insuranceBet: agent.resources?.insuranceBet,
-            },
-          }],
-        });
+  }
+
+  async _initialize({ numStacks, seed }) {
+    const possiblePaths = [
+      join(__dirname, 'token-sets', 'standard-deck.json'),
+      join(__dirname, '..', '..', 'examples', 'blackjack', 'token-sets', 'standard-deck.json'),
+    ];
+    const deckPath = possiblePaths.find((path) => existsSync(path));
+    let allTokens = [];
+    if (deckPath) {
+      const stackData = JSON.parse(readFileSync(deckPath, 'utf8'));
+      const baseTokens = parseTokenSetObject(stackData).tokens;
+      for (let i = 0; i < numStacks; i++) {
+        allTokens.push(...baseTokens.map((token) => ({ ...token, id: `${token.id}-${i}` })));
       }
     }
-  }
 
-  /**
-   * Load game state from the CRDT document into local instance fields.
-   * Called when state:updated is received from a peer (source sync/merge/load).
-   */
-  loadFromChronicle() {
-    const state = this.engine.session.state;
-    if (!state) return;
+    this.engine.stack = new Stack(this.engine.session, allTokens, { seed, autoInit: true });
+    if (seed !== null) this.engine.stack.shuffle(seed);
 
-    if (state.gameState && state.gameState.blackjack) {
-      const bj = state.gameState.blackjack;
-      // Merge synced fields into local gameState without replacing the object
-      // reference (other code holds references to this.gameState).
-      Object.assign(this.gameState, bj);
+    for (const zone of ['agent-hand', 'dealer-hand']) {
+      if (!this.engine.space.zones.includes(zone)) this.engine.space.createZone(zone);
     }
 
-    if (state.agents && this.engine._agents) {
-      for (const agent of this.engine._agents) {
-        const synced = state.agents[agent.name];
-        if (synced && synced.resources) {
-          agent.resources = agent.resources || {};
-          agent.resources.bankroll = synced.resources.bankroll;
-          agent.resources.currentBet = synced.resources.currentBet;
-          agent.resources.insuranceBet = synced.resources.insuranceBet;
+    await this.engine.dispatch('agent:create', { name: 'Player' });
+    await this.engine.dispatch('game:setState', {
+      key: 'blackjack',
+      patches: [
+        { path: ['lifecycle'], value: this._lifecycle },
+        { path: ['agents', 'Player', 'resources'], value: defaultResources(this.initialBankroll) },
+        { path: ['agents', 'Player', 'handZone'], value: 'agent-hand' },
+      ],
+    });
+    this.loadFromChronicle();
+  }
+
+  /** Read-only, detached Blackjack agent snapshots. */
+  getAgents() {
+    const state = clone(this.engine.session.state) ?? {};
+    const identities = state.agents ?? {};
+    const blackjackAgents = state.blackjack?.agents ?? {};
+    return Object.entries(identities).map(([name, identity]) => ({
+      ...clone(identity),
+      name,
+      ...(clone(blackjackAgents[name]) ?? {}),
+      resources: clone(blackjackAgents[name]?.resources ?? {}),
+    }));
+  }
+
+  getAgent(name = 'Player') {
+    return this.getAgents().find((agent) => agent.name === name) ?? null;
+  }
+
+  getActiveAgent() {
+    return this.getAgent('Player');
+  }
+
+  get gameState() {
+    return clone(this._lifecycle);
+  }
+
+  loadFromChronicle() {
+    const state = clone(this.engine.session.state) ?? {};
+    if (state.blackjack?.lifecycle) this._lifecycle = state.blackjack.lifecycle;
+    const resources = state.blackjack?.agents?.Player?.resources;
+    if (resources) {
+      if (resources.perfectPairsBet !== undefined) this.sideBetManager.perfectPairsBet = resources.perfectPairsBet;
+      if (resources.twentyOnePlus3Bet !== undefined) this.sideBetManager.twentyOnePlus3Bet = resources.twentyOnePlus3Bet;
+      if (resources.royalMatchBet !== undefined) this.sideBetManager.royalMatchBet = resources.royalMatchBet;
+      if (resources.superSevensBet !== undefined) this.sideBetManager.superSevensBet = resources.superSevensBet;
+    }
+  }
+
+  /** Commit only the lifecycle/resource fields changed by one game operation. */
+  async _commit(lifecycleFields = {}, resourceChanges = []) {
+    const patches = Object.entries(lifecycleFields)
+      .filter(([, value]) => value !== undefined)
+      .map(([field, value]) => ({ path: ['lifecycle', field], value: clone(value) }));
+    for (const change of resourceChanges) {
+      for (const [field, value] of Object.entries(change.fields ?? {})) {
+        if (value !== undefined) {
+          patches.push({ path: ['agents', change.name, 'resources', field], value: clone(value) });
         }
       }
     }
+    if (patches.length === 0) return;
+    await this.engine.dispatch('game:setState', { key: 'blackjack', patches });
+    this.loadFromChronicle();
   }
 
-  /**
-   * Start a new round
-   */
-  deal() {
-    // Clear existing hands
+  async syncToChronicle() {
+    await this._ready;
+    const agent = this.getAgent();
+    if (!agent) return;
+    await this._commit(
+      this._lifecycle,
+      [{ name: agent.name, fields: agent.resources }],
+    );
+  }
+
+  async setBet(amountOrName, maybeAmount) {
+    await this._ready;
+    const name = typeof amountOrName === 'string'
+      ? amountOrName
+      : typeof maybeAmount === 'string' ? maybeAmount : 'Player';
+    const amount = typeof amountOrName === 'string' ? maybeAmount : amountOrName;
+    const agent = this.getAgent(name);
+    if (!agent) throw new Error(`Agent "${name}" not found`);
+    if (!Number.isFinite(amount) || amount < 0) throw new Error('Invalid bet amount');
+    if (amount !== 0 && (amount < this.minBet || amount > this.maxBet)) {
+      throw new Error(`Bet must be between ${this.minBet} and ${this.maxBet}`);
+    }
+    if (amount > (agent.resources.bankroll ?? 0)) throw new Error('Insufficient funds');
+    await this._commit({}, [{ name, fields: { currentBet: amount } }]);
+    return this.getAgent(name);
+  }
+
+  async deal() {
+    await this._ready;
     this.engine.space.collectAllInto(this.engine.stack);
+    const lifecycle = defaultLifecycle(this.allowEarlySurrender);
+    const agent = this.getAgent();
+    const resources = agent?.resources ?? defaultResources(this.initialBankroll);
+    const resourceFields = {};
+    if (resources.currentBet > 0 && this.hasBetting) {
+      resourceFields.bankroll = resources.bankroll - resources.currentBet;
+    }
+    if ((resources.insuranceBet ?? 0) !== 0) resourceFields.insuranceBet = 0;
 
-    // Reset game state
-    this.gameState = {
-      dealerTurn: false,
-      gameOver: false,
-      agentStood: false,
-      result: null,
-      insuranceOffered: false,
-      insuranceTaken: false,
-      surrendered: false,
-      earlySurrenderOffered: this.allowEarlySurrender  // Available immediately after deal
-    };
-
-    // Deal 2 cards to agent
     for (let i = 0; i < 2; i++) {
       const card = this.engine.stack.draw();
-      if (card) this.engine.space.place("agent-hand", card, { faceUp: true });
+      if (card) this.engine.space.place('agent-hand', card, { faceUp: true });
     }
-
-    // Deal cards to dealer based on variant
     if (this.variant === 'european') {
-      // European: Only 1 card initially (face up)
-      const d1 = this.engine.stack.draw();
-      if (d1) this.engine.space.place("dealer-hand", d1, { faceUp: true });
+      const card = this.engine.stack.draw();
+      if (card) this.engine.space.place('dealer-hand', card, { faceUp: true });
     } else {
-      // American: 2 cards (one face down, one face up)
-      const d1 = this.engine.stack.draw();
-      const d2 = this.engine.stack.draw();
-      if (d1) this.engine.space.place("dealer-hand", d1, { faceUp: false });
-      if (d2) this.engine.space.place("dealer-hand", d2, { faceUp: true });
+      const hidden = this.engine.stack.draw();
+      const visible = this.engine.stack.draw();
+      if (hidden) this.engine.space.place('dealer-hand', hidden, { faceUp: false });
+      if (visible) this.engine.space.place('dealer-hand', visible, { faceUp: true });
     }
 
-    this.syncToChronicle();
+    await this._commit(lifecycle, [{ name: 'Player', fields: resourceFields }]);
     return this.getGameState();
   }
 
-  /**
-   * Agent hits (takes another card)
-   */
-  hit() {
-    if (this.gameState.gameOver) {
-      throw new Error("Game is over. Start a new round.");
-    }
-    if (this.gameState.agentStood) {
-      throw new Error("Agent has already stood.");
-    }
+  _agentCards(zone = 'agent-hand') {
+    return this.engine.space.zone(zone).map((placement) => placement.tokenSnapshot);
+  }
 
-    // Early surrender is no longer available once player takes any action
-    this.gameState.earlySurrenderOffered = false;
+  _dealerCards() {
+    return this._agentCards('dealer-hand');
+  }
 
+  /** Calculate the terminal bankroll/resource writes for one main hand. */
+  _terminalResourceFields(result, resources, dealerCards = this._dealerCards()) {
+    const fields = {
+      currentBet: 0,
+    };
+    let bankroll = resources.bankroll;
+    const bet = resources.currentBet ?? 0;
+    if (this.hasBetting) {
+      if (result === 'agent-blackjack') bankroll += bet * 2.5;
+      else if (result === 'agent') bankroll += bet * 2;
+      else if (result === 'push') bankroll += bet;
+
+      const insuranceBet = resources.insuranceBet ?? 0;
+      if (insuranceBet > 0 && isBlackjack(dealerCards)) bankroll += insuranceBet * 3;
+      fields.bankroll = bankroll;
+    }
+    if ((resources.insuranceBet ?? 0) !== 0) fields.insuranceBet = 0;
+    return fields;
+  }
+
+  async hit() {
+    await this._ready;
+    if (this._lifecycle.gameOver) throw new Error('Game is over. Start a new round.');
+    if (this._lifecycle.agentStood) throw new Error('Agent has already stood.');
+    const lifecycle = clone(this._lifecycle);
+    lifecycle.earlySurrenderOffered = false;
     const card = this.engine.stack.draw();
-    if (card) {
-      this.engine.space.place("agent-hand", card, { faceUp: true });
-    }
-
-    // Check for bust
-    const agentHand = this.engine.space.zone("agent-hand").map(p => p.tokenSnapshot);
-    if (isBusted(agentHand)) {
-      this.gameState.gameOver = true;
-      this.gameState.result = "dealer";
-    }
-
-    this.syncToChronicle();
-    return this.getGameState();
-  }
-
-  /**
-   * Agent stands (ends their turn)
-   */
-  stand() {
-    if (this.gameState.gameOver) {
-      throw new Error("Game is over. Start a new round.");
-    }
-    if (this.gameState.agentStood) {
-      throw new Error("Agent has already stood.");
-    }
-
-    // Early surrender is no longer available once player takes any action
-    this.gameState.earlySurrenderOffered = false;
-
-    this.gameState.agentStood = true;
-    this.gameState.dealerTurn = true;
-
-    // Variant-specific dealer card handling
-    if (this.variant === 'european') {
-      // European: Deal dealer's hole card now (after player finishes)
-      const holeCard = this.engine.stack.draw();
-      if (holeCard) this.engine.space.place("dealer-hand", holeCard, { faceUp: true });
-    } else {
-      // American: Reveal dealer's hidden card
-      const dealerHand = this.engine.space.zone("dealer-hand");
-      if (dealerHand.length > 0 && dealerHand[0]) {
-        this.engine.space.flip("dealer-hand", dealerHand[0].id, true);
-      }
-    }
-
-    // Play out dealer's hand
-    this.playDealerHand();
-
-    this.syncToChronicle();
-    return this.getGameState();
-  }
-
-  /**
-   * Double down - double bet and take exactly one more card
-   */
-  doubleDown() {
-    if (this.gameState.gameOver) {
-      throw new Error("Game is over. Start a new round.");
-    }
-    if (this.gameState.agentStood) {
-      throw new Error("Agent has already stood.");
-    }
-
-    // Early surrender is no longer available once player takes any action
-    this.gameState.earlySurrenderOffered = false;
-
-    const agentHand = this.engine.space.zone("agent-hand").map(p => p.tokenSnapshot);
-    if (!canDoubleDown(agentHand)) {
-      throw new Error("Cannot double down - must have exactly 2 cards.");
-    }
-
-    // Double the bet (if betting is enabled)
-    const agent = this.engine._agents[0];
-    if (this.hasBetting && agent.resources.currentBet > 0) {
-      if (agent.resources.bankroll < agent.resources.currentBet) {
-        throw new Error("Insufficient funds to double down.");
-      }
-      agent.resources.bankroll -= agent.resources.currentBet;
-      agent.resources.currentBet *= 2;
-    }
-
-    // Take exactly one card
-    const card = this.engine.stack.draw();
-    if (card) {
-      this.engine.space.place("agent-hand", card, { faceUp: true });
-    }
-
-    // Automatically stand after doubling down
-    this.gameState.agentStood = true;
-    this.gameState.dealerTurn = true;
-
-    // Check for bust
-    const newHand = this.engine.space.zone("agent-hand").map(p => p.tokenSnapshot);
-    if (isBusted(newHand)) {
-      this.gameState.gameOver = true;
-      this.gameState.result = "dealer";
-      this.syncToChronicle();
+    if (card) this.engine.space.place('agent-hand', card, { faceUp: true });
+    const cards = this._agentCards();
+    const fields = { earlySurrenderOffered: false };
+    if (isBusted(cards)) {
+      lifecycle.gameOver = true;
+      lifecycle.result = 'dealer';
+      lifecycle.dealerTurn = false;
+      fields.gameOver = true;
+      fields.result = 'dealer';
+      fields.dealerTurn = false;
+      const terminal = this._terminalResourceFields(lifecycle.result, this.getAgent().resources);
+      await this._commit(fields, [{ name: 'Player', fields: terminal }]);
       return this.getGameState();
     }
+    await this._commit(fields);
+    return this.getGameState();
+  }
 
-    // Variant-specific dealer card handling
+  _revealDealer() {
     if (this.variant === 'european') {
-      // European: Deal dealer's hole card now (after player finishes)
-      const holeCard = this.engine.stack.draw();
-      if (holeCard) this.engine.space.place("dealer-hand", holeCard, { faceUp: true });
+      const card = this.engine.stack.draw();
+      if (card) this.engine.space.place('dealer-hand', card, { faceUp: true });
+      return;
+    }
+    const dealerHand = this.engine.space.zone('dealer-hand');
+    if (dealerHand[0] && !dealerHand[0].faceUp) this.engine.space.flip('dealer-hand', dealerHand[0].id, true);
+  }
+
+  _playDealerHand(lifecycle, agentZone = 'agent-hand') {
+    this._revealDealer();
+    let dealerCards = this._dealerCards();
+    let dealerValue = getBestHandValue(dealerCards);
+    while (dealerValue < 17) {
+      const card = this.engine.stack.draw();
+      if (!card) break;
+      this.engine.space.place('dealer-hand', card, { faceUp: true });
+      dealerCards = this._dealerCards();
+      dealerValue = getBestHandValue(dealerCards);
+    }
+    lifecycle.dealerTurn = false;
+    lifecycle.gameOver = true;
+    lifecycle.result = determineWinner(this._agentCards(agentZone), dealerCards);
+  }
+
+  async stand() {
+    await this._ready;
+    if (this._lifecycle.gameOver) throw new Error('Game is over. Start a new round.');
+    if (this._lifecycle.agentStood) throw new Error('Agent has already stood.');
+    const lifecycle = clone(this._lifecycle);
+    lifecycle.earlySurrenderOffered = false;
+    lifecycle.agentStood = true;
+    lifecycle.dealerTurn = true;
+    this._playDealerHand(lifecycle);
+    const resourceFields = this._terminalResourceFields(lifecycle.result, this.getAgent().resources);
+    await this._commit({
+      earlySurrenderOffered: lifecycle.earlySurrenderOffered,
+      agentStood: lifecycle.agentStood,
+      dealerTurn: lifecycle.dealerTurn,
+      gameOver: lifecycle.gameOver,
+      result: lifecycle.result,
+      insuranceTaken: false,
+      insuranceOffered: false,
+    }, [{ name: 'Player', fields: resourceFields }]);
+    return this.getGameState();
+  }
+
+  async doubleDown() {
+    await this._ready;
+    if (this._lifecycle.gameOver) throw new Error('Game is over. Start a new round.');
+    if (this._lifecycle.agentStood) throw new Error('Agent has already stood.');
+    const cards = this._agentCards();
+    if (!canDoubleDown(cards)) throw new Error('Cannot double down - must have exactly 2 cards.');
+    const agent = this.getAgent();
+    const resources = agent.resources;
+    const resourceFields = {};
+    if (this.hasBetting && resources.currentBet > 0) {
+      if (resources.bankroll < resources.currentBet) throw new Error('Insufficient funds to double down.');
+      resourceFields.bankroll = resources.bankroll - resources.currentBet;
+      resourceFields.currentBet = resources.currentBet * 2;
+    }
+    const lifecycle = clone(this._lifecycle);
+    lifecycle.earlySurrenderOffered = false;
+    lifecycle.agentStood = true;
+    lifecycle.dealerTurn = true;
+    const card = this.engine.stack.draw();
+    if (card) this.engine.space.place('agent-hand', card, { faceUp: true });
+    if (isBusted(this._agentCards())) {
+      lifecycle.gameOver = true;
+      lifecycle.result = 'dealer';
+      lifecycle.dealerTurn = false;
     } else {
-      // American: Reveal dealer's hidden card
-      const dealerHand = this.engine.space.zone("dealer-hand");
-      if (dealerHand.length > 0 && dealerHand[0]) {
-        this.engine.space.flip("dealer-hand", dealerHand[0].id, true);
-      }
+      this._playDealerHand(lifecycle);
     }
-
-    // Play out dealer's hand
-    this.playDealerHand();
-
-    this.syncToChronicle();
+    const terminal = this._terminalResourceFields(lifecycle.result, { ...resources, ...resourceFields });
+    await this._commit({
+      earlySurrenderOffered: lifecycle.earlySurrenderOffered,
+      agentStood: lifecycle.agentStood,
+      dealerTurn: lifecycle.dealerTurn,
+      gameOver: lifecycle.gameOver,
+      result: lifecycle.result,
+      insuranceTaken: false,
+      insuranceOffered: false,
+    }, [{ name: 'Player', fields: { ...resourceFields, ...terminal } }]);
     return this.getGameState();
   }
 
-  /**
-   * Take insurance bet
-   */
-  takeInsurance(amount = null) {
-    // Insurance not available in European variant (dealer only has 1 card)
-    if (this.variant === 'european') {
-      throw new Error("Insurance not available in European blackjack variant.");
-    }
-
-    const dealerHand = this.engine.space.zone("dealer-hand").map(p => p.tokenSnapshot);
-    if (!canTakeInsurance(dealerHand)) {
-      throw new Error("Insurance not available - dealer must show an Ace.");
-    }
-
-    if (this.gameState.insuranceTaken) {
-      throw new Error("Insurance already taken.");
-    }
-
-    // Early surrender is no longer available after insurance decision
-    this.gameState.earlySurrenderOffered = false;
-
-    const agent = this.engine._agents[0];
+  async takeInsurance(amount = null) {
+    await this._ready;
+    if (this.variant === 'european') throw new Error('Insurance not available in European blackjack variant.');
+    if (!canTakeInsurance(this._dealerCards())) throw new Error('Insurance not available - dealer must show an Ace.');
+    if (this._lifecycle.insuranceTaken) throw new Error('Insurance already taken.');
+    const agent = this.getAgent();
     const insuranceAmount = amount !== null ? amount : agent.resources.currentBet / 2;
-
-    // Validate insurance bet
-    if (insuranceAmount > agent.resources.currentBet / 2) {
-      throw new Error(`Insurance bet cannot exceed half of original bet ($${agent.resources.currentBet / 2})`);
-    }
-    if (insuranceAmount > agent.resources.bankroll) {
-      throw new Error(`Insufficient funds for insurance. Bankroll: ${agent.resources.bankroll}`);
-    }
-
-    // Place insurance bet
-    agent.resources.bankroll -= insuranceAmount;
-    agent.resources.insuranceBet = insuranceAmount;
-    this.gameState.insuranceTaken = true;
-    this.gameState.insuranceOffered = true;
-
-    this.syncToChronicle();
+    if (insuranceAmount > agent.resources.currentBet / 2) throw new Error('Insurance bet cannot exceed half of original bet');
+    if (insuranceAmount > agent.resources.bankroll) throw new Error(`Insufficient funds for insurance. Bankroll: ${agent.resources.bankroll}`);
+    const lifecycle = clone(this._lifecycle);
+    lifecycle.earlySurrenderOffered = false;
+    lifecycle.insuranceTaken = true;
+    lifecycle.insuranceOffered = true;
+    await this._commit({
+      earlySurrenderOffered: false,
+      insuranceTaken: true,
+      insuranceOffered: true,
+    }, [{ name: 'Player', fields: {
+      bankroll: agent.resources.bankroll - insuranceAmount,
+      insuranceBet: insuranceAmount,
+    } }]);
     return this.getGameState();
   }
 
-  /**
-   * Resolve insurance bet (called internally)
-   */
-  resolveInsurance() {
-    const agent = this.engine._agents[0];
-    if (!agent.resources.insuranceBet) return;
-
-    const dealerHand = this.engine.space.zone("dealer-hand").map(p => p.tokenSnapshot);
-    const dealerHasBlackjack = isBlackjack(dealerHand);
-
-    if (dealerHasBlackjack) {
-      // Insurance pays 2:1
-      const payout = agent.resources.insuranceBet * 3;
-      agent.resources.bankroll += payout;
+  async resolveInsurance() {
+    await this._ready;
+    const agent = this.getAgent();
+    const insuranceBet = agent.resources.insuranceBet ?? 0;
+    if (!insuranceBet) return this.getGameState();
+    const dealerCards = this._dealerCards();
+    if (isBlackjack(dealerCards)) {
+      const dealerHand = this.engine.space.zone('dealer-hand');
+      if (dealerHand[0] && !dealerHand[0].faceUp) this.engine.space.flip('dealer-hand', dealerHand[0].id, true);
+      const lifecycle = clone(this._lifecycle);
+      lifecycle.dealerTurn = false;
+      lifecycle.gameOver = true;
+      lifecycle.result = determineWinner(this._agentCards(), dealerCards);
+      await this._commit({
+        dealerTurn: false,
+        gameOver: true,
+        result: lifecycle.result,
+        insuranceTaken: false,
+        insuranceOffered: false,
+      }, [{ name: 'Player', fields: this._terminalResourceFields(lifecycle.result, agent.resources, dealerCards) }]);
+      return this.getGameState();
     }
-
-    agent.resources.insuranceBet = 0;
-
-    this.syncToChronicle();
-  }
-
-  /**
-   * Early surrender - surrender BEFORE dealer checks for blackjack
-   *
-   * This is more favorable to the player because they can surrender
-   * even when dealer might have blackjack (showing Ace or 10).
-   * Player forfeits half their bet immediately.
-   *
-   * Must be called immediately after deal, before any other action.
-   */
-  earlySurrender() {
-    if (!this.allowEarlySurrender) {
-      throw new Error("Early surrender is not allowed in this game.");
-    }
-
-    if (this.gameState.gameOver) {
-      throw new Error("Game is over. Start a new round.");
-    }
-
-    if (!this.gameState.earlySurrenderOffered) {
-      throw new Error("Early surrender is no longer available. Must surrender immediately after deal.");
-    }
-
-    if (this.gameState.agentStood) {
-      throw new Error("Cannot surrender after standing.");
-    }
-
-    const agentHand = this.engine.space.zone("agent-hand").map(p => p.tokenSnapshot);
-    if (agentHand.length !== 2) {
-      throw new Error("Can only surrender with initial 2-card hand.");
-    }
-
-    // Early surrender: return half the bet, end immediately
-    // Dealer does NOT check for blackjack first
-    const agent = this.engine._agents[0];
-    if (this.hasBetting && agent.resources.currentBet > 0) {
-      // Return half the bet to the player
-      const halfBet = agent.resources.currentBet / 2;
-      agent.resources.bankroll += halfBet;
-    }
-
-    this.gameState.surrendered = true;
-    this.gameState.gameOver = true;
-    this.gameState.result = "surrender";
-
-    this.syncToChronicle();
+    await this._commit({}, [{ name: 'Player', fields: { insuranceBet: 0 } }]);
     return this.getGameState();
   }
 
-  /**
-   * Late surrender - surrender AFTER dealer checks for blackjack
-   *
-   * Only available after dealer has checked for (and doesn't have) blackjack.
-   * If dealer has blackjack, player loses full bet (no surrender option).
-   * Player forfeits half their bet.
-   *
-   * Must be called before taking any hit/stand actions.
-   */
-  surrender() {
-    if (!this.allowLateSurrender && !this.allowEarlySurrender) {
-      throw new Error("Surrender is not allowed in this game.");
+  async earlySurrender() {
+    await this._ready;
+    if (!this.allowEarlySurrender || !this._lifecycle.earlySurrenderOffered) {
+      throw new Error('Early surrender is no longer available.');
     }
-
-    if (this.gameState.gameOver) {
-      throw new Error("Game is over. Start a new round.");
-    }
-
-    if (this.gameState.agentStood) {
-      throw new Error("Cannot surrender after standing.");
-    }
-
-    const agentHand = this.engine.space.zone("agent-hand").map(p => p.tokenSnapshot);
-    if (agentHand.length !== 2) {
-      throw new Error("Can only surrender with initial 2-card hand.");
-    }
-
-    // If early surrender is still available, use that logic
-    if (this.gameState.earlySurrenderOffered && this.allowEarlySurrender) {
-      return this.earlySurrender();
-    }
-
-    // Late surrender: only available after insurance phase
-    // (In American blackjack, dealer would have already checked for BJ)
-    if (!this.allowLateSurrender) {
-      throw new Error("Late surrender is not allowed. Early surrender window has passed.");
-    }
-
-    // Return half the bet to the player
-    const agent = this.engine._agents[0];
-    if (this.hasBetting && agent.resources.currentBet > 0) {
-      const halfBet = agent.resources.currentBet / 2;
-      agent.resources.bankroll += halfBet;
-    }
-
-    this.gameState.surrendered = true;
-    this.gameState.gameOver = true;
-    this.gameState.result = "surrender";
-
-    this.syncToChronicle();
+    if (this._lifecycle.gameOver) throw new Error('Game is over. Start a new round.');
+    if (this._agentCards().length !== 2) throw new Error('Can only surrender with initial 2-card hand.');
+    const agent = this.getAgent();
+    const refund = this.hasBetting ? agent.resources.currentBet / 2 : 0;
+    const terminal = {
+      ...this._terminalResourceFields('surrender', agent.resources),
+      ...(refund ? { bankroll: agent.resources.bankroll + refund } : {}),
+    };
+    await this._commit({
+      surrendered: true,
+      gameOver: true,
+      result: 'surrender',
+      earlySurrenderOffered: false,
+      insuranceTaken: false,
+      insuranceOffered: false,
+    }, [{ name: 'Player', fields: terminal }]);
     return this.getGameState();
   }
 
-  /**
-   * Split hand into two separate hands
-   */
-  split() {
-    if (this.gameState.gameOver) {
-      throw new Error("Game is over. Start a new round.");
-    }
-    if (this.gameState.agentStood) {
-      throw new Error("Agent has already stood.");
-    }
+  async surrender() {
+    await this._ready;
+    if (!this.allowLateSurrender && !this.allowEarlySurrender) throw new Error('Surrender is not allowed in this game.');
+    if (this._lifecycle.earlySurrenderOffered && this.allowEarlySurrender) return this.earlySurrender();
+    if (this._lifecycle.gameOver || this._lifecycle.agentStood) throw new Error('Cannot surrender now.');
+    if (!this.allowLateSurrender) throw new Error('Late surrender is not allowed.');
+    if (this._agentCards().length !== 2) throw new Error('Can only surrender with initial 2-card hand.');
+    const agent = this.getAgent();
+    const refund = this.hasBetting ? agent.resources.currentBet / 2 : 0;
+    const terminal = {
+      ...this._terminalResourceFields('surrender', agent.resources),
+      ...(refund ? { bankroll: agent.resources.bankroll + refund } : {}),
+    };
+    await this._commit({ surrendered: true, gameOver: true, result: 'surrender', insuranceTaken: false, insuranceOffered: false },
+      [{ name: 'Player', fields: terminal }]);
+    return this.getGameState();
+  }
 
-    // Early surrender is no longer available once player takes any action
-    this.gameState.earlySurrenderOffered = false;
-
-    const agentHand = this.engine.space.zone("agent-hand").map(p => p.tokenSnapshot);
-    if (!canSplit(agentHand)) {
-      throw new Error("Cannot split - must have exactly 2 cards of the same rank.");
-    }
-
-    const agent = this.engine._agents[0];
-    if (this.hasBetting) {
-      if (agent.resources.bankroll < agent.resources.currentBet) {
-        throw new Error("Insufficient funds to split.");
-      }
-      // Deduct split bet
-      agent.resources.bankroll -= agent.resources.currentBet;
-    }
-
-    // Create split hand zone
-    if (!this.engine.space.zones.includes("agent-hand-split")) {
-      this.engine.space.createZone("agent-hand-split");
-    }
-
-    // Get the current placements and move second card to split hand
-    // We need to get the placement objects before moving to avoid index issues
-    const agentHandPlacements = this.engine.space.zone("agent-hand");
-    const firstCardPlacement = agentHandPlacements[0];
-    const secondCardPlacement = agentHandPlacements[1];
-
-    if (agentHandPlacements.length >= 2 && secondCardPlacement) {
-      // Move the second card to the split hand
-      this.engine.space.move(secondCardPlacement.id, "agent-hand", "agent-hand-split");
-    }
-
-    // Deal one new card to each hand
+  async split() {
+    await this._ready;
+    if (this._lifecycle.gameOver || this._lifecycle.agentStood) throw new Error('Cannot split now.');
+    const cards = this._agentCards();
+    if (!canSplit(cards)) throw new Error('Cannot split - must have exactly 2 cards of the same rank.');
+    const agent = this.getAgent();
+    if (this.hasBetting && agent.resources.bankroll < agent.resources.currentBet) throw new Error('Insufficient funds to split.');
+    const splitZone = 'agent-hand-split';
+    if (!this.engine.space.zones.includes(splitZone)) this.engine.space.createZone(splitZone);
+    const placements = this.engine.space.zone('agent-hand');
+    if (placements[1]) this.engine.space.move('agent-hand', splitZone, placements[1].id);
     const card1 = this.engine.stack.draw();
     const card2 = this.engine.stack.draw();
-    if (card1) this.engine.space.place("agent-hand", card1, { faceUp: true });
-    if (card2) this.engine.space.place("agent-hand-split", card2, { faceUp: true });
-
-    // Track that we have a split
-    this.gameState.hasSplit = true;
-    this.gameState.currentSplitHand = 0; // 0 = first hand, 1 = second hand
-    this.gameState.splitHandsCount = 2;
-    this.gameState.splitHandZones = ["agent-hand", "agent-hand-split"];
-
-    this.syncToChronicle();
+    if (card1) this.engine.space.place('agent-hand', card1, { faceUp: true });
+    if (card2) this.engine.space.place(splitZone, card2, { faceUp: true });
+    const lifecycle = clone(this._lifecycle);
+    lifecycle.earlySurrenderOffered = false;
+    lifecycle.hasSplit = true;
+    lifecycle.currentSplitHand = 0;
+    lifecycle.splitHandsCount = 2;
+    lifecycle.splitHandZones = ['agent-hand', splitZone];
+    lifecycle.splitHandStates = [{ stood: false, busted: false }, { stood: false, busted: false }];
+    lifecycle.splitResults = [];
+    const resourceFields = {
+      splitHandBets: [agent.resources.currentBet, agent.resources.currentBet],
+    };
+    if (this.hasBetting) resourceFields.bankroll = agent.resources.bankroll - agent.resources.currentBet;
+    await this._commit({
+      earlySurrenderOffered: false,
+      hasSplit: true,
+      currentSplitHand: 0,
+      splitHandsCount: 2,
+      splitHandZones: lifecycle.splitHandZones,
+      splitHandStates: lifecycle.splitHandStates,
+      splitResults: [],
+    }, [{ name: 'Player', fields: resourceFields }]);
     return this.getSplitGameState();
   }
 
-  /**
-   * Re-split a hand (split again after initial split)
-   * @param {number} handIndex - Which split hand to re-split (0 or 1)
-   */
-  reSplit(handIndex = 0) {
-    if (!this.gameState.hasSplit) {
-      throw new Error("No split hands to re-split.");
-    }
-
-    if (this.gameState.splitHandsCount >= 4) {
-      throw new Error("Maximum 4 hands reached. Cannot split further.");
-    }
-
-    const handZone = this.gameState.splitHandZones[handIndex];
-    const handCards = this.engine.space.zone(handZone).map(p => p.tokenSnapshot);
-
-    if (!canSplit(handCards)) {
-      throw new Error("Cannot re-split - hand must have exactly 2 cards of the same rank.");
-    }
-
-    const agent = this.engine._agents[0];
-    if (this.hasBetting) {
-      if (agent.resources.bankroll < agent.resources.currentBet) {
-        throw new Error("Insufficient funds to re-split.");
-      }
-      // Deduct re-split bet
-      agent.resources.bankroll -= agent.resources.currentBet;
-    }
-
-    // Create new split hand zone
-    const newSplitZone = `agent-hand-split-${this.gameState.splitHandsCount}`;
-    if (!this.engine.space.zones.includes(newSplitZone)) {
-      this.engine.space.createZone(newSplitZone);
-    }
-
-    // Move second card to new split hand
-    const handPlacements = this.engine.space.zone(handZone);
-    if (handPlacements.length >= 2) {
-      const secondCard = handPlacements[1];
-      this.engine.space.move(secondCard.id, handZone, newSplitZone);
-    }
-
-    // Deal one card to each hand
+  async reSplit(handIndex = 0) {
+    await this._ready;
+    if (!this._lifecycle.hasSplit || this._lifecycle.splitHandsCount >= 4) throw new Error('Cannot re-split this game.');
+    const zone = this._lifecycle.splitHandZones[handIndex];
+    const cards = this._agentCards(zone);
+    if (!canSplit(cards)) throw new Error('Cannot re-split - hand must have exactly 2 cards of the same rank.');
+    const agent = this.getAgent();
+    if (this.hasBetting && agent.resources.bankroll < agent.resources.currentBet) throw new Error('Insufficient funds to re-split.');
+    const newZone = `agent-hand-split-${this._lifecycle.splitHandsCount}`;
+    if (!this.engine.space.zones.includes(newZone)) this.engine.space.createZone(newZone);
+    const placements = this.engine.space.zone(zone);
+    if (placements[1]) this.engine.space.move(zone, newZone, placements[1].id);
     const card1 = this.engine.stack.draw();
     const card2 = this.engine.stack.draw();
-    if (card1) this.engine.space.place(handZone, card1, { faceUp: true });
-    if (card2) this.engine.space.place(newSplitZone, card2, { faceUp: true });
-
-    // Update split hands tracking
-    this.gameState.splitHandsCount++;
-    this.gameState.splitHandZones.push(newSplitZone);
-
-    this.syncToChronicle();
+    if (card1) this.engine.space.place(zone, card1, { faceUp: true });
+    if (card2) this.engine.space.place(newZone, card2, { faceUp: true });
+    const lifecycle = clone(this._lifecycle);
+    lifecycle.splitHandZones = [...lifecycle.splitHandZones, newZone];
+    lifecycle.splitHandStates = [...lifecycle.splitHandStates, { stood: false, busted: false }];
+    lifecycle.splitHandsCount += 1;
+    const bets = [...(agent.resources.splitHandBets ?? [])];
+    bets.push(agent.resources.currentBet);
+    const fields = { splitHandBets: bets };
+    if (this.hasBetting) fields.bankroll = agent.resources.bankroll - agent.resources.currentBet;
+    await this._commit({
+      splitHandZones: lifecycle.splitHandZones,
+      splitHandStates: lifecycle.splitHandStates,
+      splitHandsCount: lifecycle.splitHandsCount,
+    }, [{ name: 'Player', fields }]);
     return this.getSplitGameState();
   }
 
-  /**
-   * Get game state for split hands
-   */
+  _resolveSplitDraft(lifecycle, resources) {
+    const dealerCards = this._dealerCards();
+    const results = [];
+    let bankroll = resources.bankroll;
+    for (let i = 0; i < lifecycle.splitHandsCount; i++) {
+      const cards = this._agentCards(lifecycle.splitHandZones[i]);
+      const handState = lifecycle.splitHandStates[i] ?? { stood: false, busted: false };
+      const result = handState.busted ? 'dealer' : determineWinner(cards, dealerCards);
+      const bet = resources.splitHandBets?.[i] ?? resources.currentBet;
+      const payout = this.hasBetting
+        ? result === 'agent-blackjack' ? bet * 2.5
+          : result === 'agent' ? bet * 2
+            : result === 'push' ? bet : 0
+        : 0;
+      bankroll += payout;
+      results.push({ handIndex: i, result, cards, value: getBestHandValue(cards), busted: handState.busted });
+    }
+    lifecycle.splitResults = results;
+    lifecycle.gameOver = true;
+    lifecycle.dealerTurn = false;
+    lifecycle.result = results[0]?.result ?? null;
+    const fields = { currentBet: 0, splitHandBets: [] };
+    const insuranceBet = resources.insuranceBet ?? 0;
+    if (insuranceBet > 0 && isBlackjack(dealerCards)) bankroll += insuranceBet * 3;
+    if (insuranceBet !== 0) fields.insuranceBet = 0;
+    if (this.hasBetting) fields.bankroll = bankroll;
+    return fields;
+  }
+
+  _advanceSplitDraft(lifecycle, resources) {
+    const current = lifecycle.splitHandStates[lifecycle.currentSplitHand];
+    if (current && !current.stood && !current.busted) return {};
+    for (let i = lifecycle.currentSplitHand + 1; i < lifecycle.splitHandsCount; i++) {
+      const state = lifecycle.splitHandStates[i];
+      if (!state.stood && !state.busted) {
+        lifecycle.currentSplitHand = i;
+        return {};
+      }
+    }
+    lifecycle.dealerTurn = true;
+    this._playDealerHand(lifecycle, lifecycle.splitHandZones[0]);
+    return this._resolveSplitDraft(lifecycle, resources);
+  }
+
+  /** Resolve split hands in one lifecycle/resource commit. */
+  async resolveSplitHands() {
+    await this._ready;
+    if (!this._lifecycle.hasSplit) throw new Error('No split hands available.');
+    const lifecycle = clone(this._lifecycle);
+    lifecycle.dealerTurn = true;
+    this._playDealerHand(lifecycle, lifecycle.splitHandZones[0]);
+    const resourceFields = this._resolveSplitDraft(lifecycle, this.getAgent().resources);
+    await this._commit({
+      dealerTurn: lifecycle.dealerTurn,
+      gameOver: lifecycle.gameOver,
+      result: lifecycle.result,
+      splitResults: lifecycle.splitResults,
+      insuranceTaken: false,
+      insuranceOffered: false,
+    }, [{ name: 'Player', fields: resourceFields }]);
+    return this.getSplitGameState();
+  }
+
   getSplitGameState() {
-    const dealerHand = this.engine.space.zone("dealer-hand").map(p => p.tokenSnapshot);
-    const showFullDealer = this.gameState.gameOver || this.gameState.dealerTurn;
-
-    // Build split hands array dynamically based on actual split hands
-    const splitHands = [];
-    const handZones = this.gameState.splitHandZones || ["agent-hand", "agent-hand-split"];
-
-    // Initialize handStates if not exists
-    if (!this.gameState.splitHandStates) {
-      this.gameState.splitHandStates = handZones.map(() => ({ stood: false, busted: false }));
-    }
-
-    for (let i = 0; i < handZones.length; i++) {
-      const zone = handZones[i];
-      const cards = this.engine.space.zone(zone).map(p => p.tokenSnapshot);
-      const handState = this.gameState.splitHandStates[i] || { stood: false, busted: false };
-
-      if (cards.length > 0) {
-        splitHands.push({
-          zone,
-          cards,
-          value: getBestHandValue(cards),
-          busted: isBusted(cards) || handState.busted,
-          blackjack: isBlackjack(cards),
-          display: formatHand(cards),
-          canReSplit: canSplit(cards) && (this.gameState.splitHandsCount || 2) < 4,
-          stood: handState.stood,
-          active: i === this.gameState.currentSplitHand && !handState.stood && !handState.busted
-        });
-      }
-    }
-
+    const lifecycle = this._lifecycle;
+    const dealerHand = this._dealerCards();
+    const showFullDealer = lifecycle.gameOver || lifecycle.dealerTurn;
+    const zones = lifecycle.splitHandZones.length ? lifecycle.splitHandZones : ['agent-hand', 'agent-hand-split'];
+    const states = lifecycle.splitHandStates.length ? lifecycle.splitHandStates : zones.map(() => ({ stood: false, busted: false }));
+    const splitHands = zones.map((zone, index) => {
+      const cards = this._agentCards(zone);
+      const state = states[index] ?? { stood: false, busted: false };
+      return {
+        zone,
+        cards,
+        value: getBestHandValue(cards),
+        busted: isBusted(cards) || state.busted,
+        blackjack: isBlackjack(cards),
+        display: formatHand(cards),
+        canReSplit: canSplit(cards) && lifecycle.splitHandsCount < 4,
+        stood: state.stood,
+        active: index === lifecycle.currentSplitHand && !state.stood && !state.busted,
+      };
+    }).filter((hand) => hand.cards.length > 0);
     return {
       splitHands,
       dealerHand: {
@@ -706,440 +637,221 @@ export class BlackjackGame {
         value: showFullDealer ? getBestHandValue(dealerHand) : null,
         busted: showFullDealer ? isBusted(dealerHand) : null,
         blackjack: showFullDealer ? isBlackjack(dealerHand) : null,
-        display: formatHand(dealerHand, !showFullDealer)
+        display: formatHand(dealerHand, !showFullDealer),
       },
-      currentHand: this.gameState.currentSplitHand,
-      splitHandsCount: this.gameState.splitHandsCount || 2,
-      gameOver: this.gameState.gameOver,
-      results: this.gameState.splitResults || []
+      currentHand: lifecycle.currentSplitHand,
+      splitHandsCount: lifecycle.splitHandsCount || 2,
+      gameOver: lifecycle.gameOver,
+      results: lifecycle.splitResults || [],
     };
   }
 
-  /**
-   * Hit on a specific split hand
-   * @param {number} handIndex - Index of the hand to hit (0, 1, 2, or 3)
-   */
-  hitSplitHand(handIndex = null) {
-    if (!this.gameState.hasSplit) {
-      throw new Error("No split hands available.");
-    }
-
-    // Use current hand if not specified
-    const index = handIndex !== null ? handIndex : this.gameState.currentSplitHand;
-    const handZone = this.gameState.splitHandZones[index];
-
-    if (!handZone) {
-      throw new Error(`Invalid hand index: ${index}`);
-    }
-
-    // Check if this hand can still be played
-    const handState = this.gameState.splitHandStates[index];
-    if (handState.stood) {
-      throw new Error("Cannot hit - hand has already stood.");
-    }
-    if (handState.busted) {
-      throw new Error("Cannot hit - hand is busted.");
-    }
-
-    // Draw and place card
+  async hitSplitHand(handIndex = null) {
+    await this._ready;
+    if (!this._lifecycle.hasSplit) throw new Error('No split hands available.');
+    const index = handIndex === null ? this._lifecycle.currentSplitHand : handIndex;
+    const zone = this._lifecycle.splitHandZones[index];
+    if (!zone) throw new Error(`Invalid hand index: ${index}`);
+    const lifecycle = clone(this._lifecycle);
+    const handState = lifecycle.splitHandStates[index];
+    if (handState.stood || handState.busted) throw new Error('Cannot hit a completed hand.');
     const card = this.engine.stack.draw();
-    if (card) {
-      this.engine.space.place(handZone, card, { faceUp: true });
+    if (card) this.engine.space.place(zone, card, { faceUp: true });
+    const cards = this._agentCards(zone);
+    if (isBusted(cards)) handState.busted = true;
+    const resourceFields = this._advanceSplitDraft(lifecycle, this.getAgent().resources);
+    const lifecycleFields = {};
+    for (const field of ['currentSplitHand', 'dealerTurn', 'gameOver', 'result', 'splitResults']) {
+      if (JSON.stringify(lifecycle[field]) !== JSON.stringify(this._lifecycle[field])) lifecycleFields[field] = lifecycle[field];
     }
-
-    // Check for bust
-    const handCards = this.engine.space.zone(handZone).map(p => p.tokenSnapshot);
-    if (isBusted(handCards)) {
-      this.gameState.splitHandStates[index].busted = true;
-      // Auto-advance to next hand if busted
-      this.advanceToNextSplitHand();
+    if (JSON.stringify(lifecycle.splitHandStates) !== JSON.stringify(this._lifecycle.splitHandStates)) {
+      lifecycleFields.splitHandStates = lifecycle.splitHandStates;
     }
-
+    if (lifecycle.gameOver) {
+      lifecycleFields.insuranceTaken = false;
+      lifecycleFields.insuranceOffered = false;
+    }
+    await this._commit(lifecycleFields, Object.keys(resourceFields).length ? [{ name: 'Player', fields: resourceFields }] : []);
     return this.getSplitGameState();
   }
 
-  /**
-   * Stand on a specific split hand
-   * @param {number} handIndex - Index of the hand to stand (0, 1, 2, or 3)
-   */
-  standSplitHand(handIndex = null) {
-    if (!this.gameState.hasSplit) {
-      throw new Error("No split hands available.");
+  async standSplitHand(handIndex = null) {
+    await this._ready;
+    if (!this._lifecycle.hasSplit) throw new Error('No split hands available.');
+    const index = handIndex === null ? this._lifecycle.currentSplitHand : handIndex;
+    if (index < 0 || index >= this._lifecycle.splitHandsCount) throw new Error(`Invalid hand index: ${index}`);
+    const lifecycle = clone(this._lifecycle);
+    lifecycle.splitHandStates[index].stood = true;
+    const resourceFields = this._advanceSplitDraft(lifecycle, this.getAgent().resources);
+    const lifecycleFields = {};
+    for (const field of ['currentSplitHand', 'dealerTurn', 'gameOver', 'result', 'splitResults']) {
+      if (JSON.stringify(lifecycle[field]) !== JSON.stringify(this._lifecycle[field])) lifecycleFields[field] = lifecycle[field];
     }
-
-    // Use current hand if not specified
-    const index = handIndex !== null ? handIndex : this.gameState.currentSplitHand;
-
-    if (index < 0 || index >= this.gameState.splitHandsCount) {
-      throw new Error(`Invalid hand index: ${index}`);
+    if (JSON.stringify(lifecycle.splitHandStates) !== JSON.stringify(this._lifecycle.splitHandStates)) {
+      lifecycleFields.splitHandStates = lifecycle.splitHandStates;
     }
-
-    // Mark hand as stood
-    this.gameState.splitHandStates[index].stood = true;
-
-    // Advance to next hand or finish
-    this.advanceToNextSplitHand();
-
+    if (lifecycle.gameOver) {
+      lifecycleFields.insuranceTaken = false;
+      lifecycleFields.insuranceOffered = false;
+    }
+    await this._commit(lifecycleFields, Object.keys(resourceFields).length ? [{ name: 'Player', fields: resourceFields }] : []);
     return this.getSplitGameState();
   }
 
-  /**
-   * Double down on a specific split hand
-   * @param {number} handIndex - Index of the hand to double (0, 1, 2, or 3)
-   */
-  doubleDownSplitHand(handIndex = null) {
-    if (!this.gameState.hasSplit) {
-      throw new Error("No split hands available.");
-    }
-
-    // Use current hand if not specified
-    const index = handIndex !== null ? handIndex : this.gameState.currentSplitHand;
-    const handZone = this.gameState.splitHandZones[index];
-
-    if (!handZone) {
-      throw new Error(`Invalid hand index: ${index}`);
-    }
-
-    const handCards = this.engine.space.zone(handZone).map(p => p.tokenSnapshot);
-    if (!canDoubleDown(handCards)) {
-      throw new Error("Cannot double down - must have exactly 2 cards.");
-    }
-
-    // Double the bet (if betting is enabled)
-    const agent = this.engine._agents[0];
-    if (this.hasBetting && agent.resources.currentBet > 0) {
-      if (agent.resources.bankroll < agent.resources.currentBet) {
-        throw new Error("Insufficient funds to double down.");
-      }
-      agent.resources.bankroll -= agent.resources.currentBet;
-      // Note: We track the doubled bet in the BettingManager in cli.js
-    }
-
-    // Take exactly one card
+  async doubleDownSplitHand(handIndex = null) {
+    await this._ready;
+    if (!this._lifecycle.hasSplit) throw new Error('No split hands available.');
+    const index = handIndex === null ? this._lifecycle.currentSplitHand : handIndex;
+    const zone = this._lifecycle.splitHandZones[index];
+    const cards = this._agentCards(zone);
+    if (!canDoubleDown(cards)) throw new Error('Cannot double down - must have exactly 2 cards.');
+    const agent = this.getAgent();
+    const bet = agent.resources.splitHandBets?.[index] ?? agent.resources.currentBet;
+    if (this.hasBetting && agent.resources.bankroll < bet) throw new Error('Insufficient funds to double down.');
+    const lifecycle = clone(this._lifecycle);
+    const bets = [...(agent.resources.splitHandBets ?? [])];
+    bets[index] = bet * 2;
+    lifecycle.splitHandStates[index].stood = true;
     const card = this.engine.stack.draw();
-    if (card) {
-      this.engine.space.place(handZone, card, { faceUp: true });
+    if (card) this.engine.space.place(zone, card, { faceUp: true });
+    if (isBusted(this._agentCards(zone))) lifecycle.splitHandStates[index].busted = true;
+    const resources = { ...agent.resources, splitHandBets: bets };
+    if (this.hasBetting) resources.bankroll -= bet;
+    const resourceFields = { splitHandBets: bets };
+    if (this.hasBetting) resourceFields.bankroll = resources.bankroll;
+    Object.assign(resourceFields, this._advanceSplitDraft(lifecycle, resources));
+    const lifecycleFields = {};
+    for (const field of ['currentSplitHand', 'dealerTurn', 'gameOver', 'result', 'splitResults']) {
+      if (JSON.stringify(lifecycle[field]) !== JSON.stringify(this._lifecycle[field])) lifecycleFields[field] = lifecycle[field];
     }
-
-    // Check for bust
-    const newHandCards = this.engine.space.zone(handZone).map(p => p.tokenSnapshot);
-    if (isBusted(newHandCards)) {
-      this.gameState.splitHandStates[index].busted = true;
+    if (JSON.stringify(lifecycle.splitHandStates) !== JSON.stringify(this._lifecycle.splitHandStates)) {
+      lifecycleFields.splitHandStates = lifecycle.splitHandStates;
     }
-
-    // Automatically stand after doubling down
-    this.gameState.splitHandStates[index].stood = true;
-
-    // Advance to next hand
-    this.advanceToNextSplitHand();
-
+    if (lifecycle.gameOver) {
+      lifecycleFields.insuranceTaken = false;
+      lifecycleFields.insuranceOffered = false;
+    }
+    await this._commit(lifecycleFields, [{ name: 'Player', fields: resourceFields }]);
     return this.getSplitGameState();
   }
 
-  /**
-   * Advance to next split hand or finish all hands
-   * @private
-   */
-  advanceToNextSplitHand() {
-    // Find next hand that hasn't stood and isn't busted
-    for (let i = this.gameState.currentSplitHand + 1; i < this.gameState.splitHandsCount; i++) {
-      const handState = this.gameState.splitHandStates[i];
-      if (!handState.stood && !handState.busted) {
-        this.gameState.currentSplitHand = i;
-        return;
-      }
-    }
+  async placePerfectPairsBet(amount) { return this._placeSideBet('perfectPairsBet', amount, (value) => this.sideBetManager.placePerfectPairsBet(value)); }
+  async place21Plus3Bet(amount) { return this._placeSideBet('twentyOnePlus3Bet', amount, (value) => this.sideBetManager.place21Plus3Bet(value)); }
+  async placeRoyalMatchBet(amount) { return this._placeSideBet('royalMatchBet', amount, (value) => this.sideBetManager.placeRoyalMatchBet(value)); }
+  async placeSuperSevensBet(amount) { return this._placeSideBet('superSevensBet', amount, (value) => this.sideBetManager.placeSuperSevensBet(value)); }
 
-    // All hands complete - play dealer hand
-    this.gameState.dealerTurn = true;
-
-    // Variant-specific dealer card handling
-    if (this.variant === 'european') {
-      // European: Deal dealer's hole card now (after all players finish)
-      const holeCard = this.engine.stack.draw();
-      if (holeCard) this.engine.space.place("dealer-hand", holeCard, { faceUp: true });
-    } else {
-      // American: Reveal dealer's hidden card
-      const dealerHand = this.engine.space.zone("dealer-hand");
-      if (dealerHand.length > 0 && dealerHand[0]) {
-        this.engine.space.flip("dealer-hand", dealerHand[0].id, true);
-      }
-    }
-
-    // Play out dealer's hand
-    this.playDealerHand();
-
-    // Resolve all split hands
-    this.resolveSplitHands();
+  async _placeSideBet(field, amount, place) {
+    await this._ready;
+    const agent = this.getAgent();
+    if (!Number.isFinite(amount) || amount < 0) throw new Error('Invalid side bet amount');
+    if (this.hasBetting && agent.resources.bankroll < amount) throw new Error(`Insufficient funds for ${field}`);
+    place(amount);
+    const fields = { [field]: amount };
+    if (this.hasBetting) fields.bankroll = agent.resources.bankroll - amount;
+    await this._commit({}, [{ name: 'Player', fields }]);
+    return this.getAgent();
   }
 
-  /**
-   * Resolve all split hands and calculate payouts
-   * @private
-   */
-  resolveSplitHands() {
-    const dealerCards = this.engine.space.zone("dealer-hand").map(p => p.tokenSnapshot);
-    const agent = this.engine._agents[0];
-    const results = [];
-
-    for (let i = 0; i < this.gameState.splitHandsCount; i++) {
-      const handZone = this.gameState.splitHandZones[i];
-      const handCards = this.engine.space.zone(handZone).map(p => p.tokenSnapshot);
-      const handState = this.gameState.splitHandStates[i];
-
-      let result;
-      if (handState.busted) {
-        result = "dealer";
-      } else {
-        result = determineWinner(handCards, dealerCards);
-      }
-
-      results.push({
-        handIndex: i,
-        result,
-        cards: handCards,
-        value: getBestHandValue(handCards),
-        busted: handState.busted
-      });
-
-      // Calculate payout (if betting enabled)
-      if (this.hasBetting) {
-        let payout = 0;
-        const betAmount = agent.resources.currentBet;
-
-        if (result === "agent-blackjack") {
-          payout = betAmount + (betAmount * 1.5);
-        } else if (result === "agent") {
-          payout = betAmount * 2;
-        } else if (result === "push") {
-          payout = betAmount;
-        }
-
-        if (payout > 0) {
-          agent.resources.bankroll += payout;
-        }
-      }
-    }
-
-    this.gameState.splitResults = results;
-    this.gameState.gameOver = true;
-  }
-
-  /**
-   * Place Perfect Pairs side bet
-   * @param {number} amount - Bet amount
-   */
-  placePerfectPairsBet(amount) {
-    const agent = this.engine._agents[0];
-    if (this.hasBetting && agent.resources.bankroll < amount) {
-      throw new Error(`Insufficient funds for Perfect Pairs bet. Bankroll: ${agent.resources.bankroll}`);
-    }
-
-    if (this.hasBetting) {
-      agent.resources.bankroll -= amount;
-    }
-
-    this.sideBetManager.placePerfectPairsBet(amount);
-  }
-
-  /**
-   * Place 21+3 side bet
-   * @param {number} amount - Bet amount
-   */
-  place21Plus3Bet(amount) {
-    const agent = this.engine._agents[0];
-    if (this.hasBetting && agent.resources.bankroll < amount) {
-      throw new Error(`Insufficient funds for 21+3 bet. Bankroll: ${agent.resources.bankroll}`);
-    }
-
-    if (this.hasBetting) {
-      agent.resources.bankroll -= amount;
-    }
-
-    this.sideBetManager.place21Plus3Bet(amount);
-  }
-
-  /**
-   * Resolve all side bets (called after initial deal)
-   * @returns {object} - Side bet results
-   */
-  resolveSideBets() {
-    const playerCards = this.engine.space.zone("agent-hand").map(p => p.tokenSnapshot);
-    const dealerHand = this.engine.space.zone("dealer-hand").map(p => p.tokenSnapshot);
-
-    // Get dealer's up card (second card in American, first in European)
-    const dealerUpCard = this.variant === 'european' ? dealerHand[0] : dealerHand[1];
-
-    // Resolve Perfect Pairs
-    const perfectPairsResult = this.sideBetManager.resolvePerfectPairs(playerCards);
-    if (perfectPairsResult.win && this.hasBetting) {
-      const agent = this.engine._agents[0];
-      agent.resources.bankroll += perfectPairsResult.payout;
-    }
-
-    // Resolve 21+3
-    const twentyOnePlus3Result = this.sideBetManager.resolve21Plus3(playerCards, dealerUpCard);
-    if (twentyOnePlus3Result.win && this.hasBetting) {
-      const agent = this.engine._agents[0];
-      agent.resources.bankroll += twentyOnePlus3Result.payout;
-    }
-
-    return {
-      perfectPairs: perfectPairsResult,
-      twentyOnePlus3: twentyOnePlus3Result
+  async resolveSideBets() {
+    await this._ready;
+    const agent = this.getAgent();
+    const playerCards = this._agentCards();
+    const dealerCards = this._dealerCards();
+    const dealerUpCard = this.variant === 'european' ? dealerCards[0] : dealerCards[1];
+    const perfectPairs = this.sideBetManager.resolvePerfectPairs(playerCards);
+    const twentyOnePlus3 = this.sideBetManager.resolve21Plus3(playerCards, dealerUpCard);
+    const royalMatch = this.sideBetManager.resolveRoyalMatch(playerCards);
+    const superSevens = this.sideBetManager.resolveSuperSevens(playerCards, dealerUpCard);
+    const payout = [perfectPairs, twentyOnePlus3, royalMatch, superSevens]
+      .reduce((sum, result) => sum + (result.win ? result.payout : 0), 0);
+    const fields = {
+      perfectPairsBet: 0,
+      twentyOnePlus3Bet: 0,
+      royalMatchBet: 0,
+      superSevensBet: 0,
     };
+    if (this.hasBetting) fields.bankroll = agent.resources.bankroll + payout;
+    await this._commit({}, [{ name: 'Player', fields }]);
+    return { perfectPairs, twentyOnePlus3, royalMatch, superSevens };
   }
 
-  /**
-   * Play out dealer's hand automatically
-   */
-  playDealerHand() {
-    let dealerCards = this.engine.space.zone("dealer-hand").map(p => p.tokenSnapshot);
-    let dealerValue = getBestHandValue(dealerCards);
-
-    // Dealer hits on 16 or less, stands on 17+
-    while (dealerValue < 17) {
-      const card = this.engine.stack.draw();
-      if (!card) break;
-
-      this.engine.space.place("dealer-hand", card, { faceUp: true });
-      dealerCards = this.engine.space.zone("dealer-hand").map(p => p.tokenSnapshot);
-      dealerValue = getBestHandValue(dealerCards);
-    }
-
-    this.gameState.dealerTurn = false;
-    this.gameState.gameOver = true;
-
-    // Determine final result
-    const agentHand = this.engine.space.zone("agent-hand").map(p => p.tokenSnapshot);
-    this.gameState.result = determineWinner(agentHand, dealerCards);
-  }
-  
-  /**
-   * Get current game state
-   */
   getGameState() {
-    const agentHand = this.engine.space.zone("agent-hand").map(p => p.tokenSnapshot);
-    const dealerHand = this.engine.space.zone("dealer-hand").map(p => p.tokenSnapshot);
-
-    const agentValue = getBestHandValue(agentHand);
-    const agentBusted = isBusted(agentHand);
-    const agentBlackjack = isBlackjack(agentHand);
-
-    // Only show dealer's up card if game is not over
-    const showFullDealer = this.gameState.gameOver || this.gameState.dealerTurn;
-
-    // Check available actions
-    const canTakeActions = !this.gameState.gameOver &&
-                           !this.gameState.agentStood &&
-                           !agentBusted &&
-                           !agentBlackjack;
-
-    // Early surrender is only available immediately after deal, before any action
-    const canEarlySurrender = this.allowEarlySurrender &&
-                               this.gameState.earlySurrenderOffered &&
-                               agentHand.length === 2 &&
-                               !agentBlackjack &&
-                               !this.gameState.gameOver;
-
-    // Late surrender is available after insurance phase but before hit/stand
-    // Only when player still has 2 cards and hasn't taken any action
-    const canLateSurrender = this.allowLateSurrender &&
-                              !this.gameState.earlySurrenderOffered &&  // Insurance phase passed
-                              agentHand.length === 2 &&
-                              !agentBlackjack &&
-                              canTakeActions;
-
+    const lifecycle = this._lifecycle;
+    const agentHand = this._agentCards();
+    const dealerHand = this._dealerCards();
+    const showFullDealer = lifecycle.gameOver || lifecycle.dealerTurn;
+    const canTakeActions = !lifecycle.gameOver && !lifecycle.agentStood && !isBusted(agentHand) && !isBlackjack(agentHand);
+    const canEarlySurrender = this.allowEarlySurrender && lifecycle.earlySurrenderOffered && agentHand.length === 2 && !isBlackjack(agentHand) && !lifecycle.gameOver;
+    const canLateSurrender = this.allowLateSurrender && !lifecycle.earlySurrenderOffered && agentHand.length === 2 && !isBlackjack(agentHand) && canTakeActions;
     return {
       agentHand: {
         cards: agentHand,
-        value: agentValue,
-        busted: agentBusted,
-        blackjack: agentBlackjack,
-        display: formatHand(agentHand)
+        value: getBestHandValue(agentHand),
+        busted: isBusted(agentHand),
+        blackjack: isBlackjack(agentHand),
+        display: formatHand(agentHand),
       },
       dealerHand: {
         cards: dealerHand,
         value: showFullDealer ? getBestHandValue(dealerHand) : null,
         busted: showFullDealer ? isBusted(dealerHand) : null,
         blackjack: showFullDealer ? isBlackjack(dealerHand) : null,
-        display: formatHand(dealerHand, !showFullDealer)
+        display: formatHand(dealerHand, !showFullDealer),
       },
-      gameOver: this.gameState.gameOver,
-      result: this.gameState.result,
+      gameOver: lifecycle.gameOver,
+      result: lifecycle.result,
       canHit: canTakeActions,
       canStand: canTakeActions,
       canDouble: canTakeActions && canDoubleDown(agentHand),
       canSplit: canTakeActions && canSplit(agentHand),
-      canInsurance: this.variant === 'american' &&
-                    agentHand.length === 2 &&
-                    !this.gameState.insuranceOffered &&
-                    canTakeInsurance(dealerHand),
+      canInsurance: this.variant === 'american' && agentHand.length === 2 && !lifecycle.insuranceOffered && canTakeInsurance(dealerHand),
       canEarlySurrender,
       canSurrender: canEarlySurrender || canLateSurrender,
-      variant: this.variant
+      variant: this.variant,
     };
   }
 
-  /**
-   * Start a fresh round (collect and reshuffle)
-   */
-  newRound() {
+  async playDealerHand() {
+    await this._ready;
+    const lifecycle = clone(this._lifecycle);
+    lifecycle.dealerTurn = true;
+    this._playDealerHand(lifecycle);
+    const resourceFields = this._terminalResourceFields(lifecycle.result, this.getAgent().resources);
+    await this._commit({
+      dealerTurn: lifecycle.dealerTurn,
+      gameOver: lifecycle.gameOver,
+      result: lifecycle.result,
+      insuranceTaken: false,
+      insuranceOffered: false,
+    }, [{ name: 'Player', fields: resourceFields }]);
+    return this.getGameState();
+  }
+
+  async newRound() {
+    await this._ready;
     this.engine.space.collectAllInto(this.engine.stack);
-    if (this.engine.stack.size < 52) {
-      this.engine.stack.shuffle();
-    }
+    if (this.engine.stack.size < 52) this.engine.stack.shuffle();
     return this.deal();
   }
-  
-  /**
-   * Get formatted result message
-   */
+
   getResultMessage() {
-    const result = this.gameState.result;
-    if (!result) return null;
-
-    switch (result) {
-      case "agent-blackjack":
-        return "🎉 BLACKJACK! You win 3:2!";
-      case "agent":
-        return "🎉 You win!";
-      case "dealer":
-        return "😞 Dealer wins.";
-      case "push":
-        return "🤝 Push - tie game.";
-      case "surrender":
-        return "🏳️ Surrendered - half bet returned.";
-      default:
-        return null;
+    switch (this._lifecycle.result) {
+      case 'agent-blackjack': return '🎉 BLACKJACK! You win 3:2!';
+      case 'agent': return '🎉 You win!';
+      case 'dealer': return '😞 Dealer wins.';
+      case 'push': return '🤝 Push - tie game.';
+      case 'surrender': return '🏳️ Surrendered - half bet returned.';
+      default: return null;
     }
   }
 
-  /**
-   * Get betting statistics (if betting is enabled)
-   */
   getStats() {
-    if (!this.hasBetting) {
-      return null;
-    }
-
-    const agent = this.engine._agents[0];
-    const netProfit = agent.resources.bankroll - (this.hasBetting ? agent.resources.bankroll : 1000);
-
-    return {
-      handsPlayed: 0, // Would need to track this
-      currentBankroll: agent.resources.bankroll,
-      netProfit,
-      winRate: 0
-    };
+    if (!this.hasBetting) return null;
+    const bankroll = this.getAgent()?.resources.bankroll ?? this.initialBankroll;
+    return { handsPlayed: 0, currentBankroll: bankroll, netProfit: bankroll - this.initialBankroll, winRate: 0 };
   }
 
-  /**
-   * Check if player can afford to continue (betting mode only)
-   */
   isBroke() {
-    if (!this.hasBetting) return false;
-    const agent = this.engine._agents[0];
-    return agent.resources.bankroll < this.minBet;
+    return this.hasBetting && (this.getAgent()?.resources.bankroll ?? 0) < this.minBet;
   }
 }

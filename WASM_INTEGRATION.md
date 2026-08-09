@@ -23,9 +23,9 @@ path is the **only** dispatch path.
 
 All actions (`category:verb`) route through `engine.dispatch()` to the TypeScript
 `ActionRegistry`, which mutates the Automerge Chronicle via `session.change()`.
-The `ActionProfiler` is wired into `Engine.dispatch` via `globalProfiler` (from
-`benchmark/ActionProfiler.js`), so per-action timing is collected whenever
-profiling is enabled.
+The `ActionProfiler` is available through explicit `EngineOptions.profiler`
+injection. Pass `globalProfiler` from `benchmark/ActionProfiler.js` when
+profiling is desired; ordinary Engine instances do not auto-profile.
 
 ## Historical reference
 

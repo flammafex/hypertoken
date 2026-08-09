@@ -16,6 +16,7 @@
  */
 
 import { DispatchError, Engine } from "../engine/Engine.js";
+import { Action } from "../engine/Action.js";
 import { registerAction, unregisterAction } from "../engine/actions.js";
 
 let testCount = 0;
@@ -43,7 +44,7 @@ function assertEquals(actual: unknown, expected: unknown, message: string): void
   if (actual !== expected) throw new Error(`${message}: expected ${String(expected)}, got ${String(actual)}`);
 }
 
-async function withAction(type: string, handler: (engine: Engine, payload?: any) => unknown, fn: () => Promise<void>): Promise<void> {
+async function withAction(type: string, handler: (...args: any[]) => unknown, fn: () => Promise<void>): Promise<void> {
   registerAction(type, handler);
   try {
     await fn();
@@ -135,6 +136,60 @@ await test("async handler rejection has no success effects", async () => {
   });
 });
 
+await test("mutate-then-fail reports partial state and invalidates checkpoints", async () => {
+  await withAction("test:mutateThenFail", (_engine: Engine, _payload: any, context: any) => {
+    return context.mutate("game:setState", {
+      key: "partialFailure",
+      value: true,
+      replace: true,
+    }).then(() => {
+      throw new Error("partial failure");
+    });
+  }, async () => {
+    const engine = new Engine();
+    for (let i = 0; i < 51; i++) await engine.dispatch("debug:log", { i });
+    assertEquals((engine.historyManager as any)._checkpoints.length, 1, "successful history should have a checkpoint");
+
+    let failedEvents = 0;
+    let reportedStateChange = false;
+    engine.on("engine:dispatchFailed", event => {
+      failedEvents++;
+      reportedStateChange = event.payload.payload.stateMayHaveChanged === true;
+    });
+    const historyBefore = engine.history.length;
+    const outcome = await engine.dispatchChecked("test:mutateThenFail");
+
+    assert(!outcome.ok, "mutate-then-fail should fail");
+    assertEquals(outcome.error.stateMayHaveChanged, true, "failure outcome should report possible state change");
+    assertEquals(engine.history.length, historyBefore, "failed action must not enter history");
+    assert((engine.session.state as any).partialFailure === true, "partial mutation must remain visible");
+    assertEquals((engine.historyManager as any)._checkpoints.length, 0, "partial failure should invalidate checkpoints only");
+    assertEquals(failedEvents, 1, "dispatchFailed should be emitted exactly once");
+    assert(reportedStateChange, "dispatchFailed should report stateMayHaveChanged");
+  });
+});
+
+await test("async mutate-then-fail preserves the same failure reporting", async () => {
+  await withAction("test:asyncMutateThenFail", async (_engine: Engine, _payload: any, context: any) => {
+    await context.mutate("game:setState", {
+      key: "asyncPartialFailure",
+      value: true,
+      replace: true,
+    });
+    throw new Error("async partial failure");
+  }, async () => {
+    const engine = new Engine();
+    let failedEvents = 0;
+    engine.on("engine:dispatchFailed", () => { failedEvents++; });
+    const outcome = await engine.dispatchChecked("test:asyncMutateThenFail");
+
+    assert(!outcome.ok, "async mutate-then-fail should fail");
+    assertEquals(outcome.error.stateMayHaveChanged, true, "async failure should report possible state change");
+    assert((engine.session.state as any).asyncPartialFailure === true, "async partial mutation must remain visible");
+    assertEquals(failedEvents, 1, "async dispatchFailed should be emitted exactly once");
+  });
+});
+
 await test("synchronous failures have no success effects", async () => {
   await withAction("test:noEffects", () => { throw new Error("failed"); }, async () => {
     const engine = new Engine();
@@ -182,6 +237,31 @@ await test("throwing engine:action listeners are post-commit errors", async () =
     assertEquals(outcome.result, "committed", "committed result should be returned");
     assertEquals(engine.history.length, initialHistoryLength + 1, "committed action should remain in history");
     assertEquals(postCommitErrors, 1, "listener failure should be reported separately");
+  });
+});
+
+await test("dispatch preserves overridable Engine.apply hooks", async () => {
+  await withAction("test:overrideMutation", (_engine: Engine, _payload: any, context: any) => {
+    return context.mutate("game:setState", {
+      key: "overrideMutation",
+      value: true,
+      replace: true,
+    });
+  }, async () => {
+    class ApplyOverrideEngine extends Engine {
+      applyCalls = 0;
+
+      override apply(action: Action): any {
+        this.applyCalls++;
+        return super.apply(action);
+      }
+    }
+
+    const engine = new ApplyOverrideEngine();
+    await engine.dispatch("test:overrideMutation");
+    assertEquals(engine.applyCalls, 1, "dispatch should invoke the public overridable apply hook");
+    assertEquals(engine.history.length, 1, "overridden dispatch should keep one outer history entry");
+    assert((engine.session.state as any).overrideMutation === true, "internal context mutation should still execute");
   });
 });
 

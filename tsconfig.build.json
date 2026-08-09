@@ -1,0 +1,29 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": "./",
+    "declaration": true,
+    "declarationMap": false,
+    "sourceMap": false,
+    "noEmitOnError": true,
+    "allowJs": true,
+    "checkJs": false
+  },
+  "include": [
+    "core/**/*.ts",
+    "engine/**/*.ts",
+    "network/**/*.ts",
+    "cli/**/*.ts",
+    "mcp/**/*.ts",
+    "benchmark/ActionProfiler.ts",
+    "examples/cuttle/CuttleGame.ts"
+  ],
+  "exclude": [
+    "dist/**",
+    "test/**",
+    "core/browser/**",
+    "examples/**/*.js",
+    "**/*.test.ts"
+  ]
+}

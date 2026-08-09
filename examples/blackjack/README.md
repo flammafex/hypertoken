@@ -181,15 +181,35 @@ const game = new MultiagentBlackjackGame(engine, {
   initialBankroll: 1000
 });
 
-// Agents place bets
-engine._agents.forEach(agent => agent.resources.currentBet = 10);
+// Blackjack-owned state is asynchronous and never mutates engine._agents.
+await game._ready;
+await game.setBet('Alice', 10);
+await game.setBet('Bob', 10);
 
-game.deal();
-game.hit();   // Current agent hits
-game.stand(); // Current agent stands
+await game.deal();
+await game.hit();   // Current agent hits
+await game.stand(); // Current agent stands
 ```
 
 ## How It Works
+
+### Async CRDT integration boundary
+
+The Node Blackjack facades expose `getAgents()`, `getAgent()`, and
+`getActiveAgent()` as detached read snapshots. Use `await game._ready` before
+reading a newly constructed game and await `setBet`, `deal`, `hit`, `stand`,
+double, split, surrender, insurance, side-bet, and resolution methods.
+
+Blackjack lifecycle and player-owned resources are stored under
+`doc.blackjack`; hand zones are persisted at
+`doc.blackjack.agents[name].handZone`. `doc.agents` is retained for Engine
+identity only. Each Blackjack mutator commits its changed lifecycle/resource
+fields with one `game:setState` patch batch. Card Stack/Space changes are
+separate CRDT operations. Only the host bootstraps multiagent identities and
+zones; clients reload them from CRDT sync, including peer-id sources. Terminal
+win, push, loss, insurance, and split resolution settle bankroll and clear the
+wager in that same state commit. Multiagent resource commits occur before the
+GameLoop starts or advances.
 
 ### Token-Based Cards
 
@@ -279,10 +299,11 @@ const game = new BlackjackGame({
 });
 
 // Place bet before dealing
-game.deal(betAmount);
+await game.setBet(betAmount);
+await game.deal();
 
 // Payout calculated automatically
-const state = game.stand();
+const state = await game.stand();
 console.log(state.payout); // { bet, payout, netGain, bankroll }
 ```
 
@@ -292,7 +313,7 @@ console.log(state.payout); // { bet, payout, netGain, bankroll }
 while (!gameState.allAgentsFinished) {
   const currentAgent = game.getCurrentAgent();
   // Current agent makes decision
-  game.hit(); // or game.stand()
+  await game.hit(); // or await game.stand()
 }
 // Dealer plays automatically after all agents finish
 ```
@@ -333,7 +354,7 @@ HyperToken Blackjack now includes a complete casino experience with all advanced
 Double your bet and receive exactly one more card, then automatically stand:
 ```javascript
 // In CLI: Press 'd' when you have exactly 2 cards
-game.doubleDown();
+await game.doubleDown();
 
 // The implementation:
 // 1. Doubles the current bet
@@ -346,7 +367,7 @@ game.doubleDown();
 When you have two cards of the same rank, split them into two separate hands:
 ```javascript
 // In CLI: Press 'l' when you have a matching pair
-game.split();
+await game.split();
 
 // The implementation:
 // 1. Checks for matching card ranks
@@ -360,7 +381,7 @@ game.split();
 When dealer shows an Ace, take insurance to protect against dealer blackjack:
 ```javascript
 // In CLI: Press 'i' when dealer shows Ace
-game.takeInsurance();
+await game.takeInsurance();
 
 // The implementation:
 // 1. Allows bet up to half the original wager
@@ -380,9 +401,9 @@ Optional side bets add extra excitement and payout opportunities:
 
 **Perfect Pairs** - Bet on whether your first two cards will be a pair:
 ```javascript
-game.placePerfectPairsBet(10); // Place $10 side bet
-game.deal();
-const sideBetResults = game.resolveSideBets();
+await game.placePerfectPairsBet(10); // Place $10 side bet
+await game.deal();
+const sideBetResults = await game.resolveSideBets();
 
 // Payouts:
 // - Mixed Pair (different colors): 5:1
@@ -392,9 +413,9 @@ const sideBetResults = game.resolveSideBets();
 
 **21+3** - Bet on a 3-card poker hand (your 2 cards + dealer's up card):
 ```javascript
-game.place21Plus3Bet(10); // Place $10 side bet
-game.deal();
-const sideBetResults = game.resolveSideBets();
+await game.place21Plus3Bet(10); // Place $10 side bet
+await game.deal();
+const sideBetResults = await game.resolveSideBets();
 
 // Payouts:
 // - Flush: 5:1
@@ -439,10 +460,10 @@ const results = game.resolveDealerDependentSideBets();
 Split again when you receive another matching card:
 ```javascript
 // Initial split
-game.split(); // Split first pair
+await game.split(); // Split first pair
 
 // If you get another pair on one of the split hands
-game.reSplit(0); // Re-split hand #0
+await game.reSplit(0); // Re-split hand #0
 
 // Maximum 4 hands total
 // Each hand requires an additional bet equal to the original wager
@@ -452,11 +473,11 @@ game.reSplit(0); // Re-split hand #0
 Surrender before the dealer checks for blackjack - more favorable to the player:
 ```javascript
 const game = new BlackjackGame({ allowEarlySurrender: true });
-game.deal();
+await game.deal();
 
 // Can surrender immediately after deal, before any other action
 if (gameState.canEarlySurrender) {
-  game.earlySurrender();  // Forfeit half bet, hand ends immediately
+  await game.earlySurrender();  // Forfeit half bet, hand ends immediately
 }
 
 // Key differences from late surrender:
@@ -470,11 +491,11 @@ if (gameState.canEarlySurrender) {
 Surrender after the dealer checks for blackjack:
 ```javascript
 const game = new BlackjackGame({ allowLateSurrender: true });
-game.deal();
+await game.deal();
 
 // Late surrender available after insurance phase
 if (gameState.canSurrender) {
-  game.surrender();  // Forfeit half bet
+  await game.surrender();  // Forfeit half bet
 }
 
 // Key differences from early surrender:

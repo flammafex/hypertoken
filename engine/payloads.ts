@@ -52,7 +52,7 @@ export interface SourceDrawPayload        { count?: number }
 export interface SourceShufflePayload     { seed?: number }
 export interface SourceBurnPayload        { count?: number }
 export interface SourceAddStackPayload    { stack: Stack }
-export interface SourceRemoveStackPayload { stack: Stack }
+export interface SourceRemoveStackPayload { stack?: Stack; stackId?: string }
 
 // ─── Agent ───────────────────────────────────────────────────────────────────
 export interface AgentCreatePayload           { id?: string; name: string; meta?: Record<string, unknown> }

@@ -197,15 +197,29 @@ async function runTests(): Promise<void> {
   await runTest("tokens:collect: gathers from stack/discards/drawn/source/zones in order", async () => {
     const engine = new Engine();
 
-    // Seed the CRDT doc with stack/source/zones state via game:setState.
+    // Seed current-version container state via game:setState. Ordered Stack and
+    // Source facades require stable entry IDs and rank sidecars.
     await engine.dispatch("game:setState", {
       key: "stack",
-      value: { stack: [token("s1"), token("s2")], drawn: [token("d1")], discards: [token("di1")] },
+      value: {
+        stack: [token("s1", { _entryId: "stack-s1" }), token("s2", { _entryId: "stack-s2" })],
+        drawn: [token("d1")],
+        discards: [token("di1")],
+        orderingVersion: 1,
+        stackRanks: { "stack-s1": 0, "stack-s2": 1 },
+        resetEntries: {},
+      },
       replace: true,
     });
     await engine.dispatch("game:setState", {
       key: "source",
-      value: { tokens: [token("src1")] },
+      value: {
+        tokens: [token("src1", { _entryId: "source-src1", _sourceStackId: "source-deck" })],
+        stackIds: ["source-deck"],
+        orderingVersion: 1,
+        tokenRanks: { "source-src1": 0 },
+        resetEntries: { "source-deck": {} },
+      },
       replace: true,
     });
     await engine.dispatch("game:setState", {

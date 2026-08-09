@@ -23,13 +23,14 @@ async function run() {
   const host = new Engine();
   const hostRules = new RuleEngine(host);
   host.useRuleEngine(hostRules);
+  let executionCount = 0;
 
   // Define a One-Time Rule
   hostRules.addRule(
     "first-blood", 
     // Explicitly type parameters to satisfy strict mode
     (engine: Engine, lastAction?: Action | null) => lastAction?.type === "test:action",
-    (engine: Engine) => { console.log("   ⚡ [Host] Rule 'first-blood' executed!"); },
+    (_engine: Engine) => { executionCount++; },
     { once: true }
   );
 
@@ -45,6 +46,11 @@ async function run() {
   // 4. Trigger Rule on Host
   console.log("\n💥 Host: Dispatching trigger action...");
   await host.dispatch("test:action", {});
+  await hostRules.whenIdle();
+  if (executionCount !== 1) {
+    console.error(`❌ Expected one local rule execution, got ${executionCount}`);
+    process.exit(1);
+  }
 
   // Wait for sync
   await sleep(500);
@@ -64,15 +70,9 @@ async function run() {
   console.log("\n🔄 Host: Dispatching trigger AGAIN...");
   let reFired = false;
   
-  // Hack to trap console log for verify
-  const origLog = console.log;
-  console.log = (msg: any) => { 
-    if (typeof msg === 'string' && msg.includes("first-blood")) reFired = true; 
-    origLog(msg);
-  };
-
   await host.dispatch("test:action", {});
-  console.log = origLog;
+  await hostRules.whenIdle();
+  reFired = executionCount > 1;
 
   if (reFired) {
     console.error("❌ Rule re-fired! 'once: true' constraint failed.");

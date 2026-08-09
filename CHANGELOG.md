@@ -8,6 +8,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 Prior to 0.3.0 the project did not maintain a changelog; earlier history is
 available via `git log`.
 
+## [Unreleased]
+
+### Changed
+- The package now ships a TypeScript-built ESM runtime with root and documented
+  deep `.js` exports, declaration files, a restrictive npm files allowlist, and
+  isolated `release:check` package smoke coverage.
+- Token-set loading is available from the public root entrypoint through
+  `loadTokenSetJSON(url, fetchImpl?)`; profiling remains explicit through
+  `EngineOptions.profiler` rather than automatic global injection.
+
 ## [0.4.0] - 2026-08-05
 
 ### Removed
@@ -18,9 +28,9 @@ available via `git log`.
   `test/audit-parity.js`). The `disableWasm` option was removed from the
   `Engine`. All actions now route through the single TypeScript `ActionRegistry`
   path, which mutates the Automerge Chronicle via `session.change()`. The
-  `ActionProfiler` is wired into `Engine.dispatch` via `globalProfiler` (from
-  `benchmark/ActionProfiler.js`). The pre-removal state is preserved at the git
-  tag `pre-rust-removal`.
+  `ActionProfiler` is available through explicit `EngineOptions.profiler`
+  injection; callers may pass `globalProfiler` from `benchmark/ActionProfiler.js`.
+  The pre-removal state is preserved at the git tag `pre-rust-removal`.
 
 ### Changed
 - **Chronicle-incremental parity coverage.** `test/testChronicleIncremental.ts`

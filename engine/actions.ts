@@ -19,7 +19,9 @@
  */
 
 import { Engine } from "./Engine.js";
-import { IToken } from "../core/types.js";
+import { IActionPayload, IToken } from "../core/types.js";
+import { Stack } from "../core/Stack.js";
+import { Source } from "../core/Source.js";
 import { shuffleArray } from "../core/random.js";
 import type { IEngineAgent } from "./types.js";
 import type {
@@ -43,7 +45,18 @@ import type {
   TokenMergePayload, TokenSplitPayload,
 } from "./payloads.js";
 
-export type ActionHandler = (engine: Engine, payload?: any) => unknown;
+/**
+ * Execution context for mutations performed by a registered action.
+ *
+ * `mutate()` deliberately invokes another registry handler without creating a
+ * public Action lifecycle. The outer dispatch still owns history, policies,
+ * rules, and failure reporting.
+ */
+export interface ActionExecutionContext {
+  readonly mutate: (type: string, payload?: IActionPayload) => unknown;
+}
+
+export type ActionHandler = (engine: Engine, payload?: any, context?: ActionExecutionContext) => unknown;
 
 export interface ActionRegistryType {
   [key: string]: ActionHandler;
@@ -210,9 +223,13 @@ const SourceActions: ActionRegistryType = {
     if (!stack) throw new Error("stack required");
     engine.source.addStack(stack);
   },
-  "source:removeStack": (engine, { stack } = {} as SourceRemoveStackPayload) => {
+  "source:removeStack": (engine, { stack, stackId } = {} as SourceRemoveStackPayload) => {
     requireSource(engine);
-    if (!stack) throw new Error("stack required");
+    if (stackId !== undefined) {
+      engine.source.removeStackById(stackId);
+      return;
+    }
+    if (!stack) throw new Error("stack or stackId required");
     engine.source.removeStack(stack);
   },
   "source:reset": (engine) => {
@@ -705,9 +722,15 @@ const GameLoopActions: ActionRegistryType = {
 
 const RuleActions: ActionRegistryType = {
   "rule:markFired": (engine, { name, timestamp } = {} as RuleMarkFiredPayload) => {
+    let claimed = false;
     engine.session.change("mark fired", (doc: any) => {
-      if (doc.rules) doc.rules.fired[name] = timestamp ?? Date.now();
+      if (!doc.rules) doc.rules = {};
+      if (!doc.rules.fired) doc.rules.fired = {};
+      if (Object.prototype.hasOwnProperty.call(doc.rules.fired, name)) return;
+      doc.rules.fired[name] = timestamp ?? Date.now();
+      claimed = true;
     });
+    return claimed;
   },
   "rule:initRules": (engine) => {
     engine.session.change("init rules", (doc: any) => {
@@ -871,7 +894,10 @@ const BatchActions: ActionRegistryType = {
     for (const source of sources) {
       switch (source) {
         case "stack":
-          if (state.stack?.stack) collected.push(...state.stack.stack);
+          if (state.stack) {
+            const stack = engine.stack ?? Stack.fromDocument(engine.session as any);
+            collected.push(...JSON.parse(JSON.stringify(stack.tokens)));
+          }
           break;
         case "discard":
         case "discards":
@@ -881,7 +907,10 @@ const BatchActions: ActionRegistryType = {
           if (state.stack?.drawn) collected.push(...state.stack.drawn);
           break;
         case "source":
-          if (state.source?.tokens) collected.push(...state.source.tokens);
+          if (state.source) {
+            const sourceFacade = engine.source ?? Source.fromDocument(engine.session as any);
+            collected.push(...JSON.parse(JSON.stringify(sourceFacade.tokens)));
+          }
           break;
         default: {
           const zone = state.zones?.[source];

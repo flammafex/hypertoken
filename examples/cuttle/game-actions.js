@@ -30,15 +30,31 @@ export function getGameInstance(engine) {
   return engine?._cuttleGame || null;
 }
 
+/**
+ * Run a mutable CuttleGame operation together with its state commit. The
+ * snapshot is only restored when the operation/commit rejects; successful
+ * commits are left observable in the Chronicle.
+ */
+async function withGameStateRollback(game, operation) {
+  const stateBefore = game.getState();
+  try {
+    return await operation();
+  } catch (error) {
+    game.loadState(stateBefore);
+    throw error;
+  }
+}
+
 // Extend ActionRegistry with Cuttle actions
 Object.assign(ActionRegistry, {
   /**
    * Initialize a new Cuttle game
    */
-  "cuttle:init": async (engine, { seed, variant } = {}) => {
+  "cuttle:init": async (engine, { seed, variant } = {}, context) => {
     // Use passed value, or fall back to default setting
     const v = variant || defaultVariant;
     const gameInstance = new CuttleGame({ seed, variant: v });
+    const previousGame = engine._cuttleGame;
 
     // Store game instance on engine for per-room isolation
     engine._cuttleGame = gameInstance;
@@ -57,21 +73,30 @@ Object.assign(ActionRegistry, {
     // keeps the file self-consistent. (Previously this assigned
     // engine._gameState directly, which throws because _gameState is a
     // read-only getter.)
-    await engine.dispatch("game:setState", {
-      key: "gameState",
-      value: {
-        game: gameInstance.getState(),
-        variant: v,
-        numPlayers,
-        players,
-        spectators: [],
-        disconnectedSlots: [], // Track slots where players disconnected mid-game
-        gameStarted: false,
-        history: [], // Track action history for chronicle sync
-        readyForNextGame: {}, // Track which players are ready for next game
-      },
-      replace: true,
-    });
+    try {
+      await context.mutate("game:setState", {
+        key: "gameState",
+        value: {
+          game: gameInstance.getState(),
+          variant: v,
+          numPlayers,
+          players,
+          spectators: [],
+          disconnectedSlots: [], // Track slots where players disconnected mid-game
+          gameStarted: false,
+          history: [], // Track action history for chronicle sync
+          readyForNextGame: {}, // Track which players are ready for next game
+        },
+        replace: true,
+      });
+    } catch (error) {
+      if (previousGame) {
+        engine._cuttleGame = previousGame;
+      } else {
+        delete engine._cuttleGame;
+      }
+      throw error;
+    }
 
     engine.emit("game:initialized", { variant: v, numPlayers });
   },
@@ -79,7 +104,7 @@ Object.assign(ActionRegistry, {
   /**
    * Register a player
    */
-  "cuttle:register": async (engine, { clientId } = {}) => {
+  "cuttle:register": async (engine, { clientId } = {}, context) => {
     if (!clientId) {
       throw new Error("clientId required");
     }
@@ -112,7 +137,7 @@ Object.assign(ActionRegistry, {
           patches.push({ path: ["gameStarted"], value: true });
         }
 
-        await engine.dispatch("game:setState", { key: "gameState", patches });
+        await context.mutate("game:setState", { key: "gameState", patches });
         engine.emit("player:registered", { playerIndex: slot, clientId });
         assigned = true;
 
@@ -130,7 +155,7 @@ Object.assign(ActionRegistry, {
       const slot = disconnectedSlots.shift();
       players[slot] = clientId;
 
-      await engine.dispatch("game:setState", {
+      await context.mutate("game:setState", {
         key: "gameState",
         patches: [
           { path: ["players"], value: players },
@@ -145,7 +170,7 @@ Object.assign(ActionRegistry, {
       // Game full, add as spectator
       const spectators = JSON.parse(JSON.stringify(state.spectators || []));
       spectators.push(clientId);
-      await engine.dispatch("game:setState", {
+      await context.mutate("game:setState", {
         key: "gameState",
         patches: [{ path: ["spectators"], value: spectators }],
       });
@@ -156,7 +181,7 @@ Object.assign(ActionRegistry, {
   /**
    * Execute a game action
    */
-  "cuttle:action": async (engine, { action, clientId } = {}) => {
+  "cuttle:action": async (engine, { action, clientId } = {}, context) => {
     const state = engine._gameState;
     const gameInstance = engine._cuttleGame;
 
@@ -191,29 +216,33 @@ Object.assign(ActionRegistry, {
       throw new Error(`Invalid action: ${action}`);
     }
 
-    // Execute the action
-    const result = gameInstance.action(playerIndex, action);
+    const result = await withGameStateRollback(gameInstance, async () => {
+      // Execute the action
+      const actionResult = gameInstance.action(playerIndex, action);
 
-    if (!result.success) {
-      throw new Error(result.message);
-    }
+      if (!actionResult.success) {
+        throw new Error(actionResult.message);
+      }
 
-    // Commit updated game state + action history via dispatch
-    // (single atomic patches write; gameInstance state advances in memory)
-    const history = JSON.parse(JSON.stringify(state.history || []));
-    history.push({
-      playerIndex,
-      action,
-      message: result.message,
-      timestamp: Date.now(),
-    });
+      // Commit updated game state + action history via dispatch
+      // (single atomic patches write; gameInstance state advances in memory)
+      const history = JSON.parse(JSON.stringify(state.history || []));
+      history.push({
+        playerIndex,
+        action,
+        message: actionResult.message,
+        timestamp: Date.now(),
+      });
 
-    await engine.dispatch("game:setState", {
-      key: "gameState",
-      patches: [
-        { path: ["game"], value: gameInstance.getState() },
-        { path: ["history"], value: history },
-      ],
+      await context.mutate("game:setState", {
+        key: "gameState",
+        patches: [
+          { path: ["game"], value: gameInstance.getState() },
+          { path: ["history"], value: history },
+        ],
+      });
+
+      return actionResult;
     });
 
     engine.emit("action:executed", {
@@ -235,7 +264,7 @@ Object.assign(ActionRegistry, {
    * Mark a player as ready for the next game
    * When all players are ready, the game resets and starts
    */
-  "cuttle:ready": async (engine, { clientId } = {}) => {
+  "cuttle:ready": async (engine, { clientId } = {}, context) => {
     if (!clientId) return;
 
     const state = engine._gameState;
@@ -254,58 +283,65 @@ Object.assign(ActionRegistry, {
 
     if (playerIndex === -1) return; // Not a player
 
-    // Mark this player as ready
+    // Derive the next ready map before committing it. The final ready action
+    // must reset the game and ready state in one outer game:setState batch.
+    const players = JSON.parse(JSON.stringify(state.players));
     const readyForNextGame = JSON.parse(JSON.stringify(state.readyForNextGame || {}));
     readyForNextGame[playerIndex] = true;
-    await engine.dispatch("game:setState", {
-      key: "gameState",
-      patches: [{ path: ["readyForNextGame"], value: readyForNextGame }],
-    });
-    engine.emit("player:ready", { playerIndex, clientId });
-
-    // Check if all players are ready
-    const allReady = Object.values(state.players).every((pid, idx) => {
+    const allReady = Object.values(players).every((pid, idx) => {
       return pid === null || readyForNextGame[idx];
     });
 
     if (allReady) {
       // Reset the game
-      gameInstance.reset();
-      await engine.dispatch("game:setState", {
-        key: "gameState",
-        patches: [
-          { path: ["game"], value: gameInstance.getState() },
-          { path: ["history"], value: [] },
-          { path: ["readyForNextGame"], value: {} },
-          { path: ["gameStarted"], value: true },
-        ],
+      await withGameStateRollback(gameInstance, async () => {
+        gameInstance.reset();
+        await context.mutate("game:setState", {
+          key: "gameState",
+          patches: [
+            { path: ["game"], value: gameInstance.getState() },
+            { path: ["history"], value: [] },
+            { path: ["readyForNextGame"], value: {} },
+            { path: ["gameStarted"], value: true },
+          ],
+        });
       });
       engine.emit("game:reset", {});
       engine.emit("game:started", { numPlayers: state.numPlayers });
+    } else {
+      await context.mutate("game:setState", {
+        key: "gameState",
+        patches: [{ path: ["readyForNextGame"], value: readyForNextGame }],
+      });
     }
+
+    engine.emit("player:ready", { playerIndex, clientId });
   },
 
   /**
    * Reset the game (internal use or admin)
    */
-  "cuttle:reset": async (engine, { seed } = {}) => {
+  "cuttle:reset": async (engine, { seed } = {}, context) => {
     const gameInstance = engine._cuttleGame;
     if (!gameInstance) return;
 
-    gameInstance.reset(seed);
     const state = engine._gameState;
 
     // Check if all player slots are filled
-    const allFilled = Object.values(state.players).every((p) => p !== null);
+    const players = JSON.parse(JSON.stringify(state.players));
+    const allFilled = Object.values(players).every((p) => p !== null);
 
-    await engine.dispatch("game:setState", {
-      key: "gameState",
-      patches: [
-        { path: ["game"], value: gameInstance.getState() },
-        { path: ["history"], value: [] }, // Clear history for new game
-        { path: ["readyForNextGame"], value: {} }, // Clear ready state
-        { path: ["gameStarted"], value: allFilled },
-      ],
+    await withGameStateRollback(gameInstance, async () => {
+      gameInstance.reset(seed);
+      await context.mutate("game:setState", {
+        key: "gameState",
+        patches: [
+          { path: ["game"], value: gameInstance.getState() },
+          { path: ["history"], value: [] }, // Clear history for new game
+          { path: ["readyForNextGame"], value: {} }, // Clear ready state
+          { path: ["gameStarted"], value: allFilled },
+        ],
+      });
     });
 
     engine.emit("game:reset", {});
@@ -315,7 +351,7 @@ Object.assign(ActionRegistry, {
    * Unregister a player (called on disconnect)
    * Only allows leaving before game has started or after game ends
    */
-  "cuttle:unregister": async (engine, { clientId } = {}) => {
+  "cuttle:unregister": async (engine, { clientId } = {}, context) => {
     if (!clientId) return;
 
     const state = engine._gameState;
@@ -328,7 +364,7 @@ Object.assign(ActionRegistry, {
     if (specIndex !== -1) {
       const spectators = JSON.parse(JSON.stringify(state.spectators));
       spectators.splice(specIndex, 1);
-      await engine.dispatch("game:setState", {
+      await context.mutate("game:setState", {
         key: "gameState",
         patches: [{ path: ["spectators"], value: spectators }],
       });
@@ -349,13 +385,18 @@ Object.assign(ActionRegistry, {
             { path: ["gameStarted"], value: false },
           ];
 
-          // Reset the game if a player leaves before start
+          // Reset the game if a player leaves before start. Keep this reset
+          // inside the rollback boundary so a failed commit cannot leave the
+          // authoritative mutable game ahead of the room CRDT.
           if (!gameOver && gameInstance) {
-            gameInstance.reset();
-            patches.push({ path: ["game"], value: gameInstance.getState() });
+            await withGameStateRollback(gameInstance, async () => {
+              gameInstance.reset();
+              patches.push({ path: ["game"], value: gameInstance.getState() });
+              await context.mutate("game:setState", { key: "gameState", patches });
+            });
+          } else {
+            await context.mutate("game:setState", { key: "gameState", patches });
           }
-
-          await engine.dispatch("game:setState", { key: "gameState", patches });
           engine.emit("player:left", { playerIndex: i, clientId });
         } else {
           // Game in progress - mark slot as available for reconnection
@@ -365,7 +406,7 @@ Object.assign(ActionRegistry, {
           if (!disconnectedSlots.includes(i)) {
             disconnectedSlots.push(i);
           }
-          await engine.dispatch("game:setState", {
+          await context.mutate("game:setState", {
             key: "gameState",
             patches: [{ path: ["disconnectedSlots"], value: disconnectedSlots }],
           });

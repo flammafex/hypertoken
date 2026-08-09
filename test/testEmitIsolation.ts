@@ -29,6 +29,7 @@
 import { Engine } from "../engine/Engine.js";
 import { Stack } from "../core/Stack.js";
 import { Token } from "../core/Token.js";
+import { Emitter } from "../core/events.js";
 
 let passed = 0;
 let failed = 0;
@@ -38,25 +39,11 @@ let failed = 0;
 // they surfaced without corrupting the synchronous dispatch.
 let listenerErrors = 0;
 
-function test(name: string, fn: () => void | Promise<void>) {
+async function test(name: string, fn: () => void | Promise<void>): Promise<void> {
   try {
-    const result = fn();
-    if (result && typeof (result as Promise<void>).then === "function") {
-      (result as Promise<void>).then(
-        () => {
-          passed++;
-          console.log(`  ✓ ${name}`);
-        },
-        (err) => {
-          failed++;
-          console.error(`  ✗ ${name}`);
-          console.error(`    ${err instanceof Error ? err.message : String(err)}`);
-        }
-      );
-    } else {
-      passed++;
-      console.log(`  ✓ ${name}`);
-    }
+    await fn();
+    passed++;
+    console.log(`  ✓ ${name}`);
   } catch (err) {
     failed++;
     console.error(`  ✗ ${name}`);
@@ -87,50 +74,83 @@ function makeEngine(): Engine {
 async function runTests() {
   console.log("🔌 Emit Isolation Tests\n");
 
-  await new Promise<void>((resolve) => {
-    test("throwing stack:draw listener does not fail the dispatch", async () => {
-      const engine = makeEngine();
-      // A listener that throws on the component-level "draw" event.
-      engine.stack!.on("draw", () => {
-        throw new Error("listener exploded");
-      });
+  await test("error listeners cannot recursively re-emit error events", () => {
+    const emitter = new Emitter();
+    let errorEvents = 0;
+    emitter.on("error", () => {
+      errorEvents++;
+      emitter.emit("error", { payload: { error: new Error("nested") } });
+      throw new Error("error listener exploded");
+    });
+    emitter.on("boom", () => { throw new Error("boom"); });
 
-      const outcome = await engine.dispatchChecked("stack:draw");
-      assert(outcome.ok === true, `dispatch should succeed, got ${JSON.stringify(outcome)}`);
+    emitter.emit("boom");
+    assert(errorEvents === 1, `error should be reported once, got ${errorEvents}`);
+  });
+
+  await test("throwing stack:draw listener does not fail the dispatch", async () => {
+    const engine = makeEngine();
+    // A listener that throws on the component-level "draw" event.
+    engine.stack!.on("draw", () => {
+      throw new Error("listener exploded");
     });
 
-    test("throwing stack:draw listener still records the action in history", async () => {
-      const engine = makeEngine();
-      engine.stack!.on("draw", () => {
-        throw new Error("listener exploded");
-      });
+    const outcome = await engine.dispatchChecked("stack:draw");
+    assert(outcome.ok === true, `dispatch should succeed, got ${JSON.stringify(outcome)}`);
+  });
 
-      const before = engine.history.length;
-      const outcome = await engine.dispatchChecked("stack:draw");
-      assert(outcome.ok === true, `dispatch should succeed, got ${JSON.stringify(outcome)}`);
-      assert(
-        engine.history.length === before + 1,
-        `action should be recorded in history (${before} -> ${engine.history.length})`
-      );
-      const last = engine.history[engine.history.length - 1];
-      assert(last.type === "stack:draw", `last history action should be stack:draw, got ${last.type}`);
+  await test("throwing stack:draw listener still records the action in history", async () => {
+    const engine = makeEngine();
+    engine.stack!.on("draw", () => {
+      throw new Error("listener exploded");
     });
 
-    test("throwing listener does not prevent subsequent listeners from running", () => {
-      const engine = makeEngine();
-      let secondRan = false;
-      engine.stack!.on("draw", () => {
-        throw new Error("listener exploded");
-      });
-      engine.stack!.on("draw", () => {
-        secondRan = true;
-      });
+    const before = engine.history.length;
+    const outcome = await engine.dispatchChecked("stack:draw");
+    assert(outcome.ok === true, `dispatch should succeed, got ${JSON.stringify(outcome)}`);
+    assert(
+      engine.history.length === before + 1,
+      `action should be recorded in history (${before} -> ${engine.history.length})`
+    );
+    const last = engine.history[engine.history.length - 1];
+    assert(last.type === "stack:draw", `last history action should be stack:draw, got ${last.type}`);
+  });
 
-      engine.stack!.draw();
-      assert(secondRan, "second listener should still run after the first throws");
+  await test("throwing listener does not prevent subsequent listeners from running", () => {
+    const engine = makeEngine();
+    let secondRan = false;
+    engine.stack!.on("draw", () => {
+      throw new Error("listener exploded");
+    });
+    engine.stack!.on("draw", () => {
+      secondRan = true;
     });
 
-    resolve();
+    engine.stack!.draw();
+    assert(secondRan, "second listener should still run after the first throws");
+  });
+
+  await test("rejected async listeners are isolated and reported", async () => {
+    const emitter = new Emitter();
+    let errors = 0;
+    let secondRan = false;
+    let resolveError!: () => void;
+    const errorReported = new Promise<void>((resolve) => {
+      resolveError = resolve;
+    });
+    emitter.on("error", () => {
+      errors++;
+      resolveError();
+    });
+    emitter.on("async-work", async () => {
+      throw new Error("async listener exploded");
+    });
+    emitter.on("async-work", () => { secondRan = true; });
+
+    emitter.emit("async-work");
+    assert(secondRan, "later listeners should run after an async rejection");
+    await errorReported;
+    assert(errors === 1, `async listener rejection should emit one error, got ${errors}`);
   });
 
   // Listener errors are surfaced via the emitter's "error" event. Assert they
@@ -138,7 +158,10 @@ async function runTests() {
   assert(listenerErrors >= 3, `listener errors should surface via the error event, got ${listenerErrors}`);
 
   console.log(`\n${passed} passed, ${failed} failed`);
-  if (failed > 0) process.exit(1);
+  if (failed > 0) process.exitCode = 1;
 }
 
-runTests();
+runTests().catch((err) => {
+  console.error(`✗ Emit isolation harness failed: ${err instanceof Error ? err.message : String(err)}`);
+  process.exitCode = 1;
+});

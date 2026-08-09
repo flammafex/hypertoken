@@ -111,7 +111,8 @@ fork.dispatch('token:merge', { tokens: [sword, fireEnchantment] });
 // Merge changes back — CRDT conflict resolution handles divergence
 engine.mergeFrom(fork);
 
-// Or compact the document to discard history and bound size
+// Compaction is an epoch boundary and is only allowed while disconnected.
+engine.disconnect();
 engine.compact();
 ```
 
