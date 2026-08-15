@@ -30,7 +30,7 @@ benchmark/     Benchmark scripts
 test/          Custom test runner (no Jest/Vitest)
 ```
 
-**Library entrypoint:** source `core/index.ts` publishes `Token, Stack, Space, Source, Chronicle, Engine, Emitter, random helpers, and token-set loaders` at `dist/core/index.js`. The package root and documented deep `.js` imports are exported explicitly.
+**Library entrypoint:** source `core/index.ts` publishes `Token, Stack, Space, Source, Chronicle, ConsensusCore, Engine, Emitter, random helpers, and token-set loaders` at `dist/core/index.js`. The package root and documented deep `.js` imports are exported explicitly.
 
 ## Setup, run, test, lint, build
 
@@ -129,6 +129,11 @@ A change is complete when **all** of the following hold:
 - [ ] No secrets, no `.env` files, no large binary artifacts committed
 - [ ] Commit message follows conventional-commits style
 - [ ] Working tree clean (or only intended files staged)
+
+## Known inconsistencies
+
+- **E2E encryption is implemented but unwired.** `network/E2EEncryption.ts` (ECDH/HKDF/AES-GCM) exists but is not imported by any sync/peer path (`PeerConnection`, `HybridPeerManager`, `MessageCodec`, `AuthoritativeServer`). `MessageCodec` reserves `FLAG_ENCRYPTED` and throws "Encryption not yet implemented" when set. It is exercised only by the Cuttle example/tests. This is **intentional**, not a bug — wiring it into the network path is deferred to the phase-3 wallet-to-wallet workstream (see Constraints #1).
+- **The relay is unauthenticated by design.** `cli/commands/relay.ts` runs `UniversalRelayServer`, which accepts connections and `room:join` with no auth. Peer-identity/TOFU and room-password auth live in separate server classes, not the relay. Relay hardening is deferred to phase-3 alongside E2E wiring.
 
 ## Quick orientation for new sessions
 
