@@ -18,6 +18,7 @@ export { Stack as Stack } from "./Stack.js";
 export { Space as Space } from "./Space.js";
 export { Source as Source } from "./Source.js";
 export { Chronicle as Chronicle } from "./Chronicle.js";
+export { ConsensusCore } from "./ConsensusCore.js";
 export { Emitter } from "./events.js";
 export { mulberry32, shuffleArray } from "./random.js";
 export { parseTokenSetObject } from "./loaders/tokenSetLoader.js";
