@@ -72,7 +72,7 @@ async function runTests(): Promise<void> {
   // ========================================================================
   console.log("── Canonical Transport Messages ──\n");
 
-  await runTest("Hybrid WebRTC messages use the canonical payload and connection peer", async () => {
+  await runTest("Hybrid WebRTC messages preserve records and use the connection peer", async () => {
     const source = new Chronicle();
     source.change("canonical message", (doc: any) => { doc.canonical = true; });
     let sourceSyncState = source.initSyncState();
@@ -117,13 +117,16 @@ async function runTests(): Promise<void> {
       payload: { type: "game:event", payload: { action: "draw", count: 2 }, traceId: "trace-7", fromPeerId: "spoofed-peer" },
     });
     rtcConnection.emit("rtc:data", {
+      payload: { encrypted: true, nonce: "nonce-1", ciphertext: "ciphertext-1", fromPeerId: "spoofed-peer" },
+    });
+    rtcConnection.emit("rtc:data", {
       payload: { type: "sync", data, fromPeerId: "spoofed-peer" },
     });
-    rtcConnection.emit("rtc:data", { payload: null });
     rtcConnection.emit("rtc:data", { payload: { type: "sync" } });
-    rtcConnection.emit("rtc:data", { payload: "not-a-message" });
+    rtcConnection.emit("rtc:data", { payload: null });
+    rtcConnection.emit("rtc:data", { payload: [] });
 
-    assert(messages.length === 2, "malformed WebRTC messages should be ignored while generic traffic survives");
+    assert(messages.length === 4, "object records should survive while null and array payloads are ignored");
     assert(messages[0].type === "net:message", "Hybrid should emit a complete net:message event");
     assert(
       JSON.stringify(messages[0].payload) === JSON.stringify({
@@ -132,8 +135,21 @@ async function runTests(): Promise<void> {
       "Hybrid should preserve generic fields and replace spoofed identity",
     );
     assert(
-      JSON.stringify(messages[1].payload) === JSON.stringify({ type: "sync", data, fromPeerId: "actual-peer" }),
+      JSON.stringify(messages[1].payload) === JSON.stringify({
+        encrypted: true,
+        nonce: "nonce-1",
+        ciphertext: "ciphertext-1",
+        fromPeerId: "actual-peer",
+      }),
+      "Hybrid should pass through an untyped encrypted-shaped record",
+    );
+    assert(
+      JSON.stringify(messages[2].payload) === JSON.stringify({ type: "sync", data, fromPeerId: "actual-peer" }),
       "Hybrid should emit the canonical payload with the captured peer ID",
+    );
+    assert(
+      JSON.stringify(messages[3].payload) === JSON.stringify({ type: "sync", fromPeerId: "actual-peer" }),
+      "Hybrid should leave malformed sync validation to ConsensusCore",
     );
 
     const target = new Chronicle();
@@ -149,8 +165,12 @@ async function runTests(): Promise<void> {
       return originalGenerate(syncState);
     };
 
+    // ConsensusCore, rather than HybridPeerManager, owns sync validation.
+    network.emit("net:message", messages[3].payload);
+    assert(network.sent.length === 0, "Consensus should reject malformed sync without replying");
+
     // Consume exactly the event payload emitted by HybridPeerManager.
-    network.emit("net:message", messages[1].payload);
+    network.emit("net:message", messages[2].payload);
 
     assert((target.state as any).canonical === true, "Consensus should consume the canonical sync payload");
     assert(network.sent.length === 1, "Consensus should preserve the sender acknowledgment");

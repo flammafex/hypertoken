@@ -68,6 +68,7 @@ const CATEGORIES = {
     { file: 'testSyncHardening.ts' },
     { file: 'testRoomMultiplexing.ts' },
     { file: 'testWebRTC.ts' },
+    { file: 'testCuttleE2EWebRTC.ts' },
   ],
   cuttle: [
     { file: 'testCuttleSync.ts' },

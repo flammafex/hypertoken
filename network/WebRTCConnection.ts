@@ -44,7 +44,6 @@ export const DEFAULT_RTC_CONFIG: WebRTCConfig = {
     { urls: 'stun:stun2.l.google.com:19302' },
   ],
   ordered: true,
-  maxRetransmits: 3,
   enableTurnFallback: true,
   connectionTimeout: 15000, // 15 seconds
   maxRetries: 1
@@ -141,10 +140,13 @@ export class WebRTCConnection extends Emitter {
    */
   async createOffer(): Promise<RTCSessionDescriptionInit> {
     // Create data channel (only caller creates it)
-    this.dataChannel = this.peerConnection.createDataChannel('hypertoken', {
+    const dataChannelOptions: RTCDataChannelInit = {
       ordered: this.config.ordered ?? true,
-      maxRetransmits: this.config.maxRetransmits ?? 3
-    });
+    };
+    if (this.config.maxRetransmits !== undefined) {
+      dataChannelOptions.maxRetransmits = this.config.maxRetransmits;
+    }
+    this.dataChannel = this.peerConnection.createDataChannel('hypertoken', dataChannelOptions);
 
     this.setupDataChannelHandlers();
 

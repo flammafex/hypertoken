@@ -28,7 +28,7 @@
       <h1 id="logo">♠ Blackjack</h1>
       <div id="game-info" aria-label="Game status">
         <span id="bankroll-display" aria-label="Current bankroll">$1000</span>
-        <span id="bet-display" aria-label="Current bet">Bet: $10</span>
+        <span id="bet-display" aria-label="Current bet">Bet: $5</span>
         <button id="sound-btn" class="btn-icon" aria-label="Toggle sound" title="Toggle Sound">Sound: On</button>
         <button id="stats-btn" class="btn-icon" aria-label="View statistics" title="View Statistics">Stats</button>
       </div>
@@ -73,8 +73,6 @@
           <div id="twentyone-plus3-result" class="sidebet-result"></div>
           <div id="lucky-ladies-result" class="sidebet-result"></div>
           <div id="buster-blackjack-result" class="sidebet-result"></div>
-          <div id="royal-match-result" class="sidebet-result"></div>
-          <div id="super-sevens-result" class="sidebet-result"></div>
         </div>
       </section>
 
@@ -181,83 +179,64 @@
           <div class="betting-layout">
             <div class="main-bet-section">
               <div class="bet-label">Main Bet <span id="bet-limits" class="bet-limits">($5 - $500)</span></div>
-              <div class="bet-adjuster">
-                <button id="bet-decrease" class="btn-chip" aria-label="Decrease bet">-</button>
-                <span id="bet-amount">$10</span>
-                <button id="bet-increase" class="btn-chip" aria-label="Increase bet">+</button>
+              <div class="wager-total" aria-live="polite">Current wager: <strong id="bet-amount">$5</strong></div>
+              <button type="button" id="main-bet-target" class="main-bet-target" data-bet-key="main" aria-pressed="true">Main bet · next chip goes here</button>
+              <div class="chip-rack" aria-label="Choose a chip denomination">
+                <button type="button" class="wager-chip" data-denomination="5" aria-pressed="true" aria-label="Select and place a 5 dollar chip">$5</button>
+                <button type="button" class="wager-chip" data-denomination="25" aria-pressed="false" aria-label="Select and place a 25 dollar chip">$25</button>
+                <button type="button" class="wager-chip" data-denomination="100" aria-pressed="false" aria-label="Select and place a 100 dollar chip">$100</button>
+                <button type="button" class="wager-chip" data-denomination="500" aria-pressed="false" aria-label="Select and place a 500 dollar chip">$500</button>
+                <button type="button" class="wager-chip" data-denomination="1000" aria-pressed="false" aria-label="Select and place a 1,000 dollar chip">$1,000</button>
+                <button type="button" class="wager-chip" data-denomination="5000" aria-pressed="false" aria-label="Select and place a 5,000 dollar chip">$5,000</button>
               </div>
+              <div class="wager-tray" aria-label="Current chip stack">
+                <span class="tray-label">Stack:</span>
+                <span id="wager-stack" class="wager-stack">$5</span>
+              </div>
+              <div class="wager-actions">
+                <button type="button" id="undo-chip" class="btn-secondary btn-wager-control" aria-label="Undo last chip placement">Undo last chip</button>
+                <button type="button" id="clear-bet" class="btn-secondary btn-wager-control" aria-label="Clear all chips from wager">Clear bet</button>
+              </div>
+              <div id="wager-help" class="wager-help" role="status">Tap a chip to add it. Chips are removed last in, first out.</div>
             </div>
             <div class="side-bets-wrapper" id="side-bets-wrapper">
               <button class="side-bets-toggle" id="side-bets-toggle" type="button" aria-expanded="false" aria-controls="side-bets-content">
                 Side Bets <span id="side-bets-count" class="side-bets-active-count" style="display: none;">0</span>
                 <span class="toggle-icon" aria-hidden="true">▼</span>
               </button>
+              <div id="side-bets-offer-summary" class="side-bets-offer-summary" role="status" aria-live="polite"></div>
               <div class="side-bets-section" id="side-bets-content">
                 <div class="side-bet" data-tooltip="Bet on your first 2 cards being a pair&#10;&#10;Mixed Pair: 5:1&#10;Colored Pair: 10:1&#10;Perfect Pair: 30:1">
-                  <label class="side-bet-label">
-                    <input type="checkbox" id="perfect-pairs-check">
-                    <span>Perfect Pairs</span>
-                  </label>
-                  <div class="side-bet-amount">
-                    <button class="btn-chip-small" id="pp-decrease" type="button">-</button>
-                    <span id="pp-amount">$5</span>
-                    <button class="btn-chip-small" id="pp-increase" type="button">+</button>
-                  </div>
+                  <h3 class="side-bet-label">Perfect Pairs</h3>
+                  <span class="side-bet-limit">$5–$50 · up to 30:1</span>
+                  <button type="button" class="side-bet-target" data-bet-key="perfectPairs" aria-label="Select Perfect Pairs as the chip target" aria-pressed="false">Place selected chip here</button>
+                  <div class="side-bet-stack" id="perfect-pairs-stack" aria-label="Perfect Pairs chip stack">No chips placed</div>
+                  <div class="side-bet-total">Total: <strong id="pp-amount">$0</strong></div>
+                  <div class="side-bet-actions"><button class="btn-chip-small side-bet-undo" data-bet-key="perfectPairs" aria-label="Undo last Perfect Pairs chip" type="button">Undo last chip</button><button class="btn-chip-small side-bet-clear" data-bet-key="perfectPairs" aria-label="Clear Perfect Pairs side bet" type="button">Clear side bet</button></div>
                 </div>
                 <div class="side-bet" data-tooltip="Your 2 cards + dealer's up card form a poker hand&#10;&#10;Flush: 5:1&#10;Straight: 10:1&#10;Three of a Kind: 30:1&#10;Straight Flush: 40:1&#10;Suited Trips: 100:1">
-                  <label class="side-bet-label">
-                    <input type="checkbox" id="twentyone-plus3-check">
-                    <span>21+3</span>
-                  </label>
-                  <div class="side-bet-amount">
-                    <button class="btn-chip-small" id="tp-decrease" type="button">-</button>
-                    <span id="tp-amount">$5</span>
-                    <button class="btn-chip-small" id="tp-increase" type="button">+</button>
-                  </div>
+                  <h3 class="side-bet-label">21+3</h3>
+                  <span class="side-bet-limit">$5–$50 · up to 100:1</span>
+                  <button type="button" class="side-bet-target" data-bet-key="twentyOnePlus3" aria-label="Select 21 plus 3 as the chip target" aria-pressed="false">Place selected chip here</button>
+                  <div class="side-bet-stack" id="twentyone-plus3-stack" aria-label="21 plus 3 chip stack">No chips placed</div>
+                  <div class="side-bet-total">Total: <strong id="tp-amount">$0</strong></div>
+                  <div class="side-bet-actions"><button class="btn-chip-small side-bet-undo" data-bet-key="twentyOnePlus3" aria-label="Undo last 21 plus 3 chip" type="button">Undo last chip</button><button class="btn-chip-small side-bet-clear" data-bet-key="twentyOnePlus3" aria-label="Clear 21 plus 3 side bet" type="button">Clear side bet</button></div>
                 </div>
                 <div class="side-bet" data-tooltip="Bet on your first 2 cards totaling 20&#10;&#10;Any 20: 4:1&#10;Suited 20: 9:1&#10;Matched 20: 19:1&#10;Q♥ Pair: 125:1&#10;Q♥ Pair + Dealer BJ: 1000:1">
-                  <label class="side-bet-label">
-                    <input type="checkbox" id="lucky-ladies-check">
-                    <span>Lucky Ladies</span>
-                  </label>
-                  <div class="side-bet-amount">
-                    <button class="btn-chip-small" id="ll-decrease" type="button">-</button>
-                    <span id="ll-amount">$5</span>
-                    <button class="btn-chip-small" id="ll-increase" type="button">+</button>
-                  </div>
+                  <h3 class="side-bet-label">Lucky Ladies</h3>
+                  <span class="side-bet-limit">$5–$25 · up to 1,000:1</span>
+                  <button type="button" class="side-bet-target" data-bet-key="luckyLadies" aria-label="Select Lucky Ladies as the chip target" aria-pressed="false">Place selected chip here</button>
+                  <div class="side-bet-stack" id="lucky-ladies-stack" aria-label="Lucky Ladies chip stack">No chips placed</div>
+                  <div class="side-bet-total">Total: <strong id="ll-amount">$0</strong></div>
+                  <div class="side-bet-actions"><button class="btn-chip-small side-bet-undo" data-bet-key="luckyLadies" aria-label="Undo last Lucky Ladies chip" type="button">Undo last chip</button><button class="btn-chip-small side-bet-clear" data-bet-key="luckyLadies" aria-label="Clear Lucky Ladies side bet" type="button">Clear side bet</button></div>
                 </div>
                 <div class="side-bet" data-tooltip="Bet on dealer busting&#10;&#10;3-card bust: 2:1&#10;4-card bust: 4:1&#10;5-card bust: 12:1&#10;6-card bust: 50:1&#10;7-card bust: 100:1&#10;8+ cards: 250:1">
-                  <label class="side-bet-label">
-                    <input type="checkbox" id="buster-blackjack-check">
-                    <span>Buster BJ</span>
-                  </label>
-                  <div class="side-bet-amount">
-                    <button class="btn-chip-small" id="bb-decrease" type="button">-</button>
-                    <span id="bb-amount">$5</span>
-                    <button class="btn-chip-small" id="bb-increase" type="button">+</button>
-                  </div>
-                </div>
-                <div class="side-bet" data-tooltip="Bet on your first 2 cards being suited&#10;&#10;Any suited: 2.5:1&#10;King-Queen suited: 25:1">
-                  <label class="side-bet-label">
-                    <input type="checkbox" id="royal-match-check">
-                    <span>Royal Match</span>
-                  </label>
-                  <div class="side-bet-amount">
-                    <button class="btn-chip-small" id="rm-decrease" type="button">-</button>
-                    <span id="rm-amount">$5</span>
-                    <button class="btn-chip-small" id="rm-increase" type="button">+</button>
-                  </div>
-                </div>
-                <div class="side-bet" data-tooltip="Bet on getting 7s&#10;&#10;One 7: 3:1&#10;Two unsuited 7s: 50:1&#10;Two suited 7s: 100:1&#10;Three unsuited 7s: 500:1&#10;Three suited 7s: 5000:1">
-                  <label class="side-bet-label">
-                    <input type="checkbox" id="super-sevens-check">
-                    <span>Super 7s</span>
-                  </label>
-                  <div class="side-bet-amount">
-                    <button class="btn-chip-small" id="ss-decrease" type="button">-</button>
-                    <span id="ss-amount">$5</span>
-                    <button class="btn-chip-small" id="ss-increase" type="button">+</button>
-                  </div>
+                  <h3 class="side-bet-label">Buster BJ</h3>
+                  <span class="side-bet-limit">$5–$50 or main bet · up to 250:1</span>
+                  <button type="button" class="side-bet-target" data-bet-key="busterBlackjack" aria-label="Select Buster Blackjack as the chip target" aria-pressed="false">Place selected chip here</button>
+                  <div class="side-bet-stack" id="buster-blackjack-stack" aria-label="Buster Blackjack chip stack">No chips placed</div>
+                  <div class="side-bet-total">Total: <strong id="bb-amount">$0</strong></div>
+                  <div class="side-bet-actions"><button class="btn-chip-small side-bet-undo" data-bet-key="busterBlackjack" aria-label="Undo last Buster Blackjack chip" type="button">Undo last chip</button><button class="btn-chip-small side-bet-clear" data-bet-key="busterBlackjack" aria-label="Clear Buster Blackjack side bet" type="button">Clear side bet</button></div>
                 </div>
               </div>
             </div>
@@ -338,6 +317,34 @@
             </select>
           </div>
           <div class="option-row">
+            <label for="min-bet-input">Table Minimum:</label>
+            <input type="number" id="min-bet-input" value="5" min="5" step="5" inputmode="numeric" aria-describedby="bet-limit-help bet-limit-error">
+          </div>
+          <div class="option-row">
+            <label for="max-bet-input">Table Maximum:</label>
+            <input type="number" id="max-bet-input" value="500" min="5" step="5" inputmode="numeric" aria-describedby="bet-limit-help bet-limit-error">
+          </div>
+          <p id="bet-limit-help" class="option-hint bet-limit-help">Use positive whole dollars in $5 increments. The maximum may be higher than your bankroll.</p>
+          <p id="bet-limit-error" class="form-error" role="alert" aria-live="polite"></p>
+          <div class="option-divider">Optional Side Bets</div>
+          <p id="side-bet-config-help" class="option-hint side-bet-config-help">Choose game-provided offers for this table. Payouts and rules are fixed; this does not create custom rules.</p>
+          <div class="option-row">
+            <label for="side-bet-preset">Offer preset:</label>
+            <select id="side-bet-preset" aria-describedby="side-bet-config-help side-bet-config-summary">
+              <option value="none" selected>No side bets</option>
+              <option value="popular">Popular casino bets</option>
+              <option value="all">All supported bets</option>
+              <option value="custom">Choose supported bets</option>
+            </select>
+          </div>
+          <div id="side-bet-config-chooser" class="side-bet-config-chooser hidden" aria-label="Supported side bets">
+            <label class="config-side-bet"><input type="checkbox" data-config-side-bet="perfectPairs"><span><strong>Perfect Pairs</strong><small>First two cards form a pair · $5–$50 · up to 30:1</small></span></label>
+            <label class="config-side-bet"><input type="checkbox" data-config-side-bet="twentyOnePlus3"><span><strong>21+3</strong><small>Your first two cards plus dealer up card · $5–$50 · up to 100:1</small></span></label>
+            <label class="config-side-bet"><input type="checkbox" data-config-side-bet="luckyLadies"><span><strong>Lucky Ladies</strong><small>First two cards total 20 · $5–$25 · up to 1,000:1</small></span></label>
+            <label class="config-side-bet"><input type="checkbox" data-config-side-bet="busterBlackjack"><span><strong>Buster Blackjack</strong><small>Bet on a dealer bust · $5–$50 or main bet · up to 250:1</small></span></label>
+          </div>
+          <p id="side-bet-config-summary" class="side-bet-config-summary" role="status" aria-live="polite">No side bets configured.</p>
+          <div class="option-row">
             <label for="variant-select">Variant:</label>
             <select id="variant-select">
               <option value="american" selected>American (2 cards)</option>
@@ -397,6 +404,23 @@
               <input type="checkbox" id="resplit-aces" checked>
               Re-split aces allowed
             </label>
+          </div>
+          <div class="option-divider">Accessibility</div>
+          <div class="option-row">
+            <label for="motion-effects">Motion Effects:</label>
+            <select id="motion-effects">
+              <option value="full">Full</option>
+              <option value="reduced">Reduced</option>
+              <option value="off">Off</option>
+            </select>
+          </div>
+          <div class="option-row">
+            <label for="ai-pacing">AI Pacing:</label>
+            <select id="ai-pacing">
+              <option value="fast">Fast</option>
+              <option value="standard" selected>Standard</option>
+              <option value="relaxed">Relaxed</option>
+            </select>
           </div>
           <div class="option-divider">Tools</div>
           <div class="option-row checkbox-row">
@@ -485,19 +509,6 @@
             <li><strong>6-card bust</strong>: 50:1</li>
             <li><strong>7-card bust</strong>: 100:1</li>
             <li><strong>8+ card bust</strong>: 250:1</li>
-          </ul>
-          <p><strong>Royal Match</strong> - Bet on your first 2 cards being suited:</p>
-          <ul>
-            <li><strong>Any suited cards</strong>: 2.5:1</li>
-            <li><strong>King-Queen suited</strong>: 25:1</li>
-          </ul>
-          <p><strong>Super Sevens</strong> - Bet on getting 7s:</p>
-          <ul>
-            <li><strong>One 7</strong>: 3:1</li>
-            <li><strong>Two unsuited 7s</strong>: 50:1</li>
-            <li><strong>Two suited 7s</strong>: 100:1</li>
-            <li><strong>Three unsuited 7s</strong>: 500:1</li>
-            <li><strong>Three suited 7s</strong>: 5000:1</li>
           </ul>
         </div>
         <button id="close-rules" class="btn-primary">Close</button>
@@ -623,7 +634,7 @@
     </div>
   </div>
 
-  <script type="module" src="blackjack-web.js"></script>
+  <script type="module" src="blackjack-web.js?v=5"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {

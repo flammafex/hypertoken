@@ -5,6 +5,14 @@
  * Uses inlined deck data and simplified state management.
  */
 
+import {
+  SIDE_BET_CATALOG,
+  SIDE_BET_RULES,
+  createEmptySideBetResults,
+  createSideBetResult,
+  normalizeTableConfig
+} from './side-bets.js';
+
 // Inlined standard deck tokens
 const STANDARD_DECK = [
   {"id": "hearts-ace", "label": "A", "meta": {"suit": "hearts", "rank": "A", "value": [1, 11], "color": "red"}, "char": "\u{1F0B1}"},
@@ -357,7 +365,7 @@ class SeededRandom {
 // ============================================================================
 
 export class BlackjackGame {
-  constructor({ numDecks = 6, seed = null, initialBankroll = 1000, minBet = 5, maxBet = 500, variant = 'american', dealerHitsSoft17 = false, allowSurrender = false, resplitAces = true } = {}) {
+  constructor({ numDecks = 6, seed = null, initialBankroll = 1000, minBet = 5, maxBet = 500, variant = 'american', dealerHitsSoft17 = false, allowSurrender = false, resplitAces = true, tableConfig = undefined } = {}) {
     this.variant = variant;
     this.numDecks = numDecks;
     this.minBet = minBet;
@@ -365,6 +373,7 @@ export class BlackjackGame {
     this.dealerHitsSoft17 = dealerHitsSoft17;
     this.allowSurrender = allowSurrender;
     this.resplitAces = resplitAces;
+    this.tableConfig = normalizeTableConfig(tableConfig);
 
     // Initialize random
     this.random = new SeededRandom(seed);
@@ -403,11 +412,8 @@ export class BlackjackGame {
     };
 
     // Side bets
-    this.perfectPairsBet = 0;
-    this.twentyOnePlus3Bet = 0;
-    this.luckyLadiesBet = 0;
-    this.busterBlackjackBet = 0;
-    this.sideBetResults = null;
+    this.sideBets = Object.fromEntries(Object.keys(SIDE_BET_CATALOG).map(id => [id, 0]));
+    this.sideBetResults = createEmptySideBetResults();
 
     // Shuffle the shoe
     this.shuffle();
@@ -421,94 +427,68 @@ export class BlackjackGame {
     this.runningCount = 0;
   }
 
-  placePerfectPairsBet(amount) {
-    if (amount > this.bankroll) {
-      throw new Error(`Insufficient funds for Perfect Pairs bet. Bankroll: ${this.bankroll}`);
+  placeSideBet(id, amount) {
+    const metadata = SIDE_BET_CATALOG[id];
+    if (!Object.hasOwn(SIDE_BET_CATALOG, id) || !Object.hasOwn(SIDE_BET_RULES, id)) {
+      throw new Error(`Unsupported side bet ID: ${id}`);
     }
-    this.bankroll -= amount;
-    this.perfectPairsBet = amount;
+    if (!this.tableConfig.offeredSideBetIds.includes(id)) {
+      throw new Error(`Side bet is not offered at this table: ${id}`);
+    }
+    if (this.playerHand.length > 0 || this.dealerHand.length > 0 || this.gameState.gameOver) {
+      throw new Error('Side bets can only be placed during the betting phase');
+    }
+    if (!Number.isFinite(amount)) throw new Error('Side bet amount must be finite');
+    if (amount < metadata.min || amount > metadata.max) {
+      throw new Error(`${metadata.label} bet must be between ${metadata.min} and ${metadata.max}`);
+    }
+    if (metadata.mainBetCap && amount > this.currentBet * metadata.mainBetCap.multiplier) {
+      throw new Error(`${metadata.label} bet cannot exceed the main bet or $${metadata.max}`);
+    }
+
+    const current = this.sideBets[id];
+    if (amount - current > this.bankroll) {
+      throw new Error(`Insufficient combined funds for side bets. Bankroll: ${this.bankroll}`);
+    }
+    this.bankroll -= amount - current;
+    this.sideBets[id] = amount;
     return this.bankroll;
   }
 
-  place21Plus3Bet(amount) {
-    if (amount > this.bankroll) {
-      throw new Error(`Insufficient funds for 21+3 bet. Bankroll: ${this.bankroll}`);
-    }
-    this.bankroll -= amount;
-    this.twentyOnePlus3Bet = amount;
+  resetSideBets({ refund = true } = {}) {
+    const total = Object.values(this.sideBets).reduce((sum, wager) => sum + wager, 0);
+    if (refund) this.bankroll += total;
+    for (const id of Object.keys(this.sideBets)) this.sideBets[id] = 0;
+    this.sideBetResults = createEmptySideBetResults();
     return this.bankroll;
   }
 
-  placeLuckyLadiesBet(amount) {
-    if (amount > this.bankroll) {
-      throw new Error(`Insufficient funds for Lucky Ladies bet. Bankroll: ${this.bankroll}`);
-    }
-    this.bankroll -= amount;
-    this.luckyLadiesBet = amount;
-    return this.bankroll;
-  }
-
-  placeBusterBlackjackBet(amount) {
-    if (amount > this.bankroll) {
-      throw new Error(`Insufficient funds for Buster Blackjack bet. Bankroll: ${this.bankroll}`);
-    }
-    this.bankroll -= amount;
-    this.busterBlackjackBet = amount;
-    return this.bankroll;
-  }
+  // Compatibility wrappers remain strict: Phase 2 controllers must construct
+  // the engine with an offered tableConfig before placing side bets.
+  placePerfectPairsBet(amount) { return this.placeSideBet('perfectPairs', amount); }
+  place21Plus3Bet(amount) { return this.placeSideBet('twentyOnePlus3', amount); }
+  placeLuckyLadiesBet(amount) { return this.placeSideBet('luckyLadies', amount); }
+  placeBusterBlackjackBet(amount) { return this.placeSideBet('busterBlackjack', amount); }
 
   resolveSideBets() {
     if (this.playerHand.length !== 2) {
       return null;
     }
 
-    const results = {
-      perfectPairs: null,
-      twentyOnePlus3: null
-    };
-
-    // Resolve Perfect Pairs
-    if (this.perfectPairsBet > 0) {
-      const ppResult = evaluatePerfectPairs(this.playerHand);
-      if (ppResult.isPair) {
-        const payout = this.perfectPairsBet * ppResult.payout + this.perfectPairsBet;
-        this.bankroll += payout;
-        results.perfectPairs = {
-          win: true,
-          type: ppResult.type,
-          multiplier: ppResult.payout,
-          payout: payout
-        };
-      } else {
-        results.perfectPairs = { win: false, type: null, payout: 0 };
-      }
-      this.perfectPairsBet = 0;
+    const results = {};
+    const dealerUpCard = this.variant === 'european' ? this.dealerHand[0] : this.dealerHand[1];
+    for (const id of ['perfectPairs', 'twentyOnePlus3']) {
+      const stake = this.sideBets[id];
+      if (stake <= 0) continue;
+      const evaluation = id === 'perfectPairs'
+        ? SIDE_BET_RULES[id].evaluate(this.playerHand)
+        : SIDE_BET_RULES[id].evaluate(this.playerHand, dealerUpCard);
+      const result = createSideBetResult(id, stake, evaluation);
+      this.bankroll += result.totalReturn;
+      this.sideBets[id] = 0;
+      this.sideBetResults[id] = result;
+      results[id] = result;
     }
-
-    // Resolve 21+3
-    if (this.twentyOnePlus3Bet > 0) {
-      // Get dealer's up card
-      const dealerUpCard = this.variant === 'european'
-        ? this.dealerHand[0]
-        : this.dealerHand[1];
-
-      const tpResult = evaluate21Plus3(this.playerHand, dealerUpCard);
-      if (tpResult.hasWin) {
-        const payout = this.twentyOnePlus3Bet * tpResult.payout + this.twentyOnePlus3Bet;
-        this.bankroll += payout;
-        results.twentyOnePlus3 = {
-          win: true,
-          type: tpResult.type,
-          multiplier: tpResult.payout,
-          payout: payout
-        };
-      } else {
-        results.twentyOnePlus3 = { win: false, type: null, payout: 0 };
-      }
-      this.twentyOnePlus3Bet = 0;
-    }
-
-    this.sideBetResults = results;
     return results;
   }
 
@@ -518,55 +498,19 @@ export class BlackjackGame {
    * @returns {object} Results for Lucky Ladies and Buster Blackjack
    */
   resolveDealerDependentSideBets() {
-    const results = {
-      luckyLadies: null,
-      busterBlackjack: null
-    };
-
-    // Resolve Lucky Ladies (depends on dealer blackjack for top payout)
-    if (this.luckyLadiesBet > 0) {
-      const dealerHasBJ = isBlackjack(this.dealerHand);
-      const llResult = evaluateLuckyLadies(this.playerHand, dealerHasBJ);
-      if (llResult.hasWin) {
-        const payout = this.luckyLadiesBet * llResult.payout + this.luckyLadiesBet;
-        this.bankroll += payout;
-        results.luckyLadies = {
-          win: true,
-          type: llResult.type,
-          multiplier: llResult.payout,
-          payout: payout
-        };
-      } else {
-        results.luckyLadies = { win: false, type: null, payout: 0 };
-      }
-      this.luckyLadiesBet = 0;
+    const results = {};
+    for (const id of ['luckyLadies', 'busterBlackjack']) {
+      const stake = this.sideBets[id];
+      if (stake <= 0) continue;
+      const evaluation = id === 'luckyLadies'
+        ? SIDE_BET_RULES[id].evaluate(this.playerHand, isBlackjack(this.dealerHand))
+        : SIDE_BET_RULES[id].evaluate(this.dealerHand);
+      const result = createSideBetResult(id, stake, evaluation);
+      this.bankroll += result.totalReturn;
+      this.sideBets[id] = 0;
+      this.sideBetResults[id] = result;
+      results[id] = result;
     }
-
-    // Resolve Buster Blackjack (pays when dealer busts)
-    if (this.busterBlackjackBet > 0) {
-      const bbResult = evaluateBusterBlackjack(this.dealerHand);
-      if (bbResult.hasWin) {
-        const payout = this.busterBlackjackBet * bbResult.payout + this.busterBlackjackBet;
-        this.bankroll += payout;
-        results.busterBlackjack = {
-          win: true,
-          type: bbResult.type,
-          multiplier: bbResult.payout,
-          payout: payout
-        };
-      } else {
-        results.busterBlackjack = { win: false, type: null, payout: 0 };
-      }
-      this.busterBlackjackBet = 0;
-    }
-
-    // Merge with existing side bet results
-    if (this.sideBetResults) {
-      this.sideBetResults = { ...this.sideBetResults, ...results };
-    } else {
-      this.sideBetResults = results;
-    }
-
     return results;
   }
 
@@ -747,7 +691,7 @@ export class BlackjackGame {
     };
 
     // Clear previous side bet results (but keep pending bets)
-    this.sideBetResults = null;
+    this.sideBetResults = createEmptySideBetResults();
 
     // Deal 2 cards to player
     this.playerHand.push(this.draw());
@@ -763,14 +707,29 @@ export class BlackjackGame {
       this.dealerHand.push({ ...this.draw(), faceUp: true });
     }
 
-    // Check for insurance opportunity (American only)
+    // American blackjack uses [hole card, up card].  A ten-valued up card
+    // requires an immediate peek; do not let the player act against a
+    // dealer natural (or draw any extra dealer cards).
+    const dealerUpCard = this.variant === 'american' ? this.dealerHand[1] : this.dealerHand[0];
+    const dealerShowsTen = dealerUpCard && ['10', 'J', 'Q', 'K'].includes(dealerUpCard.meta?.rank);
+
+    if (this.variant === 'american' && dealerShowsTen && isBlackjack(this.dealerHand)) {
+      this.resolveInitialDealerBlackjack();
+      return this.getGameState();
+    }
+
+    // Check for insurance opportunity (American only).  The ace peek is
+    // performed after the insurance decision, preserving the normal
+    // insurance flow.
     if (this.variant === 'american' && canTakeInsurance(this.dealerHand)) {
       this.gameState.insuranceOffered = true;
     }
 
-    // Check for player blackjack
-    if (isBlackjack(this.playerHand)) {
-      this.standAndResolve();
+    // A player natural settles immediately when there is no dealer-ace
+    // insurance decision pending.  In particular, do not run the dealer
+    // drawing loop just to compare against a player blackjack.
+    if (isBlackjack(this.playerHand) && !this.gameState.insuranceOffered) {
+      this.resolvePlayerBlackjack();
     }
 
     return this.getGameState();
@@ -794,6 +753,7 @@ export class BlackjackGame {
     if (isBusted(this.playerHand)) {
       this.gameState.gameOver = true;
       this.gameState.result = "dealer";
+      this.completeDealerForSideBetsIfNeeded();
     }
 
     return this.getGameState();
@@ -836,6 +796,34 @@ export class BlackjackGame {
 
     // Play dealer hand
     this.playDealerHand();
+  }
+
+  resolvePlayerBlackjack() {
+    this.gameState.playerStood = true;
+    this.gameState.dealerTurn = false;
+    this.gameState.gameOver = true;
+    this.gameState.result = 'agent-blackjack';
+    this.bankroll += this.currentBet * 2.5;
+    this.completeDealerForSideBetsIfNeeded();
+  }
+
+  resolveInitialDealerBlackjack() {
+    if (this.dealerHand[0]) this.dealerHand[0].faceUp = true;
+    this.gameState.insuranceOffered = false;
+    this.gameState.playerStood = true;
+    this.gameState.dealerTurn = false;
+    this.gameState.gameOver = true;
+    this.gameState.result = determineWinner(this.playerHand, this.dealerHand);
+
+    if (this.gameState.insuranceTaken && this.gameState.insuranceBet > 0) {
+      this.bankroll += this.gameState.insuranceBet * 3;
+      this.gameState.insuranceBet = 0;
+    }
+
+    if (this.gameState.result === 'push') {
+      this.bankroll += this.currentBet;
+    }
+    this.completeDealerForSideBetsIfNeeded();
   }
 
   doubleDown() {
@@ -1102,39 +1090,19 @@ export class BlackjackGame {
       return { dealerHasBlackjack: false, ...this.getGameState() };
     }
 
-    // Mark insurance as resolved (no longer offered)
+    // Mark insurance as resolved (no longer offered) and peek at the hole
+    // card.  American dealer cards remain [hole, up-card].
     this.gameState.insuranceOffered = false;
 
-    // Check if dealer has blackjack
     if (isBlackjack(this.dealerHand)) {
-      // Reveal dealer's hole card
-      if (this.dealerHand[0]) {
-        this.dealerHand[0].faceUp = true;
-      }
-
-      // Resolve insurance bet
-      if (this.gameState.insuranceTaken && this.gameState.insuranceBet > 0) {
-        // Insurance pays 2:1
-        this.bankroll += this.gameState.insuranceBet * 3;
-        this.gameState.insuranceBet = 0;
-      }
-
-      // Check if player also has blackjack (push on main bet)
-      if (isBlackjack(this.playerHand)) {
-        this.bankroll += this.currentBet; // Return main bet
-        this.gameState.result = 'push';
-      } else {
-        // Dealer wins main bet
-        this.gameState.result = 'dealer';
-      }
-
-      this.gameState.gameOver = true;
+      this.resolveInitialDealerBlackjack();
       return { dealerHasBlackjack: true, ...this.getGameState() };
     }
 
     // Dealer doesn't have blackjack - insurance bet is lost (already deducted)
     // Game continues normally
     this.gameState.insuranceBet = 0; // Clear the bet (already lost)
+    if (isBlackjack(this.playerHand)) this.resolvePlayerBlackjack();
     return { dealerHasBlackjack: false, ...this.getGameState() };
   }
 
@@ -1147,28 +1115,15 @@ export class BlackjackGame {
       throw new Error("Insurance not available.");
     }
 
-    // Mark as not taken but check for dealer blackjack
+    // Mark as not taken, then perform the dealer peek.
     this.gameState.insuranceOffered = false;
 
-    // Check if dealer has blackjack
     if (isBlackjack(this.dealerHand)) {
-      // Reveal dealer's hole card
-      if (this.dealerHand[0]) {
-        this.dealerHand[0].faceUp = true;
-      }
-
-      // Check if player also has blackjack (push)
-      if (isBlackjack(this.playerHand)) {
-        this.bankroll += this.currentBet;
-        this.gameState.result = 'push';
-      } else {
-        this.gameState.result = 'dealer';
-      }
-
-      this.gameState.gameOver = true;
+      this.resolveInitialDealerBlackjack();
       return { dealerHasBlackjack: true, ...this.getGameState() };
     }
 
+    if (isBlackjack(this.playerHand)) this.resolvePlayerBlackjack();
     return { dealerHasBlackjack: false, ...this.getGameState() };
   }
 
@@ -1224,6 +1179,13 @@ export class BlackjackGame {
   }
 
   playDealerHand() {
+    // A natural player hand is settled without dealer drawing.  Dealer
+    // blackjack is still compared normally (and produces a push).
+    if (this.splitHands.length === 0 && isBlackjack(this.playerHand) && !isBlackjack(this.dealerHand)) {
+      this.resolvePlayerBlackjack();
+      return;
+    }
+
     let dealerValue = getBestHandValue(this.dealerHand);
 
     // Dealer hits on 16 or less, stands on 17+ (or hits soft 17 if enabled)
@@ -1251,6 +1213,23 @@ export class BlackjackGame {
 
       this.bankroll += payout;
     }
+    this.resolveDealerDependentSideBets();
+  }
+
+  completeDealerForSideBetsIfNeeded() {
+    if (this.sideBets.busterBlackjack <= 0 || this.sideBetResults.busterBlackjack) return;
+    if (this.variant === 'european') {
+      if (this.dealerHand.length < 2) this.dealerHand.push({ ...this.draw(), faceUp: true });
+    } else if (this.dealerHand[0] && !this.dealerHand[0].faceUp) {
+      this.dealerHand[0].faceUp = true;
+    }
+
+    let dealerValue = getBestHandValue(this.dealerHand);
+    while (dealerValue < 17 || (this.dealerHitsSoft17 && dealerValue === 17 && isSoftHand(this.dealerHand))) {
+      this.dealerHand.push({ ...this.draw(), faceUp: true });
+      dealerValue = getBestHandValue(this.dealerHand);
+    }
+    this.resolveDealerDependentSideBets();
   }
 
   getGameState() {
@@ -1304,12 +1283,8 @@ export class BlackjackGame {
       needsBurn: this.needsBurn,
       burnedCard: this.burnedCard,
       sideBetResults: this.sideBetResults,
-      pendingSideBets: {
-        perfectPairs: this.perfectPairsBet,
-        twentyOnePlus3: this.twentyOnePlus3Bet,
-        luckyLadies: this.luckyLadiesBet,
-        busterBlackjack: this.busterBlackjackBet
-      },
+      pendingSideBets: { ...this.sideBets },
+      tableConfig: this.tableConfig,
       cutCardReached: this.cutCardReached,
       countInfo: this.getCountInfo()
     };
@@ -1367,6 +1342,7 @@ export class BlackjackGame {
       canReSplit: canTakeActions && currentHand && canSplit(currentHand) && this.splitHands.length < 4 && this.bankroll >= this.currentBet &&
                   (this.resplitAces || currentHand[0].meta.rank !== 'A'),
       variant: this.variant,
+      tableConfig: this.tableConfig,
       deckCount: this.shoe.length,
       cutCardReached: this.cutCardReached,
       countInfo: this.getCountInfo()
@@ -1403,6 +1379,7 @@ export class BlackjackGame {
       this.currentBet = this.bankroll;
     }
 
+    this.resetSideBets({ refund: true });
     return this.deal();
   }
 

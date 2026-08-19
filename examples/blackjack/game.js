@@ -238,6 +238,32 @@ export class BlackjackGame {
       if (visible) this.engine.space.place('dealer-hand', visible, { faceUp: true });
     }
 
+    const playerCards = this._agentCards();
+    const dealerCards = this._dealerCards();
+    const dealerUpCard = this.variant === 'american' ? dealerCards[1] : dealerCards[0];
+    const dealerShowsNaturalCard = this.variant === 'american' &&
+      ['A', '10', 'J', 'Q', 'K'].includes(dealerUpCard?.meta?.rank);
+    const dealerNatural = dealerShowsNaturalCard && isBlackjack(dealerCards);
+    const dealerShowsAce = dealerUpCard?.meta?.rank === 'A';
+
+    // Initial naturals settle before any player action.  A player blackjack
+    // does not start the dealer drawing loop; only a dealer natural is
+    // compared against it (as a push).  An Ace up card retains the existing
+    // insurance decision flow and is peeked when that flow resolves.
+    if ((dealerNatural && !dealerShowsAce) || (isBlackjack(playerCards) && !dealerShowsAce)) {
+      if (dealerNatural) this._revealDealer();
+      lifecycle.gameOver = true;
+      lifecycle.result = determineWinner(playerCards, this._dealerCards());
+      lifecycle.dealerTurn = false;
+      const terminal = this._terminalResourceFields(
+        lifecycle.result,
+        { ...resources, ...resourceFields },
+        this._dealerCards(),
+      );
+      await this._commit(lifecycle, [{ name: 'Player', fields: { ...resourceFields, ...terminal } }]);
+      return this.getGameState();
+    }
+
     await this._commit(lifecycle, [{ name: 'Player', fields: resourceFields }]);
     return this.getGameState();
   }
@@ -308,6 +334,17 @@ export class BlackjackGame {
   _playDealerHand(lifecycle, agentZone = 'agent-hand') {
     this._revealDealer();
     let dealerCards = this._dealerCards();
+
+    // A natural player hand is already resolved against a non-natural dealer
+    // and must not cause an unnecessary dealer draw.  Dealer blackjack still
+    // reaches determineWinner for the normal push comparison.
+    if (agentZone === 'agent-hand' && isBlackjack(this._agentCards(agentZone)) && !isBlackjack(dealerCards)) {
+      lifecycle.dealerTurn = false;
+      lifecycle.gameOver = true;
+      lifecycle.result = determineWinner(this._agentCards(agentZone), dealerCards);
+      return;
+    }
+
     let dealerValue = getBestHandValue(dealerCards);
     while (dealerValue < 17) {
       const card = this.engine.stack.draw();

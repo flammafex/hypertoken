@@ -19,35 +19,79 @@
 import readline from "readline";
 import { Engine } from "../../engine/Engine.js";
 import { E2EEncryption } from "../../network/E2EEncryption.js";
+import { CuttleE2ESessionController } from "./e2e-session-controller.js";
 import {
   getGameInstance,
   setupCuttleSync,
   configureEncryption,
+  loadCuttleStateFromChronicle,
+  setCuttleGameplayReady,
 } from "./crdt-actions.js";
 
 // Parse args
 const args = process.argv.slice(2);
 const RELAY_URL = args.find((a) => a.startsWith("ws://")) || "ws://localhost:9091";
 const IS_HOST = args.includes("--host");
-const MY_PEER_ID = `cuttle-${IS_HOST ? "host" : "client"}-${Date.now().toString(36)}`;
-const HOST_PEER_ID_PREFIX = "cuttle-host-";
 
 console.log("╔══════════════════════════════════════════════════════╗");
 console.log("║    ⚔️  CUTTLE CRDT CLIENT (Serverless) ⚔️            ║");
 console.log("╚══════════════════════════════════════════════════════╝\n");
 console.log(`Role: ${IS_HOST ? "HOST (Player 0)" : "CLIENT (Player 1)"}`);
-console.log(`Peer ID: ${MY_PEER_ID}`);
+console.log("Peer ID: pending relay assignment");
 console.log(`Relay: ${RELAY_URL}\n`);
 
 // --- State ---
 let engine: any = null;
 let e2e: E2EEncryption | null = null;
+let sessionController: CuttleE2ESessionController | null = null;
+let myPeerId: string | null = null;
 let hostPeerId: string | null = null;
 let keysExchanged = false;
 let gameStarted = false;
+let gameplayReady = false;
 let myPlayerIndex = IS_HOST ? 0 : 1;
 let validActions: string[] = [];
 let lastTurnNumber = -1;
+
+const CUTTLE_STATE_READY = "cuttle:state-ready";
+
+function setGameplayReady(ready: boolean): void {
+  gameplayReady = ready;
+  validActions = ready ? validActions : [];
+  if (engine) setCuttleGameplayReady(engine, ready);
+}
+
+function eventPayload(event: any): any {
+  return event?.payload !== undefined ? event.payload : event;
+}
+
+function sendStateReady(peerId: string): void {
+  if (!engine?.network || !peerId) return;
+  // This is deliberately a normal application transport frame.  It contains
+  // no game state or plaintext hand data; the CRDT sync channel carries the
+  // encrypted snapshot separately.
+  engine.network.sendToPeer(peerId, { type: CUTTLE_STATE_READY });
+}
+
+async function handleStateReady(event: any): Promise<void> {
+  if (IS_HOST || !engine || !keysExchanged) return;
+
+  const message = eventPayload(event);
+  const senderPeerId = message?.fromPeerId;
+  // fromPeerId is transport metadata.  A claimed sender field is never used
+  // as a substitute for the current host transport peer ID.
+  if (message?.type !== CUTTLE_STATE_READY || senderPeerId !== hostPeerId) return;
+
+  if (!(await loadCuttleStateFromChronicle(engine))) return;
+  // The peer may have been replaced while the asynchronous decrypt/load was
+  // in flight.  Do not enable gameplay for that stale session.
+  if (!keysExchanged || senderPeerId !== hostPeerId) return;
+
+  setGameplayReady(true);
+  gameStarted = getGameInstance(engine) !== null;
+  updateDisplay();
+  showPrompt();
+}
 
 // --- Readline ---
 const rl = readline.createInterface({
@@ -85,70 +129,6 @@ function getPointGoal(game: any, playerIndex: number): number {
   ).length;
   const goals = [21, 14, 10, 7, 5];
   return goals[Math.min(kingCount, goals.length - 1)];
-}
-
-// --- Key exchange over relay ---
-async function exchangeKeys(peerId: string): Promise<void> {
-  if (!e2e || keysExchanged) return;
-
-  console.log(`🔑 Exchanging keys with ${peerId}...`);
-
-  // Send our public key to the peer
-  const keyMsg = e2e.createKeyExchangeMessage();
-  if (!keyMsg) {
-    console.error("Failed to create key exchange message");
-    return;
-  }
-
-  // Send via the network layer
-  const network = engine?.network;
-  if (network) {
-    network.sendToPeer(peerId, keyMsg);
-  }
-}
-
-async function handleKeyExchangeMessage(msg: any): Promise<void> {
-  if (!e2e || keysExchanged) return;
-
-  const success = await e2e.handleKeyExchange(msg);
-  if (success) {
-    hostPeerId = msg.peerId;
-    keysExchanged = true;
-    console.log(`✅ Encryption established with ${msg.peerId}`);
-
-    // Send our key back if we haven't already (for the host receiving first)
-    const network = engine?.network;
-    if (network && e2e.hasSession(msg.peerId)) {
-      const myKeyMsg = e2e.createKeyExchangeMessage();
-      if (myKeyMsg && !e2e.hasSession(MY_PEER_ID)) {
-        // Only send if the other side might not have our key yet
-        network.sendToPeer(msg.peerId, myKeyMsg);
-      }
-    }
-
-    // Configure encryption on the engine
-    const peerIds = IS_HOST
-      ? [MY_PEER_ID, hostPeerId] // host is player 0, client is player 1
-      : [hostPeerId, MY_PEER_ID]; // host is player 0, client is player 1
-
-    configureEncryption(engine, e2e, {
-      myPlayerIndex,
-      hostPeerId: IS_HOST ? MY_PEER_ID : hostPeerId!,
-      peerIds,
-      isHost: IS_HOST,
-    });
-
-    console.log(`🔐 Encryption configured. ${IS_HOST ? "Host" : "Client"} ready.`);
-
-    // If host, initialize the game
-    if (IS_HOST) {
-      console.log("\n🎮 Initializing game...");
-      await engine.dispatch("cuttle:init", { seed: Math.floor(Math.random() * 1000000), variant: "classic" });
-      gameStarted = true;
-      updateDisplay();
-      showPrompt();
-    }
-  }
 }
 
 // --- Rendering ---
@@ -323,6 +303,8 @@ function formatAction(action: string): string {
 
 // --- Input handling ---
 function showPrompt(): void {
+  if (!gameplayReady) return;
+
   if (!gameStarted) {
     rl.question("Waiting for game... (Ctrl+C to quit): ", handleInput);
     return;
@@ -353,6 +335,8 @@ function showPrompt(): void {
 }
 
 async function handleInput(input: string): Promise<void> {
+  if (!gameplayReady) return;
+
   const cmd = input.trim().toLowerCase();
 
   if (cmd === "help") {
@@ -451,7 +435,43 @@ async function main(): Promise<void> {
 
   // Set up encryption
   e2e = new E2EEncryption();
-  await e2e.initialize(MY_PEER_ID);
+  sessionController = new CuttleE2ESessionController(e2e);
+
+  sessionController.on("e2e:session-established", async (event: any) => {
+    const peerId = event?.payload?.peerId;
+    if (!myPeerId || typeof peerId !== "string" || keysExchanged) return;
+
+    hostPeerId = IS_HOST ? myPeerId : peerId;
+    const peerIds = IS_HOST ? [myPeerId, peerId] : [peerId, myPeerId];
+    keysExchanged = true;
+
+    configureEncryption(engine, e2e, {
+      myPlayerIndex,
+      hostPeerId,
+      peerIds,
+      isHost: IS_HOST,
+    });
+
+    console.log(`✅ Encryption established with ${peerId}`);
+    console.log(`🔐 Encryption configured. ${IS_HOST ? "Host" : "Client"} ready.`);
+
+    // Reconnects refresh encryption sessions but must not initialize a second
+    // CRDT game on a host that already has one.
+    const existingGame = getGameInstance(engine);
+    if (IS_HOST && existingGame) {
+      await engine.dispatch("cuttle:republish");
+      setGameplayReady(true);
+      sendStateReady(peerId);
+    } else if (IS_HOST && !gameStarted) {
+      console.log("\n🎮 Initializing game...");
+      await engine.dispatch("cuttle:init", { seed: Math.floor(Math.random() * 1000000), variant: "classic" });
+      gameStarted = true;
+      setGameplayReady(true);
+      sendStateReady(peerId);
+      updateDisplay();
+      showPrompt();
+    }
+  });
 
   // Listen for state updates to re-render
   engine.on("state:updated", () => {
@@ -462,42 +482,37 @@ async function main(): Promise<void> {
     }
   });
 
-  // Listen for network messages (for key exchange)
-  const network = engine.network;
-  if (network) {
-    network.on("net:message", async (evt: any) => {
-      const payload = evt?.payload || evt;
-      if (payload?.type === "key-exchange") {
-        await handleKeyExchangeMessage(payload);
-      }
-    });
+  engine.on("net:peer:disconnected", () => {
+    keysExchanged = false;
+    hostPeerId = null;
+    setGameplayReady(false);
+  });
 
-    // When a peer connects, exchange keys
-    network.on("net:peer:connected", async (evt: any) => {
-      const peerId = evt?.payload?.peerId || evt?.peerId;
-      if (peerId) {
-        console.log(`👋 Peer connected: ${peerId}`);
-        // Wait a moment for connection to stabilize
-        await new Promise((r) => setTimeout(r, 200));
-        await exchangeKeys(peerId);
-      }
-    });
-  }
+  engine.on("net:disconnected", () => {
+    // Relay reconnects assign a fresh local ID. Clear all old identity-derived
+    // state so the controller can initialize and resend keys for the new ID.
+    myPeerId = null;
+    hostPeerId = null;
+    keysExchanged = false;
+    setGameplayReady(false);
+  });
 
   // Connect to relay
   console.log(`Connecting to ${RELAY_URL}...`);
+  engine.on("net:ready", (event: any) => {
+    const peerId = event?.payload?.peerId || event?.peerId;
+    if (!sessionController || typeof peerId !== "string") return;
+    myPeerId = peerId;
+    console.log(`Peer ID: ${myPeerId}`);
+    void sessionController.initialize(peerId).catch((err) => {
+      console.error("Failed to initialize encryption:", err);
+    });
+  });
   engine.connect(RELAY_URL);
-
-  // For host: if no peer connects within 30 seconds, offer to play alone
-  if (IS_HOST) {
-    setTimeout(() => {
-      if (!keysExchanged) {
-        console.log("\n⏳ Still waiting for a peer to connect...");
-        console.log("   Run this in another terminal:");
-        console.log(`   node --loader ../../test/ts-esm-loader.js crdt-client.js ${RELAY_URL}\n`);
-      }
-    }, 5000);
-  }
+  const network = engine.network;
+  if (!network || !sessionController) throw new Error("Network was not created");
+  network.on("net:message", handleStateReady);
+  sessionController.attach(network);
 }
 
 main().catch((err) => {

@@ -13,6 +13,14 @@ import { stdin as input, stdout as output } from 'process';
 import { BlackjackGame } from './game.js';
 import { BettingManager, getPayoutMessage, formatSessionStats } from './blackjack-betting.js';
 import { formatHand } from './blackjack-utils.js';
+import {
+  CHIP_DENOMINATIONS,
+  addChip,
+  chipStackTotal,
+  clearChipStack,
+  formatChipStack,
+  undoChip,
+} from './chip-stack.js';
 
 const rl = readline.createInterface({ input, output });
 
@@ -225,16 +233,63 @@ async function playRound(game, bettingManager = null) {
 
     console.log(`\n${bettingManager.getStatus()}`);
     console.log(`Min bet: $${bettingManager.minBet} | Max bet: $${bettingManager.maxBet}`);
+    console.log(`Chips: ${CHIP_DENOMINATIONS.map((amount) => `$${amount.toLocaleString('en-US')}`).join(', ')}`);
+    console.log('Commands: chip <denomination>, undo, clear, deal (or enter a numeric bet as a shortcut).');
 
     let validBet = false;
+    let chipStack = [];
     while (!validBet) {
-      const betInput = await rl.question('\nPlace your bet: $');
-      betAmount = parseFloat(betInput);
+      console.log(`\n${formatChipStack(chipStack)}`);
+      const betInput = (await rl.question('\nBet command: ')).trim();
+      const normalizedInput = betInput.toLowerCase();
+
+      if (normalizedInput === 'undo') {
+        if (chipStack.length === 0) {
+          console.log('↩️  Nothing to undo; the chip stack is already empty.');
+        } else {
+          chipStack = undoChip(chipStack);
+          console.log(`↩️  Removed the most recently placed chip. ${formatChipStack(chipStack)}`);
+        }
+        continue;
+      }
+
+      if (normalizedInput === 'clear') {
+        chipStack = clearChipStack();
+        console.log(`🧹 Uncommitted chip stack cleared. ${formatChipStack(chipStack)}`);
+        continue;
+      }
+
+      if (normalizedInput === 'deal' || normalizedInput === 'confirm') {
+        betAmount = chipStackTotal(chipStack);
+      } else {
+        const chipCommand = betInput.match(/^(?:chip|add)\s+(.+)$/i);
+        if (chipCommand) {
+          try {
+            chipStack = addChip(chipStack, chipCommand[1]);
+            console.log(`✅ Chip added. ${formatChipStack(chipStack)}`);
+          } catch (err) {
+            console.log(`❌ ${err.message}`);
+          }
+          continue;
+        }
+
+        // Preserve the original numeric-input flow as an immediate bet.
+        const directAmount = betInput.replace(/^\$/, '').replace(/,/g, '');
+        if (chipStack.length === 0 && /^\d+(?:\.\d+)?$/.test(directAmount)) {
+          betAmount = Number(directAmount);
+        } else {
+          console.log(chipStack.length > 0
+            ? '❌ Use chip <denomination> to add to this stack, then deal/confirm it; numeric input is only a shortcut on an empty stack.'
+            : '❌ Enter chip <denomination>, undo, clear, deal, or a numeric bet.');
+          continue;
+        }
+      }
 
       try {
         bettingManager.placeBet(betAmount);
         await game.setBet(betAmount);
         validBet = true;
+        chipStack = clearChipStack();
       } catch (err) {
         console.log(`❌ ${err.message}`);
       }

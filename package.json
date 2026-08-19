@@ -55,6 +55,7 @@
     "CHANGELOG.md"
   ],
   "devDependencies": {
+    "@roamhq/wrtc": "0.10.0",
     "@types/node": "^24.10.1",
     "@types/pako": "^2.0.4",
     "buffer": "^6.0.3",
@@ -115,6 +116,7 @@
     "test:cuttle:sync": "node --loader ./test/ts-esm-loader.js test/testCuttleSync.ts",
     "test:cuttle:crypto": "node --loader ./test/ts-esm-loader.js test/testCuttleCrypto.ts",
     "test:cuttle:hardening": "node --loader ./test/ts-esm-loader.js test/testCuttleHardening.ts",
+    "test:cuttle:e2e:webrtc": "node --loader ./test/ts-esm-loader.js test/testCuttleE2EWebRTC.ts",
     "test:watershed:rules": "node --loader ./test/ts-esm-loader.js test/testWatershedRules.ts",
     "test:watershed:sync": "node --loader ./test/ts-esm-loader.js test/testWatershedSync.ts",
     "test:rooms": "node --loader ./test/ts-esm-loader.js test/testRoomMultiplexing.ts",

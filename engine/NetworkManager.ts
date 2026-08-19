@@ -59,7 +59,6 @@ export class NetworkManager {
     }
 
     this._sync = new ConsensusCore(session, this._network);
-    this._network.connect();
 
     // Forward network events
     this._network.on("net:ready", (e) => engine.emit("net:ready", e));
@@ -88,6 +87,10 @@ export class NetworkManager {
       this._network.on("rtc:connection-failed", (e) => engine.emit("rtc:connection-failed", e));
       this._network.on("rtc:retrying", (e) => engine.emit("rtc:retrying", e));
     }
+
+    // Install all listeners before a transport is allowed to emit connection
+    // events synchronously during connect().
+    this._network.connect();
   }
 
   disconnect(): void {

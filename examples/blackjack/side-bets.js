@@ -149,6 +149,180 @@ function checkStraight(sortedValues) {
   return false;
 }
 
+export function evaluateLuckyLadies(playerCards, dealerHasBlackjack = false) {
+  if (playerCards.length !== 2) return { hasWin: false, type: null, payout: 0 };
+  const values = playerCards.map(card => card.meta?.value || [0]);
+  const handValue = values.reduce((sum, value) => sum + Math.max(...value), 0);
+  if (handValue !== 20) return { hasWin: false, type: null, payout: 0 };
+
+  const isQueenOfHearts = card => card.meta?.rank === 'Q' && card.meta?.suit === 'hearts';
+  if (isQueenOfHearts(playerCards[0]) && isQueenOfHearts(playerCards[1])) {
+    return {
+      hasWin: true,
+      type: dealerHasBlackjack ? 'queen-hearts-pair-bj' : 'queen-hearts-pair',
+      payout: dealerHasBlackjack ? 1000 : 125
+    };
+  }
+  if (playerCards[0].meta?.rank === playerCards[1].meta?.rank &&
+      playerCards[0].meta?.suit === playerCards[1].meta?.suit) {
+    return { hasWin: true, type: 'matched-20', payout: 19 };
+  }
+  if (playerCards[0].meta?.suit === playerCards[1].meta?.suit) {
+    return { hasWin: true, type: 'suited-20', payout: 9 };
+  }
+  return { hasWin: true, type: 'any-20', payout: 4 };
+}
+
+export function evaluateBusterBlackjack(dealerCards) {
+  const base = dealerCards.reduce((sum, card) => sum + (card.meta?.value?.[0] || 0), 0);
+  const aces = dealerCards.filter(card => (card.meta?.value || []).length > 1).length;
+  const totals = [base];
+  for (let i = 0; i < aces; i++) {
+    const total = base + (i + 1) * 10;
+    if (total <= 21) totals.push(total);
+  }
+  if (totals.some(total => total <= 21)) return { hasWin: false, type: null, payout: 0 };
+  const cardCount = dealerCards.length;
+  if (cardCount >= 8) return { hasWin: true, type: '8-plus-cards', payout: 250 };
+  if (cardCount === 7) return { hasWin: true, type: '7-cards', payout: 100 };
+  if (cardCount === 6) return { hasWin: true, type: '6-cards', payout: 50 };
+  if (cardCount === 5) return { hasWin: true, type: '5-cards', payout: 12 };
+  if (cardCount === 4) return { hasWin: true, type: '4-cards', payout: 4 };
+  return { hasWin: true, type: '3-cards', payout: 2 };
+}
+
+// The browser engines deliberately share this small, data-only catalog.  It is
+// the only table-facing list of side bets supported by Phase 1.  Evaluators
+// are kept in SIDE_BET_RULES below so table configuration can never provide
+// executable code, payout ratios, or conditions.
+export const SIDE_BET_CATALOG = Object.freeze({
+  perfectPairs: Object.freeze({
+    label: 'Perfect Pairs',
+    min: 5,
+    max: 50,
+    settlementPhase: 'initial-deal'
+  }),
+  twentyOnePlus3: Object.freeze({
+    label: '21+3',
+    min: 5,
+    max: 50,
+    settlementPhase: 'initial-deal'
+  }),
+  luckyLadies: Object.freeze({
+    label: 'Lucky Ladies',
+    min: 5,
+    max: 25,
+    settlementPhase: 'dealer-completion'
+  }),
+  busterBlackjack: Object.freeze({
+    label: 'Buster Blackjack',
+    min: 5,
+    max: 50,
+    settlementPhase: 'dealer-completion',
+    mainBetCap: Object.freeze({ multiplier: 1 })
+  })
+});
+
+export const SUPPORTED_SIDE_BET_IDS = Object.freeze(Object.keys(SIDE_BET_CATALOG));
+
+export const SIDE_BET_RULES = Object.freeze({
+  perfectPairs: Object.freeze({
+    settlementPhase: 'initial-deal',
+    evaluate: evaluatePerfectPairs
+  }),
+  twentyOnePlus3: Object.freeze({
+    settlementPhase: 'initial-deal',
+    evaluate: evaluate21Plus3
+  }),
+  luckyLadies: Object.freeze({
+    settlementPhase: 'dealer-completion',
+    evaluate: evaluateLuckyLadies
+  }),
+  busterBlackjack: Object.freeze({
+    settlementPhase: 'dealer-completion',
+    evaluate: evaluateBusterBlackjack
+  })
+});
+
+export const DEFAULT_TABLE_CONFIG = Object.freeze({
+  schemaVersion: 1,
+  rulesetVersion: 'blackjack-side-bets-v1',
+  offeredSideBetIds: Object.freeze([])
+});
+
+function freezeClone(value) {
+  if (Array.isArray(value)) {
+    return Object.freeze(value.map(freezeClone));
+  }
+  if (value && typeof value === 'object') {
+    const clone = {};
+    for (const [key, entry] of Object.entries(value)) clone[key] = freezeClone(entry);
+    return Object.freeze(clone);
+  }
+  return value;
+}
+
+/**
+ * Normalize a trusted table configuration supplied by the table owner.
+ * Players only submit an ID and wager to the engines; this function accepts
+ * no rule or payout data.
+ */
+export function normalizeTableConfig(input = undefined) {
+  if (input === undefined) return freezeClone(DEFAULT_TABLE_CONFIG);
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    throw new Error('tableConfig must be an object');
+  }
+
+  const schemaVersion = input.schemaVersion ?? DEFAULT_TABLE_CONFIG.schemaVersion;
+  const rulesetVersion = input.rulesetVersion ?? DEFAULT_TABLE_CONFIG.rulesetVersion;
+  if (schemaVersion !== 1) throw new Error(`Unsupported tableConfig schema version: ${schemaVersion}`);
+  if (rulesetVersion !== 'blackjack-side-bets-v1') {
+    throw new Error(`Unsupported tableConfig ruleset version: ${rulesetVersion}`);
+  }
+
+  const offered = input.offeredSideBetIds ?? [];
+  if (!Array.isArray(offered)) throw new Error('tableConfig.offeredSideBetIds must be an array');
+  const seen = new Set();
+  for (const id of offered) {
+    if (typeof id !== 'string' || !Object.hasOwn(SIDE_BET_RULES, id)) {
+      throw new Error(`Unsupported side bet ID: ${String(id)}`);
+    }
+    if (seen.has(id)) throw new Error(`Duplicate side bet ID: ${id}`);
+    seen.add(id);
+  }
+
+  return freezeClone({
+    schemaVersion,
+    rulesetVersion,
+    offeredSideBetIds: [...offered]
+  });
+}
+
+export function createSideBetResult(id, stake, evaluation) {
+  const won = Boolean(evaluation?.isPair || evaluation?.hasWin);
+  const multiplier = won ? evaluation.payout : 0;
+  const totalReturn = won ? stake * (1 + multiplier) : 0;
+  const outcomeId = won ? evaluation.type : null;
+  const settlementPhase = SIDE_BET_RULES[id].settlementPhase;
+  return {
+    outcomeId,
+    won,
+    stake,
+    multiplier,
+    totalReturn,
+    settlementPhase,
+    // Compatibility aliases for the existing display/controller code. These
+    // are derived records and are not inputs to settlement.
+    win: won,
+    type: outcomeId,
+    payout: totalReturn
+  };
+}
+
+export function createEmptySideBetResults() {
+  return Object.fromEntries(SUPPORTED_SIDE_BET_IDS.map(id => [id, null]));
+}
+
 /**
  * Check and evaluate Royal Match side bet
  *

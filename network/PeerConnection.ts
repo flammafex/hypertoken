@@ -386,10 +386,12 @@ export class PeerConnection extends Emitter {
           break;
 
         case "p2p":
-          this.emit("net:message", {
-            ...msg.payload,
-            fromPeerId: msg.fromPeerId,
-          });
+          if (this._isApplicationRecord(msg.payload)) {
+            this._emitApplicationMessage({
+              ...msg.payload,
+              fromPeerId: msg.fromPeerId,
+            });
+          }
           break;
 
         case "error":
@@ -397,11 +399,30 @@ export class PeerConnection extends Emitter {
           break;
 
         default:
-          this.emit("net:message", msg);
+          if (this._isApplicationRecord(msg)) {
+            this._emitApplicationMessage({
+              ...msg,
+              fromPeerId: msg.fromPeerId,
+            });
+          }
           break;
       }
     } catch (err) {
       console.error("Network parse error", err);
     }
+  }
+
+  private _isApplicationRecord(value: unknown): value is Record<string, any> {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+
+  private _emitApplicationMessage(message: Record<string, any>): void {
+    // Pass a complete event object. Otherwise an application record containing
+    // both `type` and `payload` is mistaken for an IEvent by Emitter.emit().
+    this.emit("net:message", {
+      type: "net:message",
+      payload: message,
+      ts: Date.now(),
+    });
   }
 }

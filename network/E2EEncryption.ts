@@ -73,9 +73,15 @@ export interface EncryptedMessage {
  */
 interface PeerSession {
   publicKey: CryptoKey;
+  publicKeyData: string;
   sharedSecret: CryptoKey | null;
   sessionKey: CryptoKey | null;
   established: boolean;
+}
+
+interface PendingKeyExchange {
+  publicKey: string;
+  generation: number;
 }
 
 /**
@@ -92,7 +98,10 @@ export class E2EEncryption extends Emitter {
   private keyPair: CryptoKeyPair | null = null;
   private publicKeyExport: string | null = null;
   private sessions: Map<string, PeerSession> = new Map();
+  private pendingKeys: Map<string, PendingKeyExchange> = new Map();
+  private peerGenerations: Map<string, number> = new Map();
   private localPeerId: string | null = null;
+  private keyPairGeneration = 0;
 
   constructor(config: Partial<E2EConfig> = {}) {
     super();
@@ -104,10 +113,15 @@ export class E2EEncryption extends Emitter {
    * Generates key pair for this session
    */
   async initialize(peerId: string): Promise<void> {
-    this.localPeerId = peerId;
+    if (typeof peerId !== "string" || peerId.trim().length === 0) {
+      throw new Error("A non-empty local peer ID is required");
+    }
+
+    // Invalidate exchanges that may still be deriving with the previous key.
+    const generation = ++this.keyPairGeneration;
 
     // Generate ECDH key pair
-    this.keyPair = await crypto.subtle.generateKey(
+    const keyPair = await crypto.subtle.generateKey(
       {
         name: "ECDH",
         namedCurve: this.config.curve,
@@ -119,9 +133,18 @@ export class E2EEncryption extends Emitter {
     // Export public key for sharing
     const publicKeyBuffer = await crypto.subtle.exportKey(
       "spki",
-      this.keyPair.publicKey
+      keyPair.publicKey
     );
-    this.publicKeyExport = this.arrayBufferToBase64(publicKeyBuffer);
+    const publicKeyExport = this.arrayBufferToBase64(publicKeyBuffer);
+
+    // Web Crypto is asynchronous, so a newer initialize/reset may have
+    // started while this key pair was being generated. Commit the identity and
+    // its matching key material as one unit only when this generation is still
+    // current. A stale operation must not leave a key pair/public-key mismatch.
+    if (this.keyPairGeneration !== generation) return;
+    this.localPeerId = peerId;
+    this.keyPair = keyPair;
+    this.publicKeyExport = publicKeyExport;
   }
 
   /**
@@ -149,13 +172,49 @@ export class E2EEncryption extends Emitter {
   /**
    * Handle a received key exchange message
    */
-  async handleKeyExchange(message: KeyExchangeMessage): Promise<boolean> {
-    const { peerId, publicKey } = message;
-
-    if (!this.keyPair) {
-      console.error("[E2E] Not initialized");
+  async handleKeyExchange(
+    message: KeyExchangeMessage,
+    authoritativePeerId: string
+  ): Promise<boolean> {
+    const validation = this.validateKeyExchange(message, authoritativePeerId);
+    if (!validation.ok) {
+      const peerId = validation.peerId || authoritativePeerId;
+      const error = new Error(validation.error);
+      this.emit("e2e:session-failed", { peerId, error });
       return false;
     }
+
+    const { peerId, publicKey } = validation;
+
+    if (!this.keyPair) {
+      const error = new Error("E2E encryption is not initialized");
+      this.emit("e2e:session-failed", { peerId, error });
+      return false;
+    }
+
+    const existing = this.sessions.get(peerId);
+    if (existing) {
+      if (existing.publicKeyData === publicKey) {
+        return existing.established;
+      }
+
+      const error = new Error(`Refusing to replace the established key for ${peerId}`);
+      this.emit("e2e:session-failed", { peerId, error });
+      return false;
+    }
+
+    const pendingKey = this.pendingKeys.get(peerId);
+    if (pendingKey) {
+      if (pendingKey.publicKey === publicKey) return false;
+      const error = new Error(`Refusing to replace the pending key for ${peerId}`);
+      this.emit("e2e:session-failed", { peerId, error });
+      return false;
+    }
+
+    const generation = this.peerGenerations.get(peerId) || 0;
+    const keyPairGeneration = this.keyPairGeneration;
+    const keyPair = this.keyPair;
+    this.pendingKeys.set(peerId, { publicKey, generation });
 
     try {
       // Import the peer's public key
@@ -177,7 +236,7 @@ export class E2EEncryption extends Emitter {
           name: "ECDH",
           public: peerPublicKey,
         },
-        this.keyPair.privateKey,
+        keyPair.privateKey,
         {
           name: "AES-GCM",
           length: this.config.aesKeyLength,
@@ -186,9 +245,23 @@ export class E2EEncryption extends Emitter {
         ["encrypt", "decrypt"]
       );
 
+      const pending = this.pendingKeys.get(peerId);
+      if (
+        (this.peerGenerations.get(peerId) || 0) !== generation
+        || this.keyPairGeneration !== keyPairGeneration
+        || pending?.publicKey !== publicKey
+        || pending.generation !== generation
+        || this.keyPair !== keyPair
+      ) {
+        // The peer was removed or the local transport/key pair was reset while
+        // Web Crypto was working. Do not resurrect this session.
+        return false;
+      }
+
       // Store session
       this.sessions.set(peerId, {
         publicKey: peerPublicKey,
+        publicKeyData: publicKey,
         sharedSecret,
         sessionKey: sharedSecret, // For now, use shared secret directly
         established: true,
@@ -197,10 +270,55 @@ export class E2EEncryption extends Emitter {
       this.emit("e2e:session-established", { peerId });
       return true;
     } catch (err) {
+      const pending = this.pendingKeys.get(peerId);
+      if (
+        (this.peerGenerations.get(peerId) || 0) !== generation
+        || this.keyPairGeneration !== keyPairGeneration
+        || pending?.publicKey !== publicKey
+        || pending.generation !== generation
+      ) {
+        return false;
+      }
       console.error(`[E2E] Key exchange failed with ${peerId}:`, err);
       this.emit("e2e:session-failed", { peerId, error: err });
       return false;
+    } finally {
+      const pending = this.pendingKeys.get(peerId);
+      if (pending?.publicKey === publicKey && pending.generation === generation) {
+        this.pendingKeys.delete(peerId);
+      }
     }
+  }
+
+  private validateKeyExchange(
+    message: KeyExchangeMessage,
+    authoritativePeerId: string
+  ): { ok: true; peerId: string; publicKey: string } | { ok: false; peerId: string; error: string } {
+    const claimed = message as Partial<KeyExchangeMessage> | null | undefined;
+    const transportPeerId = typeof authoritativePeerId === "string"
+      ? authoritativePeerId.trim()
+      : "";
+
+    if (!claimed || typeof claimed !== "object" || Array.isArray(claimed)) {
+      return { ok: false, peerId: transportPeerId, error: "Invalid key-exchange frame" };
+    }
+    if (claimed.type !== "key-exchange") {
+      return { ok: false, peerId: transportPeerId, error: "Invalid key-exchange frame type" };
+    }
+    if (transportPeerId.length === 0) {
+      return { ok: false, peerId: "", error: "A non-empty authoritative peer ID is required" };
+    }
+    if (typeof claimed.peerId !== "string" || claimed.peerId.trim().length === 0) {
+      return { ok: false, peerId: transportPeerId, error: "Key-exchange peer ID is empty" };
+    }
+    if (claimed.peerId !== authoritativePeerId) {
+      return { ok: false, peerId: transportPeerId, error: "Key-exchange peer ID does not match the transport peer" };
+    }
+    if (typeof claimed.publicKey !== "string" || !this.isBase64(claimed.publicKey)) {
+      return { ok: false, peerId: transportPeerId, error: "Key-exchange public key is not valid base64" };
+    }
+
+    return { ok: true, peerId: authoritativePeerId, publicKey: claimed.publicKey };
   }
 
   /**
@@ -332,22 +450,33 @@ export class E2EEncryption extends Emitter {
    */
   removeSession(peerId: string): void {
     this.sessions.delete(peerId);
+    this.pendingKeys.delete(peerId);
+    this.peerGenerations.set(peerId, (this.peerGenerations.get(peerId) || 0) + 1);
   }
 
   /**
    * Clear all sessions (call on disconnect)
    */
   clearSessions(): void {
+    const peerIds = new Set([...this.sessions.keys(), ...this.pendingKeys.keys()]);
+    for (const peerId of peerIds) {
+      this.peerGenerations.set(peerId, (this.peerGenerations.get(peerId) || 0) + 1);
+    }
     this.sessions.clear();
+    this.pendingKeys.clear();
   }
 
   /**
    * Reset encryption (new key pair, clear sessions)
    */
   async reset(): Promise<void> {
+    const peerId = this.localPeerId;
+    // Invalidate any initialize currently in flight, including one that has
+    // not committed a local identity yet.
+    this.keyPairGeneration++;
     this.clearSessions();
-    if (this.localPeerId) {
-      await this.initialize(this.localPeerId);
+    if (peerId) {
+      await this.initialize(peerId);
     }
   }
 
@@ -388,6 +517,19 @@ export class E2EEncryption extends Emitter {
       bytes[i] = binary.charCodeAt(i);
     }
     return bytes.buffer;
+  }
+
+  private isBase64(value: string): boolean {
+    if (value.length === 0 || value.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) {
+      return false;
+    }
+
+    try {
+      const decoded = atob(value);
+      return decoded.length > 0 && btoa(decoded) === value;
+    } catch {
+      return false;
+    }
   }
 }
 

@@ -39,6 +39,19 @@ export function getGameInstance(engine) {
 }
 
 /**
+ * Whether this engine may dispatch local gameplay actions.  Engines that do
+ * not opt into encrypted Cuttle sessions retain the original behavior.
+ */
+export function isCuttleGameplayReady(engine) {
+  return !engine?._cuttleReadinessRequired || engine._cuttleGameplayReady === true;
+}
+
+/** Set the local session-refresh gate used by the CRDT client. */
+export function setCuttleGameplayReady(engine, ready) {
+  engine._cuttleGameplayReady = ready === true;
+}
+
+/**
  * Write the current game state to Chronicle.
  * If encryption is enabled (engine._e2e and engine._peerIds set),
  * encrypts hands before writing so opponents can't read them.
@@ -72,9 +85,9 @@ async function syncToChronicle(engine, _message, context) {
  * The host loads from Chronicle but preserves its own hand (which it has
  * in full, while the synced state only has a count for the host's hand).
  */
-async function loadFromChronicle(engine) {
+export async function loadCuttleStateFromChronicle(engine) {
   const cuttleState = engine.session.state?.cuttle;
-  if (!cuttleState) return;
+  if (!cuttleState) return false;
 
   const game = getOrCreateGame(engine);
 
@@ -113,6 +126,8 @@ async function loadFromChronicle(engine) {
     // No encryption — load state as-is (Phase 2 behavior)
     game.loadState(cuttleState);
   }
+
+  return true;
 }
 
 /**
@@ -130,7 +145,7 @@ export function setupCuttleSync(engine) {
     const source = e?.source || e?.payload?.source;
     // Load from any non-local update (sync, merge, peerId, etc.)
     if (source !== "local" && source !== undefined) {
-      await loadFromChronicle(engine);
+      await loadCuttleStateFromChronicle(engine);
     }
   });
 }
@@ -149,6 +164,8 @@ export function configureEncryption(engine, e2e, config) {
   engine._hostPeerId = config.hostPeerId;
   engine._peerIds = config.peerIds; // Array indexed by player index
   engine._isHost = config.isHost || false;
+  engine._cuttleReadinessRequired = true;
+  setCuttleGameplayReady(engine, false);
 }
 
 // Register CRDT-aware Cuttle actions.
@@ -159,12 +176,14 @@ Object.assign(ActionRegistry, {
    * Creates the CuttleGame instance and writes initial state to Chronicle.
    */
   "cuttle:init": async (engine, { seed, variant } = {}, context) => {
+    if (engine._cuttleReadinessRequired) setCuttleGameplayReady(engine, false);
     const previousGame = engine._cuttleGame;
     const game = getOrCreateGame(engine, { seed, variant: variant || "classic" });
 
     try {
       // Write initial state to Chronicle
       await syncToChronicle(engine, "cuttle:init", context);
+      if (engine._isHost) setCuttleGameplayReady(engine, true);
     } catch (error) {
       // A newly created local game is provisional until its initial snapshot
       // commits. Restore the prior instance (or remove the provisional one)
@@ -184,11 +203,27 @@ Object.assign(ActionRegistry, {
   },
 
   /**
+   * Republish the existing game state without creating a new game.
+   * Used after a host reconnects so encrypted hands are written with the
+   * refreshed E2E session keys.
+   */
+  "cuttle:republish": async (engine, _payload = {}, context) => {
+    if (engine._cuttleReadinessRequired) setCuttleGameplayReady(engine, false);
+    if (!engine._cuttleGame) return;
+    await syncToChronicle(engine, "cuttle:republish", context);
+    if (engine._isHost) setCuttleGameplayReady(engine, true);
+  },
+
+  /**
    * Execute a game action.
    * Processes the action in CuttleGame, then writes the new state to Chronicle.
    * Includes expectedTurnNumber guard to reject stale actions.
    */
   "cuttle:action": async (engine, { action, playerIndex, expectedTurnNumber } = {}, context) => {
+    if (!isCuttleGameplayReady(engine)) {
+      throw new Error("Cuttle gameplay is waiting for the refreshed encrypted session state");
+    }
+
     const game = engine._cuttleGame;
     if (!game) {
       throw new Error("Game not initialized");

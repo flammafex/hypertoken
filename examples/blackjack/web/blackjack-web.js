@@ -5,8 +5,32 @@
  */
 
 import { BlackjackGame } from './BlackjackGame.bundle.min.js';
-import { MultiplayerBlackjackGame } from './multiplayer-blackjack-game.js';
-import { BasicStrategyAgent, AI_PERSONALITIES, createAIAgent, getPersonality } from './ai-agents-browser.js';
+
+// Multiplayer is optional. Load it only when that mode is selected so the
+// single-player client does not eagerly resolve multiplayer-only dependencies.
+let MultiplayerBlackjackGame = null;
+let createAIAgent = null;
+let multiplayerGameModulePromise = null;
+
+function loadMultiplayerGame() {
+  if (MultiplayerBlackjackGame) return Promise.resolve();
+  if (!multiplayerGameModulePromise) {
+    multiplayerGameModulePromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.type = 'module';
+      script.src = './ai-agents-browser.js';
+      script.addEventListener('load', () => {
+        MultiplayerBlackjackGame = window.MultiplayerBlackjackGame || null;
+        createAIAgent = window.createAIAgent || null;
+        if (MultiplayerBlackjackGame && createAIAgent) resolve();
+        else reject(new Error('Multiplayer modules did not expose their game classes'));
+      }, { once: true });
+      script.addEventListener('error', () => reject(new Error('Multiplayer module failed to load')), { once: true });
+      document.head.appendChild(script);
+    });
+  }
+  return multiplayerGameModulePromise;
+}
 
 // ============================================================================
 // State Management
@@ -16,7 +40,8 @@ class GameState {
   game = null;
   variant = 'american';
   initialBankroll = 1000;
-  currentBet = 10;
+  currentBet = 5;
+  betChips = [5];
   minBet = 5;
   maxBet = 500;
   numDecks = 6;
@@ -36,10 +61,16 @@ class GameState {
   luckyLadiesBet = 5;
   busterBlackjackEnabled = false;
   busterBlackjackBet = 5;
-  royalMatchEnabled = false;
-  royalMatchBet = 5;
-  superSevensEnabled = false;
-  superSevensBet = 5;
+  sideBetChips = {
+    perfectPairs: [],
+    twentyOnePlus3: [],
+    luckyLadies: [],
+    busterBlackjack: []
+  };
+  selectedBetTarget = 'main';
+  selectedDenomination = 5;
+  configuredSideBetIds = [];
+  tableConfig = { schemaVersion: 1, rulesetVersion: 'blackjack-side-bets-v1', offeredSideBetIds: [] };
   // House rules
   dealerHitsSoft17 = false;
   allowEarlySurrender = false;
@@ -63,6 +94,7 @@ class MultiplayerGameState {
   aiAgents = [];                  // AI agent instances
   phase = 'betting';              // betting | dealing | player-turns | dealer | results
   aiTurnDelay = 800;              // ms between AI decisions
+  aiPacing = 'standard';           // fast | standard | relaxed
   isAnimating = false;            // Prevent actions during animations
 }
 
@@ -70,9 +102,27 @@ class MultiplayerGameState {
 let gameMode = 'single';
 const mpState = new MultiplayerGameState();
 
+const systemPrefersReducedMotion = typeof window !== 'undefined' &&
+  window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+let motionMode = systemPrefersReducedMotion ? 'reduced' : 'full';
+
+function applyMotionMode(mode) {
+  motionMode = mode;
+  document.documentElement.classList.remove('motion-full', 'motion-reduced', 'motion-off');
+  if (mode === 'full') document.documentElement.classList.add('motion-full');
+  if (mode === 'reduced') document.documentElement.classList.add('motion-reduced');
+  if (mode === 'off') document.documentElement.classList.add('motion-off');
+}
+
+applyMotionMode(motionMode);
+
 // ============================================================================
 // Betting Strategies
 // ============================================================================
+
+function clampStrategyBet(state, amount) {
+  return Math.max(state.minBet, Math.min(amount, state.maxBet, state.game.bankroll));
+}
 
 const BettingStrategies = {
   manual: {
@@ -86,7 +136,7 @@ const BettingStrategies = {
     description: 'Always bet the same amount ($10)',
     getNextBet: (state, stats) => {
       const bet = 10;
-      return Math.min(bet, state.game.bankroll, state.maxBet);
+      return clampStrategyBet(state, bet);
     }
   },
 
@@ -106,7 +156,7 @@ const BettingStrategies = {
         this.currentBet = this.baseBet;
       }
       // Push - keep same bet
-      return Math.min(this.currentBet, state.game.bankroll);
+      return clampStrategyBet(state, this.currentBet);
     }
   },
 
@@ -126,7 +176,7 @@ const BettingStrategies = {
         this.currentBet = this.baseBet;
       }
       // Push - keep same bet
-      return Math.min(this.currentBet, state.game.bankroll);
+      return clampStrategyBet(state, this.currentBet);
     }
   },
 
@@ -135,7 +185,7 @@ const BettingStrategies = {
     description: 'Bet 2% of current bankroll each hand',
     getNextBet: (state, stats) => {
       const bet = Math.floor(state.game.bankroll * 0.02);
-      return Math.max(state.minBet, Math.min(bet, state.maxBet, state.game.bankroll));
+      return clampStrategyBet(state, bet);
     }
   },
 
@@ -156,7 +206,7 @@ const BettingStrategies = {
         this.currentBet = Math.max(this.baseBet, this.currentBet - this.unit);
       }
       // Push - keep same bet
-      return Math.min(this.currentBet, state.game.bankroll);
+      return clampStrategyBet(state, this.currentBet);
     }
   },
 
@@ -178,7 +228,7 @@ const BettingStrategies = {
       }
       // Push - keep same position
       const bet = this.unitBet * this.sequence[this.position];
-      return Math.max(state.minBet, Math.min(bet, state.maxBet, state.game.bankroll));
+      return clampStrategyBet(state, bet);
     }
   },
 
@@ -223,7 +273,7 @@ const BettingStrategies = {
 
       this.lastBetUnits = betUnits;
       const bet = betUnits * this.unitBet;
-      return Math.max(state.minBet, Math.min(bet, state.maxBet, state.game.bankroll));
+      return clampStrategyBet(state, bet);
     }
   }
 };
@@ -536,6 +586,33 @@ class SessionStats {
 
 const state = new GameState();
 const stats = new SessionStats();
+const WAGER_DENOMINATIONS = [5, 25, 100, 500, 1000, 5000];
+const SIDE_BET_CONFIG = {
+  perfectPairs: { label: 'Perfect Pairs', amountProperty: 'perfectPairsBet', enabledProperty: 'perfectPairsEnabled', min: 5, max: 50, stackId: 'perfect-pairs-stack' },
+  twentyOnePlus3: { label: '21+3', amountProperty: 'twentyOnePlus3Bet', enabledProperty: 'twentyOnePlus3Enabled', min: 5, max: 50, stackId: 'twentyone-plus3-stack' },
+  luckyLadies: { label: 'Lucky Ladies', amountProperty: 'luckyLadiesBet', enabledProperty: 'luckyLadiesEnabled', min: 5, max: 25, stackId: 'lucky-ladies-stack' },
+  busterBlackjack: { label: 'Buster Blackjack', amountProperty: 'busterBlackjackBet', enabledProperty: 'busterBlackjackEnabled', min: 5, max: 50, stackId: 'buster-blackjack-stack' }
+};
+
+function getChipStackForAmount(amount) {
+  let remaining = amount;
+  const stack = [];
+  for (const denomination of [...WAGER_DENOMINATIONS].reverse()) {
+    while (remaining >= denomination) {
+      stack.push(denomination);
+      remaining -= denomination;
+    }
+  }
+  return remaining === 0 ? stack.reverse() : [];
+}
+
+function resetSideBetStacks() {
+  for (const key of Object.keys(SIDE_BET_CONFIG)) {
+    state.sideBetChips[key] = [];
+    state[SIDE_BET_CONFIG[key].amountProperty] = 0;
+    state[SIDE_BET_CONFIG[key].enabledProperty] = false;
+  }
+}
 
 // ============================================================================
 // DOM Elements
@@ -568,8 +645,12 @@ const elements = {
 
   // Betting
   betAmount: document.getElementById('bet-amount'),
-  betDecrease: document.getElementById('bet-decrease'),
-  betIncrease: document.getElementById('bet-increase'),
+  wagerStack: document.getElementById('wager-stack'),
+  wagerHelp: document.getElementById('wager-help'),
+  wagerChips: document.querySelectorAll('.wager-chip'),
+  mainBetTarget: document.getElementById('main-bet-target'),
+  undoChip: document.getElementById('undo-chip'),
+  clearBet: document.getElementById('clear-bet'),
   dealBtn: document.getElementById('deal-btn'),
 
   // Playing
@@ -600,6 +681,13 @@ const elements = {
 
   // Start screen
   startingBankroll: document.getElementById('starting-bankroll'),
+  minBetInput: document.getElementById('min-bet-input'),
+  maxBetInput: document.getElementById('max-bet-input'),
+  betLimitError: document.getElementById('bet-limit-error'),
+  sideBetPreset: document.getElementById('side-bet-preset'),
+  sideBetChooser: document.getElementById('side-bet-config-chooser'),
+  sideBetConfigSummary: document.getElementById('side-bet-config-summary'),
+  sideBetConfigChecks: document.querySelectorAll('[data-config-side-bet]'),
   variantSelect: document.getElementById('variant-select'),
   numDecksSelect: document.getElementById('num-decks'),
   strategySelect: document.getElementById('strategy-select'),
@@ -611,6 +699,8 @@ const elements = {
   startGame: document.getElementById('start-game'),
   showRules: document.getElementById('show-rules'),
   closeRules: document.getElementById('close-rules'),
+  motionEffects: document.getElementById('motion-effects'),
+  aiPacing: document.getElementById('ai-pacing'),
 
   // Bet limits
   betLimits: document.getElementById('bet-limits'),
@@ -646,34 +736,19 @@ const elements = {
   statMaxBankroll: document.getElementById('stat-max-bankroll'),
   statMinBankroll: document.getElementById('stat-min-bankroll'),
 
-  // Side bets
+  // Side bets (single-player only; multiplayer hides this shared panel)
   sideBetsWrapper: document.getElementById('side-bets-wrapper'),
   sideBetsToggle: document.getElementById('side-bets-toggle'),
   sideBetsCount: document.getElementById('side-bets-count'),
-  perfectPairsCheck: document.getElementById('perfect-pairs-check'),
+  sideBetsOfferSummary: document.getElementById('side-bets-offer-summary'),
+  sideBetTargets: document.querySelectorAll('.side-bet-target'),
+  sideBetStacks: document.querySelectorAll('.side-bet-stack'),
+  sideBetUndos: document.querySelectorAll('.side-bet-undo'),
+  sideBetClears: document.querySelectorAll('.side-bet-clear'),
   ppAmount: document.getElementById('pp-amount'),
-  ppDecrease: document.getElementById('pp-decrease'),
-  ppIncrease: document.getElementById('pp-increase'),
-  twentyOnePlus3Check: document.getElementById('twentyone-plus3-check'),
   tpAmount: document.getElementById('tp-amount'),
-  tpDecrease: document.getElementById('tp-decrease'),
-  tpIncrease: document.getElementById('tp-increase'),
-  luckyLadiesCheck: document.getElementById('lucky-ladies-check'),
   llAmount: document.getElementById('ll-amount'),
-  llDecrease: document.getElementById('ll-decrease'),
-  llIncrease: document.getElementById('ll-increase'),
-  busterBlackjackCheck: document.getElementById('buster-blackjack-check'),
   bbAmount: document.getElementById('bb-amount'),
-  bbDecrease: document.getElementById('bb-decrease'),
-  bbIncrease: document.getElementById('bb-increase'),
-  royalMatchCheck: document.getElementById('royal-match-check'),
-  rmAmount: document.getElementById('rm-amount'),
-  rmDecrease: document.getElementById('rm-decrease'),
-  rmIncrease: document.getElementById('rm-increase'),
-  superSevensCheck: document.getElementById('super-sevens-check'),
-  ssAmount: document.getElementById('ss-amount'),
-  ssDecrease: document.getElementById('ss-decrease'),
-  ssIncrease: document.getElementById('ss-increase'),
 
   // Side bet results
   sidebetResults: document.getElementById('sidebet-results'),
@@ -681,8 +756,6 @@ const elements = {
   twentyOnePlus3Result: document.getElementById('twentyone-plus3-result'),
   luckyLadiesResult: document.getElementById('lucky-ladies-result'),
   busterBlackjackResult: document.getElementById('buster-blackjack-result'),
-  royalMatchResult: document.getElementById('royal-match-result'),
-  superSevensResult: document.getElementById('super-sevens-result'),
 
   // Deck count in dealer area
   deckCountLabel: document.getElementById('deck-count-label'),
@@ -708,6 +781,54 @@ const elements = {
   carouselDots: document.getElementById('carousel-dots'),
   playerSection: document.getElementById('player-section'),
 };
+
+const modalState = new Map();
+const focusableSelector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function focusFirstInModal(modal) {
+  const first = modal?.querySelector(focusableSelector);
+  if (first) first.focus();
+}
+
+function openModal(modal, returnTarget = document.activeElement) {
+  if (!modal) return;
+  modalState.set(modal, returnTarget instanceof HTMLElement ? returnTarget : null);
+  modal.classList.remove('hidden');
+  requestAnimationFrame(() => focusFirstInModal(modal));
+}
+
+function closeModal(modal) {
+  if (!modal || modal.classList.contains('hidden')) return;
+  modal.classList.add('hidden');
+  const returnTarget = modalState.get(modal);
+  modalState.delete(modal);
+  if (returnTarget instanceof HTMLElement && document.contains(returnTarget)) {
+    returnTarget.focus();
+  }
+}
+
+function trapModalFocus(event) {
+  const openModalElement = [elements.startScreen, elements.rulesModal, elements.statsModal, elements.gameOverModal]
+    .find(modal => modal && !modal.classList.contains('hidden'));
+  if (!openModalElement || event.key !== 'Tab') return;
+
+  const focusable = [...openModalElement.querySelectorAll(focusableSelector)];
+  if (focusable.length === 0) {
+    event.preventDefault();
+    openModalElement.focus();
+    return;
+  }
+
+  const first = focusable[0];
+  const last = focusable[focusable.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
 
 // ============================================================================
 // Card Rendering
@@ -771,9 +892,7 @@ function updateSideBetsCount() {
     state.perfectPairsEnabled,
     state.twentyOnePlus3Enabled,
     state.luckyLadiesEnabled,
-    state.busterBlackjackEnabled,
-    state.royalMatchEnabled,
-    state.superSevensEnabled
+    state.busterBlackjackEnabled
   ].filter(Boolean).length;
 
   const countEl = elements.sideBetsCount;
@@ -785,19 +904,6 @@ function updateSideBetsCount() {
       countEl.style.display = 'none';
     }
   }
-}
-
-/**
- * Update side bet amount displays without full re-render.
- * Works in both single-player and multiplayer modes.
- */
-function updateSideBetAmounts() {
-  elements.ppAmount.textContent = `$${state.perfectPairsBet}`;
-  elements.tpAmount.textContent = `$${state.twentyOnePlus3Bet}`;
-  elements.llAmount.textContent = `$${state.luckyLadiesBet}`;
-  elements.bbAmount.textContent = `$${state.busterBlackjackBet}`;
-  elements.rmAmount.textContent = `$${state.royalMatchBet}`;
-  elements.ssAmount.textContent = `$${state.superSevensBet}`;
 }
 
 function render() {
@@ -1005,16 +1111,77 @@ function updateControls(gameState) {
 
 function updateBettingControls() {
   elements.betAmount.textContent = `$${state.currentBet}`;
+  updateWagerUI();
 
   const bankroll = state.game ? state.game.bankroll : state.initialBankroll;
   const isAutoStrategy = state.bettingStrategy !== 'manual';
 
-  // Disable bet adjustments for automated strategies
-  elements.betDecrease.disabled = isAutoStrategy || state.currentBet <= state.minBet;
-  elements.betIncrease.disabled = isAutoStrategy || state.currentBet >= state.maxBet || state.currentBet >= bankroll;
+  // Chip placement is a manual wager control. Automated strategies continue
+  // to own the numeric wager and simply explain why the rack is unavailable.
+  if (isAutoStrategy) {
+    elements.wagerHelp.textContent = 'Automated strategy sets this wager; chip placement is unavailable.';
+  }
 
-  // Disable deal if insufficient funds
-  elements.dealBtn.disabled = state.currentBet > bankroll;
+  // A round requires the table minimum and must fit within available funds.
+  elements.dealBtn.disabled = state.currentBet < state.minBet || state.currentBet > bankroll;
+}
+
+function getBettingBankroll() {
+  if (gameMode === 'multiplayer' && mpState.game) {
+    const human = mpState.game.players[mpState.humanPlayerIndex];
+    return human ? human.bankroll : state.initialBankroll;
+  }
+  return state.game ? state.game.bankroll : state.initialBankroll;
+}
+
+function getSideBetTotal() {
+  return Object.values(state.sideBetChips).reduce(
+    (total, stack) => total + stack.reduce((sum, chip) => sum + chip, 0), 0);
+}
+
+function updateWagerUI() {
+  if (!elements.wagerStack) return;
+
+  elements.betAmount.textContent = `$${state.currentBet}`;
+  elements.wagerStack.replaceChildren();
+  if (state.betChips.length > 0) {
+    state.betChips.forEach((value, index) => {
+      const chip = document.createElement('span');
+      chip.className = 'stack-chip';
+      chip.textContent = `$${value.toLocaleString()}`;
+      chip.setAttribute('aria-label', `Chip ${index + 1}: ${value.toLocaleString()} dollars`);
+      elements.wagerStack.appendChild(chip);
+    });
+  } else {
+    elements.wagerStack.textContent = 'No chips placed';
+  }
+
+  const isAutoStrategy = state.bettingStrategy !== 'manual';
+  const bankroll = getBettingBankroll();
+  elements.wagerChips.forEach((chip) => {
+    const denomination = Number(chip.dataset.denomination);
+    let targetMax = state.maxBet;
+    let targetAmount = state.currentBet;
+    if (state.selectedBetTarget !== 'main') {
+      const config = SIDE_BET_CONFIG[state.selectedBetTarget];
+      targetAmount = state[state.selectedBetTarget === 'main' ? 'currentBet' : config.amountProperty];
+      targetMax = state.selectedBetTarget === 'busterBlackjack'
+        ? Math.min(config.max, state.currentBet)
+        : config.max;
+    }
+    chip.disabled = isAutoStrategy ||
+      (state.selectedBetTarget !== 'main' && state.currentBet < state.minBet) ||
+      targetAmount + denomination > targetMax ||
+      state.currentBet + getSideBetTotal() + (state.selectedBetTarget === 'main' ? denomination : denomination) > bankroll;
+    chip.title = chip.disabled && !isAutoStrategy
+      ? 'Unavailable: exceeds the table limit or available bankroll'
+      : '';
+  });
+  elements.undoChip.disabled = isAutoStrategy || state.betChips.length === 0;
+  elements.clearBet.disabled = isAutoStrategy || state.betChips.length === 0;
+  elements.mainBetTarget.setAttribute('aria-pressed', String(state.selectedBetTarget === 'main'));
+  elements.mainBetTarget.classList.toggle('selected-target', state.selectedBetTarget === 'main');
+  elements.mainBetTarget.disabled = isAutoStrategy;
 }
 
 function updatePlayingControls(gameState) {
@@ -1062,74 +1229,78 @@ function updatePlayingControls(gameState) {
 }
 
 function updateSideBetUI() {
-  // Update side bet amounts
-  elements.ppAmount.textContent = `$${state.perfectPairsBet}`;
-  elements.tpAmount.textContent = `$${state.twentyOnePlus3Bet}`;
-  elements.llAmount.textContent = `$${state.luckyLadiesBet}`;
-  elements.bbAmount.textContent = `$${state.busterBlackjackBet}`;
-  elements.rmAmount.textContent = `$${state.royalMatchBet}`;
-  elements.ssAmount.textContent = `$${state.superSevensBet}`;
-
-  // Update checkbox states
-  elements.perfectPairsCheck.checked = state.perfectPairsEnabled;
-  elements.twentyOnePlus3Check.checked = state.twentyOnePlus3Enabled;
-  elements.luckyLadiesCheck.checked = state.luckyLadiesEnabled;
-  elements.busterBlackjackCheck.checked = state.busterBlackjackEnabled;
-  elements.royalMatchCheck.checked = state.royalMatchEnabled;
-  elements.superSevensCheck.checked = state.superSevensEnabled;
-
-  // Update active class on side bet containers
-  const ppContainer = elements.perfectPairsCheck.closest('.side-bet');
-  const tpContainer = elements.twentyOnePlus3Check.closest('.side-bet');
-  const llContainer = elements.luckyLadiesCheck.closest('.side-bet');
-  const bbContainer = elements.busterBlackjackCheck.closest('.side-bet');
-  const rmContainer = elements.royalMatchCheck.closest('.side-bet');
-  const ssContainer = elements.superSevensCheck.closest('.side-bet');
-
-  if (ppContainer) {
-    ppContainer.classList.toggle('active', state.perfectPairsEnabled);
+  const offeredIds = state.configuredSideBetIds;
+  const sideBetRuntimeVisible = offeredIds.length > 0 &&
+    (gameMode === 'single' || mpState.phase === 'betting');
+  elements.sideBetsWrapper.classList.toggle('hidden', !sideBetRuntimeVisible);
+  elements.sideBetsWrapper.setAttribute('aria-hidden', String(!sideBetRuntimeVisible));
+  if (elements.sideBetsOfferSummary) {
+    elements.sideBetsOfferSummary.textContent = offeredIds.length > 0
+      ? `Configured offers: ${offeredIds.map((id) => SIDE_BET_CONFIG[id].label).join(', ')}. Place a main bet before adding side chips.`
+      : 'No side bets configured for this table.';
   }
-  if (tpContainer) {
-    tpContainer.classList.toggle('active', state.twentyOnePlus3Enabled);
-  }
-  if (llContainer) {
-    llContainer.classList.toggle('active', state.luckyLadiesEnabled);
-  }
-  if (bbContainer) {
-    bbContainer.classList.toggle('active', state.busterBlackjackEnabled);
-  }
-  if (rmContainer) {
-    rmContainer.classList.toggle('active', state.royalMatchEnabled);
-  }
-  if (ssContainer) {
-    ssContainer.classList.toggle('active', state.superSevensEnabled);
+  document.querySelectorAll('.side-bet').forEach((container) => {
+    const target = container.querySelector('.side-bet-target');
+    container.classList.toggle('hidden', !offeredIds.includes(target?.dataset.betKey));
+  });
+
+  const bankroll = getBettingBankroll();
+  const totalSideBets = getSideBetTotal();
+  const totalBets = state.currentBet + totalSideBets;
+
+  for (const [key, config] of Object.entries(SIDE_BET_CONFIG)) {
+    const stack = state.sideBetChips[key];
+    const amount = stack.reduce((sum, chip) => sum + chip, 0);
+    state[config.amountProperty] = amount;
+    state[config.enabledProperty] = stack.length > 0;
+
+    const container = document.querySelector(`.side-bet-target[data-bet-key="${key}"]`)?.closest('.side-bet');
+    const stackEl = document.getElementById(config.stackId);
+    const amountEl = document.getElementById({ perfectPairs: 'pp-amount', twentyOnePlus3: 'tp-amount', luckyLadies: 'll-amount', busterBlackjack: 'bb-amount' }[key]);
+    if (!container || !stackEl || !amountEl) continue;
+
+    container.classList.toggle('active', stack.length > 0);
+    container.classList.toggle('selected-target', state.selectedBetTarget === key);
+    stackEl.replaceChildren();
+    if (stack.length === 0) {
+      stackEl.textContent = 'No chips placed';
+    } else {
+      stack.forEach((chip, index) => {
+        const chipEl = document.createElement('span');
+        chipEl.className = 'side-stack-chip';
+        chipEl.textContent = `$${chip.toLocaleString()}`;
+        chipEl.setAttribute('aria-label', `Chip ${index + 1}: ${chip.toLocaleString()} dollars`);
+        stackEl.appendChild(chipEl);
+      });
+    }
+    amountEl.textContent = `$${amount.toLocaleString()}`;
   }
 
-  // Disable side bet buttons based on bankroll
-  const bankroll = state.game ? state.game.bankroll : state.initialBankroll;
-  const totalBets = state.currentBet +
-    (state.perfectPairsEnabled ? state.perfectPairsBet : 0) +
-    (state.twentyOnePlus3Enabled ? state.twentyOnePlus3Bet : 0) +
-    (state.luckyLadiesEnabled ? state.luckyLadiesBet : 0) +
-    (state.busterBlackjackEnabled ? state.busterBlackjackBet : 0) +
-    (state.royalMatchEnabled ? state.royalMatchBet : 0) +
-    (state.superSevensEnabled ? state.superSevensBet : 0);
+  elements.sideBetTargets.forEach((target) => {
+    const key = target.dataset.betKey;
+    target.setAttribute('aria-pressed', String(state.selectedBetTarget === key));
+    const config = SIDE_BET_CONFIG[key];
+    if (!config) return;
+    const current = state[config.amountProperty];
+    const effectiveMax = key === 'busterBlackjack'
+      ? Math.min(config.max, state.currentBet)
+      : config.max;
+    target.disabled = state.bettingStrategy !== 'manual' || state.currentBet < state.minBet || current >= effectiveMax;
+    target.title = state.bettingStrategy !== 'manual'
+      ? 'Automated strategy controls the wager'
+      : state.currentBet < state.minBet
+      ? `Place at least $${state.minBet} on the main bet first`
+      : current >= effectiveMax ? `This side bet is at its $${effectiveMax} limit` : '';
+  });
 
-  elements.ppDecrease.disabled = state.perfectPairsBet <= state.minBet;
-  elements.ppIncrease.disabled = state.perfectPairsBet >= 50 || (totalBets + 5) > bankroll;
-  elements.tpDecrease.disabled = state.twentyOnePlus3Bet <= state.minBet;
-  elements.tpIncrease.disabled = state.twentyOnePlus3Bet >= 50 || (totalBets + 5) > bankroll;
-  elements.llDecrease.disabled = state.luckyLadiesBet <= state.minBet;
-  elements.llIncrease.disabled = state.luckyLadiesBet >= 50 || (totalBets + 5) > bankroll;
-  elements.bbDecrease.disabled = state.busterBlackjackBet <= state.minBet;
-  elements.bbIncrease.disabled = state.busterBlackjackBet >= 50 || (totalBets + 5) > bankroll;
-  elements.rmDecrease.disabled = state.royalMatchBet <= state.minBet;
-  elements.rmIncrease.disabled = state.royalMatchBet >= 50 || (totalBets + 5) > bankroll;
-  elements.ssDecrease.disabled = state.superSevensBet <= state.minBet;
-  elements.ssIncrease.disabled = state.superSevensBet >= 50 || (totalBets + 5) > bankroll;
+  elements.sideBetUndos.forEach((button) => {
+    button.disabled = state.sideBetChips[button.dataset.betKey]?.length === 0;
+  });
+  elements.sideBetClears.forEach((button) => {
+    button.disabled = state.sideBetChips[button.dataset.betKey]?.length === 0;
+  });
 
-  // Update deal button disabled state to account for side bets
-  elements.dealBtn.disabled = totalBets > bankroll;
+  elements.dealBtn.disabled = state.currentBet < state.minBet || totalBets > bankroll;
 }
 
 function updateCardCountDisplay(gameState) {
@@ -1194,11 +1365,11 @@ function updateStatsDisplay() {
 
 function showStatsModal() {
   updateStatsDisplay();
-  elements.statsModal.classList.remove('hidden');
+  openModal(elements.statsModal);
 }
 
 function hideStatsModal() {
-  elements.statsModal.classList.add('hidden');
+  closeModal(elements.statsModal);
 }
 
 // ============================================================================
@@ -1210,17 +1381,10 @@ function hideStatsModal() {
  * (bust, loss, blackjack). intensity: 'normal' | 'hard'
  */
 function triggerScreenShake(intensity = 'normal') {
-  const app = document.getElementById('app');
-  if (!app) return;
-  const cls = intensity === 'hard' ? 'shake-screen shake-hard' : 'shake-screen';
-  app.classList.remove('shake-screen', 'shake-hard');
-  // Force reflow so the animation can restart on consecutive triggers
-  void app.offsetWidth;
-  app.classList.add(...cls.split(' '));
-  const duration = intensity === 'hard' ? 600 : 500;
-  setTimeout(() => {
-    app.classList.remove('shake-screen', 'shake-hard');
-  }, duration);
+  // Keep result feedback anchored to the result banner instead of moving the
+  // entire game board. The class is intentionally static in CSS.
+  elements.resultBanner.classList.add('settled-emphasis');
+  setTimeout(() => elements.resultBanner.classList.remove('settled-emphasis'), 900);
 }
 
 /**
@@ -1277,20 +1441,24 @@ function showResult(result) {
       bannerClass = 'push';
     }
   } else {
+    // The engine updates its settled wager when a hand is doubled. Read that
+    // value instead of the UI bet, which remains the next-hand bet amount.
+    const settledBet = state.game.getGameState().currentBet;
+
     // Calculate payout for stats
     let payout = 0;
     if (result === 'agent-blackjack') {
-      payout = state.currentBet + (state.currentBet * 1.5);
+      payout = settledBet + (settledBet * 1.5);
     } else if (result === 'agent') {
-      payout = state.currentBet * 2;
+      payout = settledBet * 2;
     } else if (result === 'push') {
-      payout = state.currentBet;
+      payout = settledBet;
     } else if (result === 'surrender') {
-      payout = state.currentBet / 2; // Get half back
+      payout = settledBet / 2; // Get half back
     }
 
     // Record hand result
-    stats.recordHandResult(result, state.currentBet, payout, state.game.bankroll);
+    stats.recordHandResult(result, settledBet, payout, state.game.bankroll);
 
     switch (result) {
       case 'agent-blackjack':
@@ -1337,7 +1505,8 @@ function showResult(result) {
       if (state.isSplit) {
         showFloatingPopup('WIN!', 'win');
       } else {
-        showFloatingPopup(`+$${state.currentBet}`, 'win');
+        const settledBet = state.game.getGameState().currentBet;
+        showFloatingPopup(`+$${settledBet}`, 'win');
       }
       break;
     case 'lose':
@@ -1373,6 +1542,7 @@ function showResult(result) {
   // Resolve dealer-dependent side bets (Lucky Ladies, Buster Blackjack)
   const dealerSideBetResults = state.game.resolveDealerDependentSideBets();
   if (dealerSideBetResults) {
+    recordSideBetWins(dealerSideBetResults);
     // Update display with all side bet results (including newly resolved ones)
     displaySideBetResults(state.game.sideBetResults);
   }
@@ -1407,7 +1577,7 @@ function showGameOver() {
       <div>Net Result: ${profitText}</div>
     </div>
   `;
-  elements.gameOverModal.classList.remove('hidden');
+  openModal(elements.gameOverModal);
 }
 
 // ============================================================================
@@ -1415,6 +1585,9 @@ function showGameOver() {
 // ============================================================================
 
 function initGame() {
+  resetSideBetStacks();
+  state.selectedBetTarget = 'main';
+  state.selectedDenomination = 5;
   state.game = new BlackjackGame({
     numDecks: state.numDecks,
     initialBankroll: state.initialBankroll,
@@ -1425,7 +1598,8 @@ function initGame() {
     dealerHitsSoft17: state.dealerHitsSoft17,
     allowEarlySurrender: state.allowEarlySurrender,
     allowLateSurrender: state.allowLateSurrender,
-    resplitAces: state.resplitAces
+    resplitAces: state.resplitAces,
+    tableConfig: state.tableConfig
   });
 
   state.phase = 'betting';
@@ -1443,8 +1617,12 @@ function initGame() {
   // Set initial bet based on strategy
   if (state.bettingStrategy !== 'manual') {
     state.currentBet = BettingStrategies[state.bettingStrategy].getNextBet(state, stats);
+    state.betChips = [];
   } else {
-    state.currentBet = Math.min(10, state.game.bankroll);
+    state.betChips = state.game.bankroll >= state.minBet
+      ? getChipStackForAmount(state.minBet)
+      : [];
+    state.currentBet = state.betChips.reduce((sum, chip) => sum + chip, 0);
   }
 
   // Start fresh stats session
@@ -1471,13 +1649,9 @@ function initGame() {
 
 function deal() {
   // Calculate total bets
-  const totalBet = state.currentBet +
-    (state.perfectPairsEnabled ? state.perfectPairsBet : 0) +
-    (state.twentyOnePlus3Enabled ? state.twentyOnePlus3Bet : 0) +
-    (state.luckyLadiesEnabled ? state.luckyLadiesBet : 0) +
-    (state.busterBlackjackEnabled ? state.busterBlackjackBet : 0);
+  const totalBet = state.currentBet + getSideBetTotal();
 
-  if (totalBet > state.game.bankroll) {
+  if (state.currentBet < state.minBet || totalBet > state.game.bankroll) {
     elements.message.textContent = 'Insufficient funds!';
     return;
   }
@@ -1516,30 +1690,13 @@ function performDeal() {
   state.game.placeBet(state.currentBet);
   stats.recordBet(state.currentBet);
 
-  // Place side bets
-  if (state.perfectPairsEnabled) {
-    state.game.placePerfectPairsBet(state.perfectPairsBet);
-    stats.recordSideBet(state.perfectPairsBet);
-  }
-  if (state.twentyOnePlus3Enabled) {
-    state.game.place21Plus3Bet(state.twentyOnePlus3Bet);
-    stats.recordSideBet(state.twentyOnePlus3Bet);
-  }
-  if (state.luckyLadiesEnabled) {
-    state.game.placeLuckyLadiesBet(state.luckyLadiesBet);
-    stats.recordSideBet(state.luckyLadiesBet);
-  }
-  if (state.busterBlackjackEnabled) {
-    state.game.placeBusterBlackjackBet(state.busterBlackjackBet);
-    stats.recordSideBet(state.busterBlackjackBet);
-  }
-  if (state.royalMatchEnabled && state.game.placeRoyalMatchBet) {
-    state.game.placeRoyalMatchBet(state.royalMatchBet);
-    stats.recordSideBet(state.royalMatchBet);
-  }
-  if (state.superSevensEnabled && state.game.placeSuperSevensBet) {
-    state.game.placeSuperSevensBet(state.superSevensBet);
-    stats.recordSideBet(state.superSevensBet);
+  // Place only the immutable offers configured for this table.
+  for (const id of state.configuredSideBetIds) {
+    const amount = state[SIDE_BET_CONFIG[id].amountProperty];
+    if (amount > 0) {
+      state.game.placeSideBet(id, amount);
+      stats.recordSideBet(amount);
+    }
   }
 
   // Deal cards with animation
@@ -1555,6 +1712,7 @@ function performDeal() {
 
   // Resolve side bets immediately after deal
   const sideBetResults = state.game.resolveSideBets();
+  recordSideBetWins(sideBetResults);
   displaySideBetResults(sideBetResults);
 
   state.isSplit = false;
@@ -1584,6 +1742,16 @@ function performDeal() {
   }, 600);
 }
 
+function recordSideBetWins(results, ids = null) {
+  if (!results) return;
+  const resultEntries = ids
+    ? ids.map((id) => results[id])
+    : Object.values(results);
+  for (const result of resultEntries) {
+    if (result?.win) stats.recordSideBetWin(result.payout);
+  }
+}
+
 function displaySideBetResults(results) {
   if (!results) {
     elements.sidebetResults.classList.add('hidden');
@@ -1604,7 +1772,6 @@ function displaySideBetResults(results) {
       elements.perfectPairsResult.className = 'sidebet-result win';
       hasResults = true;
       // Record side bet win
-      stats.recordSideBetWin(results.perfectPairs.payout);
     } else {
       elements.perfectPairsResult.textContent = 'Perfect Pairs - No pair';
       elements.perfectPairsResult.className = 'sidebet-result lose';
@@ -1628,7 +1795,6 @@ function displaySideBetResults(results) {
       elements.twentyOnePlus3Result.className = 'sidebet-result win';
       hasResults = true;
       // Record side bet win
-      stats.recordSideBetWin(results.twentyOnePlus3.payout);
     } else {
       elements.twentyOnePlus3Result.textContent = '21+3 - No hand';
       elements.twentyOnePlus3Result.className = 'sidebet-result lose';
@@ -1651,7 +1817,6 @@ function displaySideBetResults(results) {
       elements.luckyLadiesResult.textContent = `Lucky Ladies: ${typeLabels[results.luckyLadies.type]} - Won $${results.luckyLadies.payout}!`;
       elements.luckyLadiesResult.className = 'sidebet-result win';
       hasResults = true;
-      stats.recordSideBetWin(results.luckyLadies.payout);
     } else {
       elements.luckyLadiesResult.textContent = 'Lucky Ladies - No 20';
       elements.luckyLadiesResult.className = 'sidebet-result lose';
@@ -1675,7 +1840,6 @@ function displaySideBetResults(results) {
       elements.busterBlackjackResult.textContent = `Buster: ${typeLabels[results.busterBlackjack.type]} - Won $${results.busterBlackjack.payout}!`;
       elements.busterBlackjackResult.className = 'sidebet-result win';
       hasResults = true;
-      stats.recordSideBetWin(results.busterBlackjack.payout);
     } else {
       elements.busterBlackjackResult.textContent = 'Buster - Dealer did not bust';
       elements.busterBlackjackResult.className = 'sidebet-result lose';
@@ -1683,49 +1847,6 @@ function displaySideBetResults(results) {
     }
   } else {
     elements.busterBlackjackResult.textContent = '';
-  }
-
-  // Royal Match result
-  if (results.royalMatch) {
-    if (results.royalMatch.win) {
-      const typeLabels = {
-        'royal-match': 'Royal Match (K-Q)',
-        'suited': 'Suited Cards'
-      };
-      elements.royalMatchResult.textContent = `Royal Match: ${typeLabels[results.royalMatch.type]} - Won $${results.royalMatch.payout}!`;
-      elements.royalMatchResult.className = 'sidebet-result win';
-      hasResults = true;
-      stats.recordSideBetWin(results.royalMatch.payout);
-    } else {
-      elements.royalMatchResult.textContent = 'Royal Match - Not suited';
-      elements.royalMatchResult.className = 'sidebet-result lose';
-      hasResults = true;
-    }
-  } else {
-    elements.royalMatchResult.textContent = '';
-  }
-
-  // Super Sevens result
-  if (results.superSevens) {
-    if (results.superSevens.win) {
-      const typeLabels = {
-        'three-suited-sevens': 'Three Suited 7s',
-        'three-unsuited-sevens': 'Three 7s',
-        'two-suited-sevens': 'Two Suited 7s',
-        'two-unsuited-sevens': 'Two 7s',
-        'one-seven': 'One 7'
-      };
-      elements.superSevensResult.textContent = `Super 7s: ${typeLabels[results.superSevens.type]} - Won $${results.superSevens.payout}!`;
-      elements.superSevensResult.className = 'sidebet-result win';
-      hasResults = true;
-      stats.recordSideBetWin(results.superSevens.payout);
-    } else {
-      elements.superSevensResult.textContent = 'Super 7s - No 7s';
-      elements.superSevensResult.className = 'sidebet-result lose';
-      hasResults = true;
-    }
-  } else {
-    elements.superSevensResult.textContent = '';
   }
 
   if (hasResults) {
@@ -2000,6 +2121,7 @@ function newHand() {
 
 function proceedToNewHand() {
   state.phase = 'betting';
+  resetSideBetStacks();
 
   // Apply betting strategy
   if (state.bettingStrategy !== 'manual') {
@@ -2010,39 +2132,159 @@ function proceedToNewHand() {
     elements.message.textContent = 'Place your bet and click Deal!';
     // Adjust bet if needed for manual mode
     if (state.currentBet > state.game.bankroll) {
-      state.currentBet = Math.max(state.minBet, state.game.bankroll);
+      state.betChips = state.game.bankroll >= state.minBet
+        ? getChipStackForAmount(state.minBet)
+        : [];
+      state.currentBet = state.betChips.reduce((sum, chip) => sum + chip, 0);
     }
   }
 
   render();
 }
 
-function adjustBet(delta) {
-  const step = delta > 0 ? 5 : -5;
-  const newBet = state.currentBet + step;
+function addWagerChip(denomination) {
+  if (state.bettingStrategy !== 'manual') return;
 
-  // Get the correct bankroll based on game mode
-  let bankroll;
-  if (gameMode === 'multiplayer' && mpState.game) {
-    const human = mpState.game.players[mpState.humanPlayerIndex];
-    bankroll = human ? human.bankroll : state.initialBankroll;
-  } else if (state.game) {
-    bankroll = state.game.bankroll;
-  } else {
-    bankroll = state.initialBankroll;
+  const available = getBettingBankroll() - getSideBetTotal();
+  const nextBet = state.currentBet + denomination;
+  if (!WAGER_DENOMINATIONS.includes(denomination) ||
+      nextBet > state.maxBet || nextBet > available) {
+    elements.wagerHelp.textContent = 'That chip is unavailable: it would exceed the table limit or available bankroll.';
+    return;
   }
 
-  if (newBet >= state.minBet && newBet <= state.maxBet && newBet <= bankroll) {
-    state.currentBet = newBet;
-    sounds.chipClick();
+  state.betChips.push(denomination);
+  state.currentBet = nextBet;
+  sounds.chipClick();
+  elements.wagerHelp.textContent = `$${denomination.toLocaleString()} chip added. Current wager: $${nextBet.toLocaleString()}.`;
+  updateWagerUI();
+  if (gameMode === 'multiplayer') renderMultiplayer();
+  else render();
+}
 
-    if (gameMode === 'multiplayer') {
-      elements.betAmount.textContent = `$${state.currentBet}`;
-      renderMultiplayer();
-    } else {
-      render();
-    }
+function selectedTargetLabel(target = state.selectedBetTarget) {
+  if (target === 'main') return 'Main bet';
+  return SIDE_BET_CONFIG[target]?.label || 'side bet';
+}
+
+function selectDenomination(denomination) {
+  state.selectedDenomination = denomination;
+  elements.wagerChips.forEach((chip) => {
+    chip.setAttribute('aria-pressed', String(Number(chip.dataset.denomination) === denomination));
+  });
+  elements.wagerHelp.textContent = `Selected $${denomination.toLocaleString()} chip. Next chip goes to ${selectedTargetLabel()}.`;
+  placeSelectedChip();
+}
+
+function selectBetTarget(target) {
+  if (target !== 'main' && !SIDE_BET_CONFIG[target]) return;
+  state.selectedBetTarget = target;
+  elements.wagerHelp.textContent = `Selected ${selectedTargetLabel()}. Next $${state.selectedDenomination.toLocaleString()} chip will be placed here.`;
+  updateWagerUI();
+  updateSideBetUI();
+}
+
+function placeSelectedChip() {
+  if (state.selectedBetTarget === 'main') {
+    addWagerChip(state.selectedDenomination);
+    return;
   }
+
+  const key = state.selectedBetTarget;
+  const config = SIDE_BET_CONFIG[key];
+  if (!config) return;
+  if (state.currentBet < state.minBet) {
+    elements.wagerHelp.textContent = `Place at least $${state.minBet} on the main bet before placing side bets.`;
+    return;
+  }
+
+  const stack = state.sideBetChips[key];
+  const current = stack.reduce((sum, chip) => sum + chip, 0);
+  const max = key === 'busterBlackjack'
+    ? Math.min(config.max, state.currentBet)
+    : config.max;
+  const combined = state.currentBet + getSideBetTotal();
+  const available = getBettingBankroll();
+  if (current + state.selectedDenomination > max) {
+    elements.wagerHelp.textContent = `${selectedTargetLabel()} accepts up to $${max.toLocaleString()}. Choose a smaller chip or clear one first.`;
+    return;
+  }
+  if (combined + state.selectedDenomination > available) {
+    elements.wagerHelp.textContent = 'That chip would exceed your available bankroll across the main bet and side bets.';
+    return;
+  }
+
+  stack.push(state.selectedDenomination);
+  elements.wagerHelp.textContent = `$${state.selectedDenomination.toLocaleString()} chip placed on ${selectedTargetLabel()}. Total: $${(current + state.selectedDenomination).toLocaleString()}.`;
+  updateSideBetUI();
+  updateSideBetsCount();
+  render();
+}
+
+function canReduceMainBetTo(nextBet) {
+  const sideTotal = getSideBetTotal();
+  if (sideTotal > 0 && nextBet < state.minBet) {
+    return `Keep the main bet at least $${state.minBet} while side bets are placed.`;
+  }
+  const buster = state.sideBetChips.busterBlackjack.reduce((sum, chip) => sum + chip, 0);
+  if (buster > Math.min(50, nextBet)) {
+    return `Buster Blackjack must be no more than the main bet. Clear or undo that side bet first.`;
+  }
+  return '';
+}
+
+function undoLastWagerChip() {
+  if (state.bettingStrategy !== 'manual' || state.betChips.length === 0) return;
+  const removed = state.betChips.pop();
+  const nextBet = state.currentBet - removed;
+  const restriction = canReduceMainBetTo(nextBet);
+  if (restriction) {
+    state.betChips.push(removed);
+    elements.wagerHelp.textContent = restriction;
+    return;
+  }
+  state.currentBet = nextBet;
+  elements.wagerHelp.textContent = `$${removed.toLocaleString()} chip removed. Last placed chip is removed first.`;
+  updateWagerUI();
+  if (gameMode === 'multiplayer') renderMultiplayer();
+  else render();
+}
+
+function clearWager() {
+  if (state.bettingStrategy !== 'manual') return;
+  const restriction = canReduceMainBetTo(0);
+  if (restriction) {
+    elements.wagerHelp.textContent = `${restriction} Clear side bets before clearing the main bet.`;
+    return;
+  }
+  state.betChips = [];
+  state.currentBet = 0;
+  elements.wagerHelp.textContent = `Bet cleared. Add chips totaling at least $${state.minBet}.`;
+  updateWagerUI();
+  if (gameMode === 'multiplayer') renderMultiplayer();
+  else render();
+}
+
+function undoSideBetChip(key) {
+  const stack = state.sideBetChips[key];
+  if (!stack || stack.length === 0) return;
+  const removed = stack.pop();
+  elements.wagerHelp.textContent = `$${removed.toLocaleString()} chip removed from ${selectedTargetLabel(key)}. Last placed chip is removed first.`;
+  selectBetTarget(key);
+  updateSideBetUI();
+  updateSideBetsCount();
+  render();
+}
+
+function clearSideBet(key) {
+  const stack = state.sideBetChips[key];
+  if (!stack || stack.length === 0) return;
+  state.sideBetChips[key] = [];
+  elements.wagerHelp.textContent = `${selectedTargetLabel(key)} cleared.`;
+  selectBetTarget(key);
+  updateSideBetUI();
+  updateSideBetsCount();
+  render();
 }
 
 // ============================================================================
@@ -2051,6 +2293,7 @@ function adjustBet(delta) {
 
 function initMultiplayerGame() {
   gameMode = 'multiplayer';
+  resetSideBetStacks();
 
   // Start stats session for multiplayer
   stats.startSession(state.initialBankroll);
@@ -2069,8 +2312,13 @@ function initMultiplayerGame() {
     dealerHitsSoft17: state.dealerHitsSoft17,
     allowEarlySurrender: state.allowEarlySurrender,
     allowLateSurrender: state.allowLateSurrender,
-    allowResplitAces: state.resplitAces
+    allowResplitAces: state.resplitAces,
+    tableConfig: state.tableConfig
   });
+
+  if (elements.betLimits) {
+    elements.betLimits.textContent = `($${state.minBet} - $${state.maxBet})`;
+  }
 
   mpState.humanPlayerIndex = mpState.game.humanPlayerIndex;
 
@@ -2134,6 +2382,10 @@ function switchToSinglePlayerUI() {
   elements.seatsContainer.classList.add('hidden');
   elements.mobileCarousel.classList.add('hidden');
   elements.phaseBanner.classList.add('hidden');
+  if (elements.sideBetsWrapper) {
+    elements.sideBetsWrapper.classList.remove('hidden');
+    elements.sideBetsWrapper.setAttribute('aria-hidden', 'false');
+  }
 }
 
 function showPhaseBanner(text) {
@@ -2416,6 +2668,7 @@ function updateMultiplayerControls() {
   }
   if (elements.sideBetsWrapper) {
     elements.sideBetsWrapper.classList.add('hidden');
+    elements.sideBetsWrapper.setAttribute('aria-hidden', 'true');
   }
 
   if (mpState.phase === 'betting') {
@@ -2424,17 +2677,15 @@ function updateMultiplayerControls() {
     elements.playingControls.classList.add('hidden');
     elements.resultControls.classList.add('hidden');
 
-    // Show side bets wrapper during betting phase
-    if (elements.sideBetsWrapper) {
-      elements.sideBetsWrapper.classList.remove('hidden');
-    }
-
     // Update bet amount display
     const human = gameState.players[mpState.humanPlayerIndex];
     elements.betAmount.textContent = `$${state.currentBet}`;
+    updateWagerUI();
+    updateSideBetUI();
 
     // Enable deal button if human has placed bet
-    elements.dealBtn.disabled = false;
+    elements.dealBtn.disabled = state.currentBet < state.minBet ||
+      state.currentBet + getSideBetTotal() > human.bankroll;
     elements.dealBtn.textContent = 'Place Bet & Deal';
 
   } else if (mpState.phase === 'early-surrender') {
@@ -2646,6 +2897,11 @@ async function multiplayerDeal() {
 
   // Place human bet
   const human = mpState.game.players[mpState.humanPlayerIndex];
+  const totalBet = state.currentBet + getSideBetTotal();
+  if (state.currentBet < state.minBet || state.currentBet > state.maxBet || totalBet > human.bankroll) {
+    elements.message.textContent = `Place a wager between $${state.minBet} and $${state.maxBet} within your available bankroll.`;
+    return;
+  }
   if (human.currentBet === 0) {
     mpState.game.setPlayerBet(mpState.humanPlayerIndex, state.currentBet);
   }
@@ -2653,42 +2909,26 @@ async function multiplayerDeal() {
   // Record main bet in stats
   stats.recordBet(state.currentBet);
 
-  // Transfer human's side bets from global state to multiplayer game
+  // Transfer configured human side bets through the generic engine API.
   const humanIdx = mpState.humanPlayerIndex;
-  if (state.perfectPairsEnabled && state.perfectPairsBet > 0) {
-    try {
-      mpState.game.setPlayerSideBet(humanIdx, 'perfectPairs', state.perfectPairsBet);
-      stats.recordSideBet(state.perfectPairsBet);
-    } catch (e) { console.warn('Could not place Perfect Pairs bet:', e.message); }
-  }
-  if (state.twentyOnePlus3Enabled && state.twentyOnePlus3Bet > 0) {
-    try {
-      mpState.game.setPlayerSideBet(humanIdx, 'twentyOnePlus3', state.twentyOnePlus3Bet);
-      stats.recordSideBet(state.twentyOnePlus3Bet);
-    } catch (e) { console.warn('Could not place 21+3 bet:', e.message); }
-  }
-  if (state.luckyLadiesEnabled && state.luckyLadiesBet > 0) {
-    try {
-      mpState.game.setPlayerSideBet(humanIdx, 'luckyLadies', state.luckyLadiesBet);
-      stats.recordSideBet(state.luckyLadiesBet);
-    } catch (e) { console.warn('Could not place Lucky Ladies bet:', e.message); }
-  }
-  if (state.busterBlackjackEnabled && state.busterBlackjackBet > 0) {
-    try {
-      mpState.game.setPlayerSideBet(humanIdx, 'busterBlackjack', state.busterBlackjackBet);
-      stats.recordSideBet(state.busterBlackjackBet);
-    } catch (e) { console.warn('Could not place Buster Blackjack bet:', e.message); }
+  for (const id of state.configuredSideBetIds) {
+    const amount = state[SIDE_BET_CONFIG[id].amountProperty];
+    if (amount > 0) {
+      mpState.game.placeSideBet(humanIdx, id, amount);
+      stats.recordSideBet(amount);
+    }
   }
 
   // Deal cards
   const gameState = mpState.game.deal();
+  recordSideBetWins(gameState.players[mpState.humanPlayerIndex]?.sideBetResults);
 
   sounds.cardDeal();
   hidePhaseBanner();
   renderMultiplayer();
 
   // Wait a moment
-  await delay(500);
+  await delay(getAIPacingDelay(500));
 
   // Check if early surrender is offered (before dealer blackjack check)
   if (gameState.phase === 'early-surrender') {
@@ -2737,7 +2977,7 @@ async function handleMultiplayerEarlySurrender() {
         shouldSurrender = true;
       }
 
-      await delay(400);
+      await delay(getAIPacingDelay(400));
       if (shouldSurrender) {
         mpState.game.takeEarlySurrender(playerIndex);
       } else {
@@ -2789,7 +3029,7 @@ async function handleMultiplayerInsurance() {
 
     if (player.type === 'ai') {
       // AI always declines insurance (basic strategy)
-      await delay(400);
+      await delay(getAIPacingDelay(400));
       mpState.game.declineInsurance(playerIndex);
       renderMultiplayer();
     } else {
@@ -2821,14 +3061,14 @@ async function finishInsurancePhase() {
     showPhaseBanner('Dealer Blackjack!');
     mpState.phase = 'results';
     renderMultiplayer();
-    await delay(2000);
+    await delay(getAIPacingDelay(2000));
     showMultiplayerResults();
   } else {
     // No dealer blackjack - continue to player turns
     hidePhaseBanner();
     mpState.phase = 'player-turns';
     renderMultiplayer();
-    await delay(500);
+    await delay(getAIPacingDelay(500));
     await playAllPlayerTurns();
   }
 }
@@ -2903,7 +3143,7 @@ async function playAITurn(playerIndex) {
   const agent = mpState.aiAgents[playerIndex];
   if (!agent) return;
 
-  await delay(mpState.aiTurnDelay);
+  await delay(getAIPacingDelay(mpState.aiTurnDelay));
 
   while (mpState.game.canPlayerAct(playerIndex)) {
     const gameState = mpState.game.getGameState();
@@ -2951,7 +3191,7 @@ async function playAITurn(playerIndex) {
       sounds.bust();
     }
 
-    await delay(mpState.aiTurnDelay);
+    await delay(getAIPacingDelay(mpState.aiTurnDelay));
 
     // Exit loop if game has already resolved (AI was last player)
     if (mpState.game.phase !== 'player-turns') {
@@ -2970,13 +3210,14 @@ async function playDealerTurn() {
   showPhaseBanner("Dealer's Turn");
   renderMultiplayer();
 
-  await delay(500);
+  await delay(getAIPacingDelay(500));
 
   // Dealer plays automatically in the game engine
   // Just need to update display
   mpState.phase = 'results';
 
   const gameState = mpState.game.getGameState();
+  recordSideBetWins(gameState.players[mpState.humanPlayerIndex]?.sideBetResults, ['luckyLadies', 'busterBlackjack']);
   renderDealerHandMP(gameState.dealer);
 
   // Update AI agents with results
@@ -2986,7 +3227,7 @@ async function playDealerTurn() {
     }
   });
 
-  await delay(500);
+  await delay(getAIPacingDelay(500));
 
   // Show results
   showMultiplayerResults();
@@ -3107,18 +3348,7 @@ function showMultiplayerResults() {
     if (human.result === 'player-blackjack') mappedResult = 'agent-blackjack';
     if (human.result === 'surrender') mappedResult = 'dealer'; // Count surrender as loss
 
-    stats.recordHandResult(mappedResult, state.currentBet, human.payout, humanPlayerData.bankroll);
-  }
-
-  // Record side bet wins
-  if (human.sideBetResults) {
-    const sbr = human.sideBetResults;
-    if (sbr.perfectPairs?.won) stats.recordSideBetWin(sbr.perfectPairs.payout);
-    if (sbr.twentyOnePlus3?.won) stats.recordSideBetWin(sbr.twentyOnePlus3.payout);
-    if (sbr.luckyLadies?.won) stats.recordSideBetWin(sbr.luckyLadies.payout);
-    if (sbr.busterBlackjack?.won) stats.recordSideBetWin(sbr.busterBlackjack.payout);
-    if (sbr.royalMatch?.won) stats.recordSideBetWin(sbr.royalMatch.payout);
-    if (sbr.superSevens?.won) stats.recordSideBetWin(sbr.superSevens.payout);
+    stats.recordHandResult(mappedResult, humanPlayerData.currentBet, human.payout, humanPlayerData.bankroll);
   }
 
   renderMultiplayer();
@@ -3126,6 +3356,7 @@ function showMultiplayerResults() {
 
 function multiplayerNewRound() {
   elements.resultBanner.classList.add('hidden');
+  resetSideBetStacks();
 
   // Check for reshuffle
   if (mpState.game.shouldReshuffle()) {
@@ -3233,12 +3464,77 @@ function multiplayerSurrender() {
 
 async function continueAfterHumanTurn() {
   // Continue with remaining players
-  await delay(300);
+  await delay(getAIPacingDelay(300));
   await playAllPlayerTurns();
 }
 
 function delay(ms) {
   return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function getAIPacingDelay(baseMs) {
+  if (mpState.aiPacing === 'fast') return 0;
+  if (mpState.aiPacing === 'relaxed') return Math.round(baseMs * 1.75);
+  return baseMs;
+}
+
+function readTableLimits() {
+  const min = Number(elements.minBetInput.value);
+  const max = Number(elements.maxBetInput.value);
+  const validAmount = (value) => Number.isInteger(value) && value > 0 && value % 5 === 0;
+  let error = '';
+
+  if (!validAmount(min) || !validAmount(max)) {
+    error = 'Table limits must be positive whole-dollar amounts in $5 increments.';
+  } else if (max < min) {
+    error = 'Table maximum must be at least the table minimum.';
+  }
+
+  const invalid = Boolean(error);
+  elements.minBetInput.classList.toggle('input-invalid', invalid && !validAmount(min));
+  elements.maxBetInput.classList.toggle('input-invalid', invalid && (!validAmount(max) || max < min));
+  elements.minBetInput.setAttribute('aria-invalid', String(invalid && !validAmount(min)));
+  elements.maxBetInput.setAttribute('aria-invalid', String(invalid && (!validAmount(max) || max < min)));
+  elements.betLimitError.textContent = error;
+  return invalid ? null : { min, max };
+}
+
+const SIDE_BET_PRESETS = {
+  none: [],
+  popular: ['perfectPairs', 'twentyOnePlus3'],
+  all: Object.keys(SIDE_BET_CONFIG)
+};
+
+function getConfiguredSideBetIds() {
+  if (!elements.sideBetPreset) return [];
+  if (elements.sideBetPreset.value !== 'custom') {
+    return [...(SIDE_BET_PRESETS[elements.sideBetPreset.value] || [])];
+  }
+  return [...elements.sideBetConfigChecks]
+    .filter((check) => check.checked)
+    .map((check) => check.dataset.configSideBet)
+    .filter((id) => Object.hasOwn(SIDE_BET_CONFIG, id));
+}
+
+function updateSideBetConfigUI() {
+  if (!elements.sideBetPreset || !elements.sideBetChooser || !elements.sideBetConfigSummary) return;
+  const isCustom = elements.sideBetPreset.value === 'custom';
+  elements.sideBetChooser.classList.toggle('hidden', !isCustom);
+  const ids = getConfiguredSideBetIds();
+  elements.sideBetConfigChecks.forEach((check) => {
+    if (!isCustom) check.checked = ids.includes(check.dataset.configSideBet);
+  });
+  elements.sideBetConfigSummary.textContent = ids.length === 0
+    ? 'No side bets configured.'
+    : `Configured offers: ${ids.map((id) => SIDE_BET_CONFIG[id].label).join(', ')}.`;
+}
+
+function buildTableConfig() {
+  return {
+    schemaVersion: 1,
+    rulesetVersion: 'blackjack-side-bets-v1',
+    offeredSideBetIds: getConfiguredSideBetIds()
+  };
 }
 
 // ============================================================================
@@ -3247,11 +3543,23 @@ function delay(ms) {
 
 function setupEventListeners() {
   // Start screen
-  elements.startGame.addEventListener('click', () => {
+  elements.startGame.addEventListener('click', async () => {
+    const tableLimits = readTableLimits();
+    if (!tableLimits) {
+      (elements.minBetInput.getAttribute('aria-invalid') === 'true'
+        ? elements.minBetInput
+        : elements.maxBetInput).focus();
+      return;
+    }
+
     // Unlock audio on first user interaction (Chrome autoplay policy)
     sounds.unlock();
 
     state.initialBankroll = parseInt(elements.startingBankroll.value);
+    state.minBet = tableLimits.min;
+    state.maxBet = tableLimits.max;
+    state.tableConfig = buildTableConfig();
+    state.configuredSideBetIds = [...state.tableConfig.offeredSideBetIds];
     state.variant = elements.variantSelect.value;
     state.numDecks = parseInt(elements.numDecksSelect.value);
     state.bettingStrategy = elements.strategySelect.value;
@@ -3263,6 +3571,8 @@ function setupEventListeners() {
     state.allowEarlySurrender = elements.allowEarlySurrenderCheck.checked;
     state.allowLateSurrender = elements.allowLateSurrenderCheck.checked;
     state.resplitAces = elements.resplitAcesCheck.checked;
+    applyMotionMode(elements.motionEffects?.value || motionMode);
+    mpState.aiPacing = elements.aiPacing?.value || 'standard';
 
     // Tools
     state.showCardCount = elements.showCardCountCheck ? elements.showCardCountCheck.checked === true : false;
@@ -3276,12 +3586,19 @@ function setupEventListeners() {
       // Get number of players
       mpState.numPlayers = elements.numPlayersSelect ? parseInt(elements.numPlayersSelect.value) : 4;
       gameMode = 'multiplayer';
-      initMultiplayerGame();
+      try {
+        await loadMultiplayerGame();
+        initMultiplayerGame();
+      } catch {
+        elements.startScreen.classList.remove('hidden');
+        elements.message.textContent = 'Multiplayer mode is unavailable in this build.';
+      }
     } else {
       gameMode = 'single';
       switchToSinglePlayerUI();
       initGame();
     }
+    requestAnimationFrame(() => elements.dealBtn.focus());
   });
 
   // Game mode toggle - show/hide multiplayer options
@@ -3305,12 +3622,30 @@ function setupEventListeners() {
   });
 
   elements.showRules.addEventListener('click', () => {
-    elements.rulesModal.classList.remove('hidden');
+    openModal(elements.rulesModal);
   });
 
   elements.closeRules.addEventListener('click', () => {
-    elements.rulesModal.classList.add('hidden');
+    closeModal(elements.rulesModal);
   });
+
+  elements.motionEffects?.addEventListener('change', (event) => {
+    applyMotionMode(event.target.value);
+  });
+
+  [elements.minBetInput, elements.maxBetInput].forEach((input) => {
+    input.addEventListener('input', readTableLimits);
+    input.addEventListener('change', readTableLimits);
+  });
+  if (elements.sideBetPreset) {
+    elements.sideBetPreset.addEventListener('change', updateSideBetConfigUI);
+    elements.sideBetConfigChecks.forEach((check) => {
+      check.addEventListener('change', () => {
+        elements.sideBetPreset.value = 'custom';
+        updateSideBetConfigUI();
+      });
+    });
+  }
 
   // Sound toggle
   elements.soundBtn.addEventListener('click', () => {
@@ -3325,9 +3660,22 @@ function setupEventListeners() {
   elements.statsBtn.addEventListener('click', showStatsModal);
   elements.closeStats.addEventListener('click', hideStatsModal);
 
-  // Betting controls
-  elements.betDecrease.addEventListener('click', () => adjustBet(-1));
-  elements.betIncrease.addEventListener('click', () => adjustBet(1));
+  // Shared denomination rack and explicit betting targets.
+  elements.wagerChips.forEach((chip) => {
+    chip.addEventListener('click', () => selectDenomination(Number(chip.dataset.denomination)));
+  });
+  elements.mainBetTarget.addEventListener('click', () => selectBetTarget('main'));
+  elements.undoChip.addEventListener('click', undoLastWagerChip);
+  elements.clearBet.addEventListener('click', clearWager);
+  elements.sideBetTargets.forEach((target) => {
+    target.addEventListener('click', () => selectBetTarget(target.dataset.betKey));
+  });
+  elements.sideBetUndos.forEach((button) => {
+    button.addEventListener('click', () => undoSideBetChip(button.dataset.betKey));
+  });
+  elements.sideBetClears.forEach((button) => {
+    button.addEventListener('click', () => clearSideBet(button.dataset.betKey));
+  });
   elements.dealBtn.addEventListener('click', () => {
     if (gameMode === 'multiplayer') {
       multiplayerDeal();
@@ -3350,121 +3698,6 @@ function setupEventListeners() {
       wrapper.classList.add('expanded');
       toggle.classList.add('expanded');
       toggle.setAttribute('aria-expanded', 'true');
-    }
-  });
-
-  // Side bet controls - use updateSideBetAmounts() to work in both modes
-  elements.perfectPairsCheck.addEventListener('change', (e) => {
-    state.perfectPairsEnabled = e.target.checked;
-    updateSideBetsCount();
-  });
-
-  elements.ppDecrease.addEventListener('click', () => {
-    if (state.perfectPairsBet > state.minBet) {
-      state.perfectPairsBet -= 5;
-      updateSideBetAmounts();
-    }
-  });
-
-  elements.ppIncrease.addEventListener('click', () => {
-    if (state.perfectPairsBet < 50) {
-      state.perfectPairsBet += 5;
-      updateSideBetAmounts();
-    }
-  });
-
-  elements.twentyOnePlus3Check.addEventListener('change', (e) => {
-    state.twentyOnePlus3Enabled = e.target.checked;
-    updateSideBetsCount();
-  });
-
-  elements.tpDecrease.addEventListener('click', () => {
-    if (state.twentyOnePlus3Bet > state.minBet) {
-      state.twentyOnePlus3Bet -= 5;
-      updateSideBetAmounts();
-    }
-  });
-
-  elements.tpIncrease.addEventListener('click', () => {
-    if (state.twentyOnePlus3Bet < 50) {
-      state.twentyOnePlus3Bet += 5;
-      updateSideBetAmounts();
-    }
-  });
-
-  elements.luckyLadiesCheck.addEventListener('change', (e) => {
-    state.luckyLadiesEnabled = e.target.checked;
-    updateSideBetsCount();
-  });
-
-  elements.llDecrease.addEventListener('click', () => {
-    if (state.luckyLadiesBet > state.minBet) {
-      state.luckyLadiesBet -= 5;
-      updateSideBetAmounts();
-    }
-  });
-
-  elements.llIncrease.addEventListener('click', () => {
-    if (state.luckyLadiesBet < 50) {
-      state.luckyLadiesBet += 5;
-      updateSideBetAmounts();
-    }
-  });
-
-  elements.busterBlackjackCheck.addEventListener('change', (e) => {
-    state.busterBlackjackEnabled = e.target.checked;
-    updateSideBetsCount();
-  });
-
-  elements.bbDecrease.addEventListener('click', () => {
-    if (state.busterBlackjackBet > state.minBet) {
-      state.busterBlackjackBet -= 5;
-      updateSideBetAmounts();
-    }
-  });
-
-  elements.bbIncrease.addEventListener('click', () => {
-    if (state.busterBlackjackBet < 50) {
-      state.busterBlackjackBet += 5;
-      updateSideBetAmounts();
-    }
-  });
-
-  elements.royalMatchCheck.addEventListener('change', (e) => {
-    state.royalMatchEnabled = e.target.checked;
-    updateSideBetsCount();
-  });
-
-  elements.rmDecrease.addEventListener('click', () => {
-    if (state.royalMatchBet > state.minBet) {
-      state.royalMatchBet -= 5;
-      updateSideBetAmounts();
-    }
-  });
-
-  elements.rmIncrease.addEventListener('click', () => {
-    if (state.royalMatchBet < 50) {
-      state.royalMatchBet += 5;
-      updateSideBetAmounts();
-    }
-  });
-
-  elements.superSevensCheck.addEventListener('change', (e) => {
-    state.superSevensEnabled = e.target.checked;
-    updateSideBetsCount();
-  });
-
-  elements.ssDecrease.addEventListener('click', () => {
-    if (state.superSevensBet > state.minBet) {
-      state.superSevensBet -= 5;
-      updateSideBetAmounts();
-    }
-  });
-
-  elements.ssIncrease.addEventListener('click', () => {
-    if (state.superSevensBet < 50) {
-      state.superSevensBet += 5;
-      updateSideBetAmounts();
     }
   });
 
@@ -3548,14 +3781,28 @@ function setupEventListeners() {
 
   // Game over
   elements.restartGame.addEventListener('click', () => {
-    elements.gameOverModal.classList.add('hidden');
-    elements.startScreen.classList.remove('hidden');
+    closeModal(elements.gameOverModal);
+    openModal(elements.startScreen, elements.restartGame);
   });
 
   // Keyboard shortcuts
   document.addEventListener('keydown', (e) => {
+    trapModalFocus(e);
+    if (e.key === 'Escape') {
+      if (!elements.rulesModal.classList.contains('hidden')) {
+        closeModal(elements.rulesModal);
+        return;
+      }
+      if (!elements.statsModal.classList.contains('hidden')) {
+        closeModal(elements.statsModal);
+        return;
+      }
+    }
+
     if (elements.startScreen.classList.contains('hidden') === false) return;
     if (elements.gameOverModal.classList.contains('hidden') === false) return;
+    if (e.target instanceof HTMLElement &&
+        ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
 
     const key = e.key.toLowerCase();
 
@@ -3659,17 +3906,6 @@ function setupEventListeners() {
     }
   });
 
-  // Close modals on Escape
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') {
-      if (!elements.rulesModal.classList.contains('hidden')) {
-        elements.rulesModal.classList.add('hidden');
-      }
-      if (!elements.statsModal.classList.contains('hidden')) {
-        hideStatsModal();
-      }
-    }
-  });
 }
 
 // ============================================================================
@@ -3678,9 +3914,14 @@ function setupEventListeners() {
 
 function init() {
   setupEventListeners();
+  updateSideBetConfigUI();
 
   // Show start screen
   elements.startScreen.classList.remove('hidden');
+  if (elements.motionEffects) {
+    elements.motionEffects.value = motionMode;
+  }
+  requestAnimationFrame(() => focusFirstInModal(elements.startScreen));
 }
 
 // Start the app

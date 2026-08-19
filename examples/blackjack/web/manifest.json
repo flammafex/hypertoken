@@ -4,8 +4,8 @@
   "description": "Classic Blackjack card game - beat the dealer to 21",
   "start_url": "./index.html",
   "display": "standalone",
-  "background_color": "#1a6b1a",
-  "theme_color": "#1a6b1a",
+  "background_color": "#1a0826",
+  "theme_color": "#2a0e3f",
   "orientation": "portrait-primary",
   "categories": ["games", "entertainment"],
   "icons": [

@@ -1,0 +1,145 @@
+- application "Blackjack Card Game" [ref=f1e2]:
+  - banner [ref=f1e4]:
+    - heading "♠ Blackjack" [level=1] [ref=f1e5]
+    - generic "Game status" [ref=f1e6]:
+      - generic "Current bankroll" [ref=f1e7]: $1000
+      - generic "Current bet" [ref=f1e8]: "Bet: $5"
+      - button "Toggle sound" [ref=f1e9] [cursor=pointer]: "Sound: On"
+      - button "View statistics" [ref=f1e10] [cursor=pointer]: Stats
+  - main "Game board" [ref=f1e11]:
+    - region "Dealer's cards" [ref=f1e12]:
+      - generic [ref=f1e13]:
+        - generic [ref=f1e14]:
+          - generic [ref=f1e15]: ♦
+          - generic [ref=f1e16]: "312"
+        - generic [ref=f1e17]:
+          - generic [ref=f1e18]: Dealer
+          - list "Dealer's hand" [ref=f1e21]
+    - region "Central area" [ref=f1e22]
+    - region "Your cards" [ref=f1e23]:
+      - generic [ref=f1e24]: Your Hand
+      - list "Your hand" [ref=f1e27]
+    - region "Game actions" [ref=f1e28]:
+      - generic [ref=f1e29]:
+        - generic [ref=f1e30]:
+          - generic [ref=f1e31]:
+            - generic [ref=f1e32]: Main Bet ($5 - $500)
+            - generic [ref=f1e33]:
+              - text: "Current wager:"
+              - strong [ref=f1e34]: $5
+            - button "Main bet · next chip goes here" [pressed] [ref=f1e35] [cursor=pointer]
+            - generic "Choose a chip denomination" [ref=f1e36]:
+              - button "Select and place a 5 dollar chip" [pressed] [ref=f1e37] [cursor=pointer]: $5
+              - button "Select and place a 25 dollar chip" [ref=f1e38] [cursor=pointer]: $25
+              - button "Select and place a 100 dollar chip" [ref=f1e39] [cursor=pointer]: $100
+              - button "Select and place a 500 dollar chip" [ref=f1e40] [cursor=pointer]: $500
+              - button "Select and place a 1,000 dollar chip" [ref=f1e41] [cursor=pointer]: $1,000
+              - button "Select and place a 5,000 dollar chip" [ref=f1e42] [cursor=pointer]: $5,000
+            - generic "Current chip stack" [ref=f1e43]:
+              - generic [ref=f1e44]: "Stack:"
+              - generic [ref=f1e45]: $5
+            - generic [ref=f1e46]:
+              - button "Undo last chip placement" [ref=f1e47] [cursor=pointer]: Undo last chip
+              - button "Clear all chips from wager" [ref=f1e48] [cursor=pointer]: Clear bet
+            - status [ref=f1e49]: Tap a chip to add it. Chips are removed last in, first out.
+          - generic [ref=f1e50]:
+            - button "Side Bets" [ref=f1e51] [cursor=pointer]: Side Bets ▼
+            - status
+        - button "Deal" [ref=f1e52] [cursor=pointer]
+  - region "Game status" [ref=f1e53]:
+    - status [ref=f1e54]: Place your bet and click Deal to start!
+  - dialog [ref=f1e55]:
+    - generic [ref=f1e56]:
+      - heading "Blackjack" [level=2] [ref=f1e57]
+      - paragraph [ref=f1e58]: Beat the dealer to 21!
+      - generic [ref=f1e59]:
+        - generic [ref=f1e60]:
+          - generic [ref=f1e61]: "Game Mode:"
+          - combobox "Game Mode:" [active] [ref=f1e62]:
+            - option "Single Player" [selected]
+            - option "Multiplayer (vs AI)"
+        - generic [ref=f1e63]:
+          - generic [ref=f1e64]: "Starting Bankroll:"
+          - combobox "Starting Bankroll:" [ref=f1e65]:
+            - option "$100"
+            - option "$500"
+            - option "$1000" [selected]
+            - option "$5000"
+        - generic [ref=f1e66]:
+          - generic [ref=f1e67]: "Table Minimum:"
+          - spinbutton "Table Minimum:" [ref=f1e68]: "5"
+        - generic [ref=f1e69]:
+          - generic [ref=f1e70]: "Table Maximum:"
+          - spinbutton "Table Maximum:" [ref=f1e71]: "500"
+        - paragraph [ref=f1e72]: Use positive whole dollars in $5 increments. The maximum may be higher than your bankroll.
+        - generic [ref=f1e73]: Optional Side Bets
+        - paragraph [ref=f1e74]: Choose game-provided offers for this table. Payouts and rules are fixed; this does not create custom rules.
+        - generic [ref=f1e75]:
+          - generic [ref=f1e76]: "Offer preset:"
+          - combobox "Offer preset:" [ref=f1e77]:
+            - option "No side bets"
+            - option "Popular casino bets" [selected]
+            - option "All supported bets"
+            - option "Choose supported bets"
+        - status [ref=f1e78]: "Configured offers: Perfect Pairs, 21+3."
+        - generic [ref=f1e79]:
+          - generic [ref=f1e80]: "Variant:"
+          - combobox "Variant:" [ref=f1e81]:
+            - option "American (2 cards)" [selected]
+            - option "European (1 card)"
+        - generic [ref=f1e82]:
+          - generic [ref=f1e83]: "Number of Decks:"
+          - combobox "Number of Decks:" [ref=f1e84]:
+            - option "1 Deck"
+            - option "2 Decks"
+            - option "4 Decks"
+            - option "6 Decks" [selected]
+            - option "8 Decks"
+        - generic [ref=f1e85]:
+          - generic [ref=f1e86]: "Betting Strategy:"
+          - combobox "Betting Strategy:" [ref=f1e87]:
+            - option "Manual" [selected]
+            - option "Flat ($10)"
+            - option "Martingale"
+            - option "Progressive"
+            - option "2% Bankroll"
+            - option "D'Alembert"
+            - option "Fibonacci"
+            - option "Labouchere"
+        - generic [ref=f1e88]:
+          - generic [ref=f1e89]: "Seed (optional):"
+          - spinbutton "Seed (optional):" [ref=f1e90]
+        - generic [ref=f1e91]: House Rules
+        - generic [ref=f1e93] [cursor=pointer]:
+          - checkbox "Dealer hits soft 17" [ref=f1e94]
+          - text: Dealer hits soft 17
+        - generic [ref=f1e96] [cursor=pointer]:
+          - checkbox "Early surrender (before dealer checks)" [ref=f1e97]
+          - text: Early surrender
+          - generic [ref=f1e98]: (before dealer checks)
+        - generic [ref=f1e100] [cursor=pointer]:
+          - checkbox "Late surrender (after dealer checks)" [ref=f1e101]
+          - text: Late surrender
+          - generic [ref=f1e102]: (after dealer checks)
+        - generic [ref=f1e104] [cursor=pointer]:
+          - checkbox "Re-split aces allowed" [checked] [ref=f1e105]
+          - text: Re-split aces allowed
+        - generic [ref=f1e106]: Accessibility
+        - generic [ref=f1e107]:
+          - generic [ref=f1e108]: "Motion Effects:"
+          - combobox "Motion Effects:" [ref=f1e109]:
+            - option "Full" [selected]
+            - option "Reduced"
+            - option "Off"
+        - generic [ref=f1e110]:
+          - generic [ref=f1e111]: "AI Pacing:"
+          - combobox "AI Pacing:" [ref=f1e112]:
+            - option "Fast"
+            - option "Standard" [selected]
+            - option "Relaxed"
+        - generic [ref=f1e113]: Tools
+        - generic [ref=f1e115] [cursor=pointer]:
+          - checkbox "Show card count" [ref=f1e116]
+          - text: Show card count
+      - button "Start Game" [ref=f1e117] [cursor=pointer]
+      - button "View Rules" [ref=f1e118] [cursor=pointer]

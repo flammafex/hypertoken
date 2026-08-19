@@ -417,20 +417,10 @@ export class HybridPeerManager extends Emitter {
       if (
         !decoded ||
         typeof decoded !== 'object' ||
-        Array.isArray(decoded) ||
-        typeof (decoded as any).type !== 'string' ||
-        (decoded as any).type.length === 0
+        Array.isArray(decoded)
       ) {
         return;
       }
-
-      // Only sync messages have a transport-level data requirement. Generic
-      // application messages, including { type, payload }, must pass through
-      // unchanged apart from the authoritative connection identity.
-      if (
-        (decoded as any).type === 'sync' &&
-        (typeof (decoded as any).data !== 'string' || (decoded as any).data.length === 0)
-      ) return;
 
       // Keep WebRTC's application-facing message shape identical to the
       // WebSocket path. The peer ID captured for this connection is

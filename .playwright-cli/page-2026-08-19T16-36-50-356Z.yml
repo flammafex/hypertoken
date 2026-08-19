@@ -1,0 +1,50 @@
+- application "Blackjack Card Game" [ref=e2]:
+  - banner [ref=e4]:
+    - heading "♠ Blackjack" [level=1] [ref=e5]
+    - generic "Game status" [ref=e6]:
+      - generic "Current bankroll" [ref=e7]: $1000
+      - generic "Current bet" [ref=e8]: "Bet: $5"
+      - button "Toggle sound" [ref=e9] [cursor=pointer]: "Sound: On"
+      - button "View statistics" [ref=e10] [cursor=pointer]: Stats
+  - main "Game board" [ref=e11]:
+    - region "Dealer's cards" [ref=e12]:
+      - generic [ref=e13]:
+        - generic [ref=e14]:
+          - generic [ref=e15]: ♦
+          - generic [ref=e16]: "312"
+        - generic [ref=e17]:
+          - generic [ref=e18]:
+            - generic [ref=e19]: Dealer
+            - generic [ref=e20]: "?"
+          - list "Dealer's hand" [ref=e21]
+    - region "Central area" [ref=e22]
+    - region "Your cards" [ref=e23]:
+      - generic [ref=e24]:
+        - generic [ref=e25]: Your Hand
+        - generic [ref=e26]: "0"
+      - list "Your hand" [ref=e27]
+    - region "Game actions" [ref=e28]:
+      - generic [ref=e29]:
+        - generic [ref=e31]:
+          - generic [ref=e32]: Main Bet ($5 - $500)
+          - generic [ref=e33]:
+            - text: "Current wager:"
+            - strong [ref=e34]: $5
+          - button "Main bet · next chip goes here" [pressed] [ref=e35] [cursor=pointer]
+          - generic "Choose a chip denomination" [ref=e36]:
+            - button "Select and place a 5 dollar chip" [pressed] [ref=e37] [cursor=pointer]: $5
+            - button "Select and place a 25 dollar chip" [ref=e38] [cursor=pointer]: $25
+            - button "Select and place a 100 dollar chip" [ref=e39] [cursor=pointer]: $100
+            - button "Select and place a 500 dollar chip" [disabled] [ref=e40]: $500
+            - button "Select and place a 1,000 dollar chip" [disabled] [ref=e41]: $1,000
+            - button "Select and place a 5,000 dollar chip" [disabled] [ref=e42]: $5,000
+          - generic "Current chip stack" [ref=e43]:
+            - generic [ref=e44]: "Stack:"
+            - 'generic "Chip 1: 5 dollars" [ref=e119]': $5
+          - generic [ref=e46]:
+            - button "Undo last chip placement" [ref=e47] [cursor=pointer]: Undo last chip
+            - button "Clear all chips from wager" [ref=e48] [cursor=pointer]: Clear bet
+          - status [ref=e49]: Tap a chip to add it. Chips are removed last in, first out.
+        - button "Deal" [active] [ref=e52] [cursor=pointer]
+  - region "Game status" [ref=e53]:
+    - status [ref=e54]: Place your bet and click Deal!

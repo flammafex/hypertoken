@@ -5,6 +5,14 @@
  * One human player, rest are AI opponents.
  */
 
+import {
+  SIDE_BET_CATALOG,
+  SIDE_BET_RULES,
+  createEmptySideBetResults,
+  createSideBetResult,
+  normalizeTableConfig
+} from '../side-bets.js';
+
 // Inlined standard deck tokens
 const STANDARD_DECK = [
   {"id": "hearts-ace", "label": "A", "meta": {"suit": "hearts", "rank": "A", "value": [1, 11], "color": "red"}, "char": "\u{1F0B1}"},
@@ -337,7 +345,8 @@ export class MultiplayerBlackjackGame {
     allowEarlySurrender = false,
     allowLateSurrender = false,
     allowResplitAces = false,
-    humanPlayerIndex = null  // Random if null
+    humanPlayerIndex = null,  // Random if null
+    tableConfig = undefined
   } = {}) {
     this.numDecks = numDecks;
     this.minBet = minBet;
@@ -347,6 +356,7 @@ export class MultiplayerBlackjackGame {
     this.allowEarlySurrender = allowEarlySurrender;
     this.allowLateSurrender = allowLateSurrender;
     this.allowResplitAces = allowResplitAces;
+    this.tableConfig = normalizeTableConfig(tableConfig);
 
     // Initialize random
     this.random = new SeededRandom(seed);
@@ -393,7 +403,7 @@ export class MultiplayerBlackjackGame {
           luckyLadies: 0,
           busterBlackjack: 0
         },
-        sideBetResults: null
+        sideBetResults: createEmptySideBetResults()
       });
     }
 
@@ -601,20 +611,23 @@ export class MultiplayerBlackjackGame {
     const player = this.players[playerIndex];
     if (!player) throw new Error(`Invalid player index: ${playerIndex}`);
 
-    const validBetTypes = ['perfectPairs', 'twentyOnePlus3', 'luckyLadies', 'busterBlackjack'];
-    if (!validBetTypes.includes(betType)) {
-      throw new Error(`Invalid side bet type: ${betType}`);
+    const metadata = SIDE_BET_CATALOG[betType];
+    if (!Object.hasOwn(SIDE_BET_CATALOG, betType) || !Object.hasOwn(SIDE_BET_RULES, betType)) {
+      throw new Error(`Unsupported side bet ID: ${betType}`);
+    }
+    if (!this.tableConfig.offeredSideBetIds.includes(betType)) {
+      throw new Error(`Side bet is not offered at this table: ${betType}`);
+    }
+    if (this.phase !== 'betting') throw new Error('Side bets can only be placed during the betting phase');
+    if (!Number.isFinite(amount)) throw new Error('Side bet amount must be finite');
+    if (amount < metadata.min || amount > metadata.max) {
+      throw new Error(`${metadata.label} bet must be between ${metadata.min} and ${metadata.max}`);
+    }
+    if (metadata.mainBetCap && amount > player.currentBet * metadata.mainBetCap.multiplier) {
+      throw new Error(`${metadata.label} bet cannot exceed the main bet or $${metadata.max}`);
     }
 
-    if (amount < 0) {
-      throw new Error('Bet amount must be non-negative');
-    }
-
-    // Calculate total side bets including this change
-    const currentSideBetTotal = Object.values(player.sideBets).reduce((sum, b) => sum + b, 0);
-    const newTotal = currentSideBetTotal - player.sideBets[betType] + amount;
-
-    if (newTotal > player.bankroll) {
+    if (amount - player.sideBets[betType] > player.bankroll) {
       throw new Error(`Insufficient funds for side bet. Bankroll: ${player.bankroll}`);
     }
 
@@ -624,6 +637,10 @@ export class MultiplayerBlackjackGame {
     player.sideBets[betType] = amount;
 
     return player.bankroll;
+  }
+
+  placeSideBet(playerIndex, betType, amount) {
+    return this.setPlayerSideBet(playerIndex, betType, amount);
   }
 
   /**
@@ -641,6 +658,7 @@ export class MultiplayerBlackjackGame {
       luckyLadies: 0,
       busterBlackjack: 0
     };
+    player.sideBetResults = createEmptySideBetResults();
   }
 
   /**
@@ -661,55 +679,17 @@ export class MultiplayerBlackjackGame {
     const dealerUpCard = this.getDealerUpCard();
 
     for (const player of this.getPlayersWithBets()) {
-      player.sideBetResults = {
-        perfectPairs: null,
-        twentyOnePlus3: null,
-        luckyLadies: null,
-        busterBlackjack: null
-      };
-
-      // Perfect Pairs - evaluated on player's first two cards
-      if (player.sideBets.perfectPairs > 0) {
-        const result = evaluatePerfectPairs(player.hand);
-        if (result.isPair) {
-          const payout = player.sideBets.perfectPairs * (1 + result.payout);
-          player.bankroll += payout;
-          player.sideBetResults.perfectPairs = {
-            won: true,
-            type: result.type,
-            payout: payout,
-            multiplier: result.payout
-          };
-        } else {
-          player.sideBetResults.perfectPairs = {
-            won: false,
-            type: null,
-            payout: 0,
-            multiplier: 0
-          };
-        }
-      }
-
-      // 21+3 - evaluated on player's first two cards + dealer up card
-      if (player.sideBets.twentyOnePlus3 > 0) {
-        const result = evaluate21Plus3(player.hand, dealerUpCard);
-        if (result.hasWin) {
-          const payout = player.sideBets.twentyOnePlus3 * (1 + result.payout);
-          player.bankroll += payout;
-          player.sideBetResults.twentyOnePlus3 = {
-            won: true,
-            type: result.type,
-            payout: payout,
-            multiplier: result.payout
-          };
-        } else {
-          player.sideBetResults.twentyOnePlus3 = {
-            won: false,
-            type: null,
-            payout: 0,
-            multiplier: 0
-          };
-        }
+      if (!player.sideBetResults) player.sideBetResults = createEmptySideBetResults();
+      for (const id of ['perfectPairs', 'twentyOnePlus3']) {
+        const stake = player.sideBets[id];
+        if (stake <= 0) continue;
+        const evaluation = id === 'perfectPairs'
+          ? SIDE_BET_RULES[id].evaluate(player.hand)
+          : SIDE_BET_RULES[id].evaluate(player.hand, dealerUpCard);
+        const result = createSideBetResult(id, stake, evaluation);
+        player.bankroll += result.totalReturn;
+        player.sideBets[id] = 0;
+        player.sideBetResults[id] = result;
       }
     }
   }
@@ -724,57 +704,17 @@ export class MultiplayerBlackjackGame {
     const dealerBusted = isBusted(this.dealerHand);
 
     for (const player of this.getPlayersWithBets()) {
-      if (!player.sideBetResults) {
-        player.sideBetResults = {
-          perfectPairs: null,
-          twentyOnePlus3: null,
-          luckyLadies: null,
-          busterBlackjack: null
-        };
-      }
-
-      // Lucky Ladies - needs dealer blackjack info for max payout
-      if (player.sideBets.luckyLadies > 0) {
-        const result = evaluateLuckyLadies(player.hand, dealerHasBlackjack);
-        if (result.hasWin) {
-          const payout = player.sideBets.luckyLadies * (1 + result.payout);
-          player.bankroll += payout;
-          player.sideBetResults.luckyLadies = {
-            won: true,
-            type: result.type,
-            payout: payout,
-            multiplier: result.payout
-          };
-        } else {
-          player.sideBetResults.luckyLadies = {
-            won: false,
-            type: null,
-            payout: 0,
-            multiplier: 0
-          };
-        }
-      }
-
-      // Buster Blackjack - pays when dealer busts
-      if (player.sideBets.busterBlackjack > 0) {
-        const result = evaluateBusterBlackjack(this.dealerHand);
-        if (result.hasWin) {
-          const payout = player.sideBets.busterBlackjack * (1 + result.payout);
-          player.bankroll += payout;
-          player.sideBetResults.busterBlackjack = {
-            won: true,
-            type: result.type,
-            payout: payout,
-            multiplier: result.payout
-          };
-        } else {
-          player.sideBetResults.busterBlackjack = {
-            won: false,
-            type: null,
-            payout: 0,
-            multiplier: 0
-          };
-        }
+      if (!player.sideBetResults) player.sideBetResults = createEmptySideBetResults();
+      for (const id of ['luckyLadies', 'busterBlackjack']) {
+        const stake = player.sideBets[id];
+        if (stake <= 0) continue;
+        const evaluation = id === 'luckyLadies'
+          ? SIDE_BET_RULES[id].evaluate(player.hand, dealerHasBlackjack)
+          : SIDE_BET_RULES[id].evaluate(this.dealerHand);
+        const result = createSideBetResult(id, stake, evaluation);
+        player.bankroll += result.totalReturn;
+        player.sideBets[id] = 0;
+        player.sideBetResults[id] = result;
       }
     }
   }
@@ -805,7 +745,7 @@ export class MultiplayerBlackjackGame {
       player.insuranceBet = 0;
       player.insuranceDecision = null;
       player.earlySurrenderDecision = null;
-      player.sideBetResults = null;
+      player.sideBetResults = createEmptySideBetResults();
     }
 
     // Reset dealer, insurance, and early surrender state
@@ -846,8 +786,22 @@ export class MultiplayerBlackjackGame {
     // Resolve immediate side bets (Perfect Pairs, 21+3)
     this.resolveImmediateSideBets();
 
+    // American blackjack peeks immediately when the up card is ten-valued.
+    // An ace up card still enters the insurance phase so players retain the
+    // normal insurance decision before the same peek is resolved.
+    const dealerUpCard = this.getDealerUpCard();
+    const dealerShowsTen = this.variant === 'american' &&
+      dealerUpCard && ['10', 'J', 'Q', 'K'].includes(dealerUpCard.meta?.rank);
+    const dealerHasNatural = this.variant === 'american' &&
+      (dealerShowsTen || dealerUpCard?.meta?.rank === 'A') && isBlackjack(this.dealerHand);
+
+    if (dealerHasNatural && !this.canOfferInsurance()) {
+      this.playDealerHand();
+      return this.getGameState();
+    }
+
     // Check if early surrender should be offered (before dealer checks for blackjack)
-    if (this.allowEarlySurrender && this.canOfferEarlySurrender()) {
+    if (this.allowEarlySurrender && !dealerHasNatural && this.canOfferEarlySurrender()) {
       this.phase = 'early-surrender';
       this.earlySurrenderPlayerIndex = this.findNextEarlySurrenderPlayer(-1);
       return this.getGameState();
@@ -862,6 +816,11 @@ export class MultiplayerBlackjackGame {
       // Start player turns
       this.phase = 'player-turns';
       this.activePlayerIndex = this.findNextActivePlayer(-1);
+
+      // If every initial hand is already terminal (for example, a player
+      // blackjack), settle now.  Dealer play deliberately skips drawing for
+      // blackjack-only rounds.
+      if (this.activePlayerIndex === -1) this.playDealerHand();
     }
 
     return this.getGameState();
@@ -1100,6 +1059,7 @@ export class MultiplayerBlackjackGame {
         player.status = 'done';
       }
 
+      this.resolveDealerDependentSideBets();
       this.phase = 'results';
       return { ...this.getGameState(), dealerBlackjack: true };
     }
@@ -1108,6 +1068,8 @@ export class MultiplayerBlackjackGame {
     // (Insurance bets already deducted from bankroll)
     this.phase = 'player-turns';
     this.activePlayerIndex = this.findNextActivePlayer(-1);
+
+    if (this.activePlayerIndex === -1) this.playDealerHand();
 
     return { ...this.getGameState(), dealerBlackjack: false };
   }
@@ -1373,7 +1335,7 @@ export class MultiplayerBlackjackGame {
 
     // Check if any players need dealer to play (not all busted)
     const needsDealerPlay = this.players.some(p =>
-      p.currentBet > 0 && (p.status === 'stood' || p.status === 'blackjack')
+      p.currentBet > 0 && (p.status === 'stood' || p.sideBets.busterBlackjack > 0)
     );
 
     // Reveal hole card (American) or deal second card (European)
@@ -1387,7 +1349,7 @@ export class MultiplayerBlackjackGame {
     }
 
     // Dealer plays if any player needs resolution
-    if (needsDealerPlay) {
+    if (needsDealerPlay && !isBlackjack(this.dealerHand)) {
       let dealerValue = getBestHandValue(this.dealerHand);
 
       while (dealerValue < 17 ||
@@ -1497,14 +1459,7 @@ export class MultiplayerBlackjackGame {
       player.result = null;
       player.payout = 0;
       player.earlySurrenderDecision = null;
-      // Reset side bets
-      player.sideBets = {
-        perfectPairs: 0,
-        twentyOnePlus3: 0,
-        luckyLadies: 0,
-        busterBlackjack: 0
-      };
-      player.sideBetResults = null;
+      this.clearPlayerSideBets(player.id);
     }
 
     this.dealerHand = [];
@@ -1580,7 +1535,8 @@ export class MultiplayerBlackjackGame {
       isHumanTurn: this.isHumanTurn(),
       countInfo: this.getCountInfo(),
       needsBurn: this.needsBurn,
-      burnedCard: this.burnedCard
+      burnedCard: this.burnedCard,
+      tableConfig: this.tableConfig
     };
   }
 
