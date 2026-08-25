@@ -1,0 +1,182 @@
+site_name: HyperToken
+site_url: https://hypertoken.ai
+site_description: CRDT-native state engine for games, simulations, and forkable collaborative applications
+docs_dir: docs
+site_dir: site
+strict: true
+exclude_docs: |
+  ARCHITECTURE.md
+  BROWSER.md
+  ENGINE_SAFETY.md
+  EXTENDING.md
+  FIRST_GAME.md
+  GETTING_STARTED.md
+  NETWORKING.md
+  PATTERNS.md
+  PERSISTENCE.md
+  TESTING.md
+  superpowers/**
+
+theme:
+  name: material
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.sections
+    - navigation.expand
+    - navigation.indexes
+    - navigation.top
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - search.share
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - pymdownx.details
+  - pymdownx.highlight
+  - pymdownx.inlinehilite
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.tasklist:
+      custom_checkbox: true
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Quick Start: quick-start.md
+  - Concepts:
+      - Overview: concepts/index.md
+      - CRDT State: concepts/crdt-state.md
+      - Tokens: concepts/tokens.md
+      - Agents: concepts/agents.md
+      - Stacks: concepts/stacks.md
+      - Spaces: concepts/spaces.md
+      - Actions: concepts/actions.md
+      - Provenance: concepts/provenance.md
+      - Deterministic Replay: concepts/deterministic-replay.md
+      - Forkable Worlds: concepts/forkable-worlds.md
+      - Offline-First Sync: concepts/offline-first-sync.md
+      - Conflict Modeling: concepts/conflict-modeling.md
+  - Architecture:
+      - Overview: architecture/index.md
+      - System Overview: architecture/system-overview.md
+      - Engine: architecture/engine.md
+      - Chronicle: architecture/chronicle.md
+      - Consensus Core: architecture/consensus-core.md
+      - Rule Engine: architecture/rule-engine.md
+      - Game Loop: architecture/game-loop.md
+      - Storage Adapters: architecture/storage-adapters.md
+      - Network Model: architecture/network-model.md
+      - Browser Runtime: architecture/browser-runtime.md
+      - Automerge WASM and Browser Builds: architecture/wasm-integration.md
+      - Deployment Modes: architecture/deployment-modes.md
+  - Action Reference:
+      - Overview: action-reference/index.md
+      - Token Actions: action-reference/token-actions.md
+      - Stack Actions: action-reference/stack-actions.md
+      - Space Actions: action-reference/space-actions.md
+      - Agent Actions: action-reference/agent-actions.md
+      - Game Actions: action-reference/game-actions.md
+      - Network Actions: action-reference/network-actions.md
+      - Persistence Actions: action-reference/persistence-actions.md
+      - Custom Actions: action-reference/custom-actions.md
+  - Networking:
+      - Overview: networking/index.md
+      - Peer Sync: networking/peer-sync.md
+      - Relay Mode: networking/relay-mode.md
+      - Authoritative Server: networking/authoritative-server.md
+      - Hybrid Peer Manager: networking/hybrid-peer-manager.md
+      - WebSocket Transport: networking/websocket-transport.md
+      - WebRTC Notes: networking/webrtc-notes.md
+      - Offline and Reconnect: networking/offline-and-reconnect.md
+      - Network Limitations: networking/network-limitations.md
+  - Persistence:
+      - Overview: persistence/index.md
+      - IndexedDB: persistence/indexeddb.md
+      - Filesystem: persistence/filesystem.md
+      - Memory: persistence/memory.md
+      - Snapshots: persistence/snapshots.md
+      - Compaction: persistence/compaction.md
+      - Import and Export: persistence/import-export.md
+      - Save and Load: persistence/save-load.md
+  - Examples:
+      - Overview: examples/index.md
+      - Blackjack: examples/blackjack.md
+      - Cuttle: examples/cuttle.md
+      - Watershed: examples/watershed.md
+      - Collaborative Canvas: examples/collaborative-canvas.md
+      - Virtual Tabletop: examples/virtual-tabletop.md
+      - Planning Board: examples/planning-board.md
+      - Custom Game: examples/custom-game.md
+  - Browser:
+      - Overview: browser/index.md
+      - Browser Builds: browser/browser-builds.md
+      - Bundling: browser/bundling.md
+      - Shims: browser/shims.md
+      - Static Hosting: browser/static-hosting.md
+      - Service Workers: browser/service-workers.md
+      - Debugging: browser/debugging.md
+  - API:
+      - Overview: api/index.md
+      - Engine API: api/engine-api.md
+      - Token API: api/token-api.md
+      - Stack API: api/stack-api.md
+      - Space API: api/space-api.md
+      - Agent API: api/agent-api.md
+      - Storage API: api/storage-api.md
+      - Network API: api/network-api.md
+      - Configuration: api/configuration.md
+  - Design:
+      - Overview: design/index.md
+      - Modeling Games: design/modeling-games.md
+      - Modeling Inventory: design/modeling-inventory.md
+      - Modeling Boards: design/modeling-boards.md
+      - Modeling Turns: design/modeling-turns.md
+      - Modeling Real-Time Play: design/modeling-real-time-play.md
+      - Modeling Branching Narratives: design/modeling-branching-narratives.md
+      - Modeling Marketplaces: design/modeling-marketplaces.md
+      - When Not to Use HyperToken: design/when-not-to-use-hypertoken.md
+  - Security:
+      - Overview: security/index.md
+      - Threat Model: security/threat-model.md
+      - Trust Model: security/trust-model.md
+      - Malicious Peers: security/malicious-peers.md
+      - Cheating and Validation: security/cheating-and-validation.md
+      - Privacy Limitations: security/privacy-limitations.md
+      - Denial of Service: security/denial-of-service.md
+      - Audit Status: security/audit-status.md
+  - Comparison:
+      - Overview: comparison/index.md
+      - Traditional Engines: comparison/traditional-engines.md
+      - Server-Authoritative Games: comparison/server-authoritative-games.md
+      - Blockchain Games: comparison/blockchains.md
+      - Automerge and Yjs: comparison/automerge-yjs.md
+      - Colyseus: comparison/colyseus.md
+      - Tabletop Simulators: comparison/tabletop-simulators.md
+      - Comparison Table: comparison/comparison-table.md
+  - Roadmap: roadmap.md
+  - Contributing: contributing.md
+  - License: license.md

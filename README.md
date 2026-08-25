@@ -1,206 +1,65 @@
 # 🧩 HyperToken
 
-**A game engine where the entire state is a CRDT.**
+HyperToken is a **CRDT-native state engine for games, simulations, and forkable collaborative applications**. It models application state with Automerge and provides domain primitives, action dispatch, persistence, synchronization, and branching workflows.
 
-Deterministic replay, serverless multiplayer, forkable worlds—all from one architectural decision. Built on **[Automerge](https://automerge.org/)** for distributed consensus.
+HyperToken is a logic and state layer, not a graphics engine: pair it with a renderer or UI for visual applications. It is also not a blockchain. CRDT replication helps distributed replicas converge; it does not provide a permissionless ledger, economic settlement, identity, or blockchain-style trust guarantees.
 
----
-
-## 🔑 What This Gets You
-
-| Capability | How |
-|------------|-----|
-| **Serverless multiplayer** | CRDTs sync state across peers without a server |
-| **Perfect replay** | Every action recorded with actor and timestamp |
-| **Forkable worlds** | Snapshot state, explore alternatives, compare outcomes |
-| **Offline-first** | Peers diverge safely, converge mathematically |
-
-```
-Traditional Engine:     Server decides → clients accept → monthly hosting bill
-Blockchain Engine:      Consensus decides → everyone pays gas → wait 15 seconds
-HyperToken:            CRDTs merge → everyone agrees → zero infrastructure
-```
-
----
-
-## 🚀 What You Can Build
-
-**Card Games** — Blackjack, Cuttle, custom TCGs. Tokens compose with provenance tracking.
-
-**Real-Time Games** — Watershed-style territory games where concurrent writes merge, not conflict.
-
-**Collaborative Canvases** — Space's 2D zones map to any spatial surface. Multiple users place and move entities with CRDT-backed sync.
-
-**Virtual Tabletops** — Stack (decks), Space (board), Agent (characters), Token (pieces). Serverless tabletop simulation with perfect replay.
-
-**Marketplaces & Trading** — Token provenance (`_mergedFrom`/`_splitFrom`) tracks the full history of every item. Trade without a central server.
-
-**Branching Narratives** — Forkable worlds let you branch a story, explore alternatives, merge outcomes. Action history provides perfect replay.
-
-**Planning Tools** — Space zones become columns, tokens become tasks, agents become assignees. CRDT sync means no server.
+## Quick start
 
 ```bash
-# Play now
-npm run blackjack          # Casino with AI & betting
-npm run cuttle             # Card combat
-npm run watershed:web     # CRDT territory game in browser
-
-# Multiplayer
-npm run blackjack:server   # Host
-npm run blackjack:client   # Join
-```
-
----
-
-## ⚡ Quick Start
-
-```bash
-git clone https://git.carpocratian.org/sibyl/hypertoken.git
-cd hypertoken
 npm install
 npm run build
 npm run blackjack
 ```
 
-See [Getting Started Guide](./docs/GETTING_STARTED.md) for the full walkthrough.
----
+## Capabilities and limitations
 
-## 🏗️ How It Works
+HyperToken provides:
 
-### Tokens Compose With Provenance
+- Automerge-backed state with immutable tokens, stacks, spaces, agents, and game-specific data.
+- Action-based state mutation, rules, persistence adapters, peer synchronization, and relay or authoritative deployment modes.
+- Fork and merge workflows for exploring divergent state, plus browser and Node.js examples.
 
-```javascript
-// Merge tokens — result tracks where it came from
-const enchantedSword = engine.dispatch("token:merge", { 
-  tokens: [sword, fireEnchantment],
-  resultProperties: { label: "Flaming Sword" }
-});
-// enchantedSword._mergedFrom = [sword.id, fireEnchantment.id]
-// enchantedSword._mergedAt = timestamp
+CRDT convergence is not correctness. A converged state can still be illegal, unfair, or produced by an untrusted client; application rules, validation, identity, and deployment trust remain separate concerns. The default relay is unauthenticated, and generic network encryption is implemented but not wired into the general peer/sync path. Compaction discards pre-epoch history: disconnect networking and sync, then coordinate the same compaction boundary across all peers.
 
-// Split tokens — pieces track their origin
-const pieces = engine.dispatch("token:split", { 
-  token: goldPile,
-  count: 3
-});
-// pieces[0]._splitFrom = goldPile.id
+## Documentation
+
+- [Documentation home](docs/index.md)
+- [Quick start](docs/quick-start.md)
+- [Concepts](docs/concepts/index.md)
+- [Architecture](docs/architecture/index.md)
+- [Action reference](docs/action-reference/index.md)
+- [Examples](docs/examples/index.md)
+- [Security](docs/security/index.md)
+
+### Build the documentation locally
+
+```bash
+python3 -m pip install -r requirements-docs.txt
+python3 -m mkdocs serve
+python3 -m mkdocs build --strict
 ```
 
-### State Syncs Automatically
-
-```javascript
-const host = new Engine();
-host.connect("ws://relay.local:8080");
-
-const client = new Engine();  
-client.connect("ws://relay.local:8080");
-
-// Both make changes → CRDTs merge → identical final state
-// No conflict resolution code. No server logic. It just works.
-```
-
-### Fork State for What-If Exploration
-
-```javascript
-// Fork the engine — creates a divergent CRDT branch
-const fork = engine.fork();
-
-// Try option A in the fork
-fork.dispatch('token:merge', { tokens: [sword, fireEnchantment] });
-
-// Merge changes back — CRDT conflict resolution handles divergence
-engine.mergeFrom(fork);
-
-// Compaction is an epoch boundary and is only allowed while disconnected.
-engine.disconnect();
-engine.compact();
-```
-
----
-
-## ⚙️ Architecture
-
-```
-hypertoken/
-├── core/                   # CRDT state management
-│   ├── Token.ts           # Entities with provenance tracking
-│   ├── Stack.ts           # Ordered collections (decks, piles)
-│   ├── Space.ts           # Spatial zones (boards, hands)
-│   ├── Chronicle.ts       # Automerge CRDT wrapper
-│   └── ConsensusCore.ts   # P2P synchronization
-│
-├── core/browser/          # Browser build infrastructure (shims, esbuild config)
-├── core/storage/          # Storage adapters (IndexedDB, Filesystem, Memory)
-│
-├── engine/                 # Game coordination
-│   ├── Engine.ts          # Action dispatch
-│   ├── GameLoop.ts        # Turn management
-│   └── RuleEngine.ts      # Condition-triggered actions
-│
-├── network/                # P2P and server modes
-│   ├── PeerConnection.ts
-│   ├── AuthoritativeServer.ts
-│   └── HybridPeerManager.ts
-│
-└── examples/               # Working games
-    ├── blackjack/
-    ├── cuttle/
-    └── watershed/         # CRDT showcase game (real-time territory)
-```
-
----
-
-## 🔮 The Philosophy
-
-> "A token isn't valuable because of what it IS—it's valuable because of its relationships"
-
-Tokens derive meaning from context:
-- **Who owns it** — agents, players
-- **What's attached** — enchantments, modifiers
-- **Where it is** — zones, positions
-- **What it came from** — merge/split provenance
-- **What rules govern it** — constraints, triggers
-
-This applies to cards in blackjack, tokens in watershed, items in a marketplace, or tasks on a board. The same engine handles all of them because the abstraction is right.
-
----
-
-## 🌍 Compared To
-
-| System | HyperToken's Difference |
-|--------|------------------------|
-| **Unity/Godot** | Logic-first, no graphics dependency. CRDT-native state. |
-| **Colyseus** | P2P, no server required. Offline-first with mathematical convergence. |
-| **Blockchain games** | Same guarantees (provenance, replay, forkable state), zero gas fees. |
-| **Automerge/Yjs** | Game-aware abstractions (tokens, agents, rules) on top of CRDT sync. |
-| **Roll20/Tabletop Simulator** | Serverless, forkable, programmable. State is a CRDT, not a database. |
-| **Automerge/Yjs** | Game-aware abstractions (tokens, agents, rules) |
-
----
-
-## 📖 Documentation
-
-- [Action Reference](./engine/ACTIONS.md) — All 81 actions
-- [Architecture Guide](./docs/ARCHITECTURE.md) — How components connect
-- [Browser Guide](./docs/BROWSER.md) — Building games for the browser
-- [Persistence Guide](./docs/PERSISTENCE.md) — Save/load game state
-- [Docker Guide](./DOCKER.md) — Container deployment
-
----
-
-## 🐳 Docker
+## Docker
 
 ```bash
 docker build -t hypertoken:latest .
 docker compose up relay
-npm run help
 ```
 
----
+## Testing
 
-## 📜 License
+See the [testing guide](docs/TESTING.md).
 
-Apache 2.0 — Copyright © 2025 The Carpocratian Church of Commonality and Equality, Inc.
+```bash
+npm run test:quick
+npm run test:unit
+npm run test
+```
+
+## License
+
+HyperToken is licensed under the [Apache License 2.0](docs/license.md). Copyright © 2025 The Carpocratian Church of Commonality and Equality, Inc.
 
 ---
 
