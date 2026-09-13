@@ -15,9 +15,11 @@ import { Engine } from "../engine/Engine.js";
 import { Chronicle } from "../core/Chronicle.js";
 import { ConsensusCore } from "../core/ConsensusCore.js";
 import { Emitter } from "../core/events.js";
-import { HybridPeerManager } from "../network/HybridPeerManager.js";
+import type { SyncPeerRef, SyncTransport } from "../core/SyncTransport.js";
+import { createSyncPeerRef } from "../core/SyncTransport.js";
+import { MessageCodec } from "../network/MessageCodec.js";
+import { decodeSyncEnvelope, encodeSyncEnvelope } from "../network/SyncWire.js";
 import { UniversalRelayServer } from "../network/UniversalRelayServer.js";
-import { Buffer } from "node:buffer";
 
 let passed = 0;
 let failed = 0;
@@ -30,8 +32,12 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-class TestNetwork extends Emitter {
+class TestNetwork extends Emitter implements SyncTransport {
   sent: Array<{ targetPeerId: string; payload: any }> = [];
+  readonly peer = createSyncPeerRef();
+  private readonly openListeners = new Set<(peer: SyncPeerRef) => void>();
+  private readonly closeListeners = new Set<(peer: SyncPeerRef) => void>();
+  private readonly frameListeners = new Set<(peer: SyncPeerRef, frame: Uint8Array) => void>();
 
   connect(): void {}
 
@@ -40,6 +46,30 @@ class TestNetwork extends Emitter {
   sendToPeer(targetPeerId: string, payload: any): void {
     this.sent.push({ targetPeerId, payload });
   }
+
+  onSyncPeerOpen(listener: (peer: SyncPeerRef) => void): () => void {
+    this.openListeners.add(listener);
+    return () => this.openListeners.delete(listener);
+  }
+
+  onSyncPeerClose(listener: (peer: SyncPeerRef) => void): () => void {
+    this.closeListeners.add(listener);
+    return () => this.closeListeners.delete(listener);
+  }
+
+  onSyncFrame(listener: (peer: SyncPeerRef, frame: Uint8Array) => void): () => void {
+    this.frameListeners.add(listener);
+    return () => this.frameListeners.delete(listener);
+  }
+
+  sendSync(_peer: SyncPeerRef, frame: Uint8Array): boolean {
+    this.sent.push({ targetPeerId: "actual-peer", payload: frame });
+    return true;
+  }
+
+  open(): void { for (const listener of this.openListeners) listener(this.peer); }
+  closePeer(): void { for (const listener of this.closeListeners) listener(this.peer); }
+  receive(frame: Uint8Array): void { for (const listener of this.frameListeners) listener(this.peer, frame); }
 }
 
 async function runTest(name: string, fn: () => Promise<void>): Promise<void> {
@@ -72,90 +102,58 @@ async function runTests(): Promise<void> {
   // ========================================================================
   console.log("── Canonical Transport Messages ──\n");
 
-  await runTest("Hybrid WebRTC messages preserve records and use the connection peer", async () => {
+  await runTest("V1 sync envelopes normalize bytes and never carry sender authority", async () => {
     const source = new Chronicle();
-    source.change("canonical message", (doc: any) => { doc.canonical = true; });
     let sourceSyncState = source.initSyncState();
+    source.change("canonical message", (doc: any) => { doc.canonical = true; });
     const handshakePeer = new Chronicle();
-    let handshakeSyncState = handshakePeer.initSyncState();
-
-    // Complete the initial Automerge sync handshake so the next source
-    // message carries the change and can be consumed by a fresh target.
+    let handshakeState = handshakePeer.initSyncState();
     const initial = source.generateSyncMessage(sourceSyncState);
     sourceSyncState = initial.nextSyncState;
     assert(initial.message !== null, "source should produce an initial sync message");
-    const handshakeResult = handshakePeer.receiveSyncMessage(
-      handshakeSyncState,
-      initial.message as Uint8Array,
-      "handshake",
-    );
-    handshakeSyncState = handshakeResult.nextSyncState;
-    const ack = handshakePeer.generateSyncMessage(handshakeSyncState);
-    handshakeSyncState = ack.nextSyncState;
-    assert(ack.message !== null, "handshake peer should produce an acknowledgment");
-    sourceSyncState = source.receiveSyncMessage(
-      sourceSyncState,
-      ack.message as Uint8Array,
-      "handshake",
-    ).nextSyncState;
-
+    handshakeState = handshakePeer.receiveSyncMessage(handshakeState, initial.message as Uint8Array).nextSyncState;
+    const ack = handshakePeer.generateSyncMessage(handshakeState);
+    assert(ack.message !== null, "handshake should produce an acknowledgment");
+    sourceSyncState = source.receiveSyncMessage(sourceSyncState, ack.message as Uint8Array).nextSyncState;
     const generated = source.generateSyncMessage(sourceSyncState);
-    assert(generated.message !== null, "source should produce a sync message");
-    const data = Buffer.from(generated.message as Uint8Array).toString("base64");
+    assert(generated.message !== null, "source should produce a change sync message");
 
-    const manager = new HybridPeerManager({
-      url: "ws://localhost:0",
-      autoUpgrade: false,
-      reconnect: false,
-    });
-    const rtcConnection = new Emitter();
-    const messages: any[] = [];
-    manager.on("net:message", (evt: any) => messages.push(evt));
-    (manager as any).setupWebRTCHandlers(rtcConnection, "actual-peer");
+    const json = MessageCodec.json();
+    const envelope = encodeSyncEnvelope(initial.message as Uint8Array, json);
+    const binaryEnvelope = encodeSyncEnvelope(initial.message as Uint8Array, new MessageCodec());
+    assert(decodeSyncEnvelope(envelope) instanceof Uint8Array, "V1 envelope should normalize data to bytes");
+    assert(typeof binaryEnvelope.data === "string", "V1 envelope must use base64 under binary codecs too");
+    assert(
+      decodeSyncEnvelope({ ...binaryEnvelope, data: new Uint8Array(initial.message as Uint8Array) }) instanceof Uint8Array,
+      "legacy Uint8Array sync input should remain temporarily accepted",
+    );
+    assert(decodeSyncEnvelope({ version: 1, kind: "sync", data: "not base64!" }) === null, "invalid base64 must be rejected");
+    assert(decodeSyncEnvelope({ version: 2, kind: "sync", data: envelope.data }) === null, "wrong V1 version must be rejected");
+    assert(decodeSyncEnvelope({ ...envelope, data: "A".repeat(8) }, 4) === null, "oversized base64 must be rejected before decode");
+    assert(!Object.prototype.hasOwnProperty.call(envelope, "fromPeerId"), "sender IDs do not belong in the sync envelope");
 
-    rtcConnection.emit("rtc:data", {
-      payload: { type: "game:event", payload: { action: "draw", count: 2 }, traceId: "trace-7", fromPeerId: "spoofed-peer" },
-    });
-    rtcConnection.emit("rtc:data", {
-      payload: { encrypted: true, nonce: "nonce-1", ciphertext: "ciphertext-1", fromPeerId: "spoofed-peer" },
-    });
-    rtcConnection.emit("rtc:data", {
-      payload: { type: "sync", data, fromPeerId: "spoofed-peer" },
-    });
-    rtcConnection.emit("rtc:data", { payload: { type: "sync" } });
-    rtcConnection.emit("rtc:data", { payload: null });
-    rtcConnection.emit("rtc:data", { payload: [] });
-
-    assert(messages.length === 4, "object records should survive while null and array payloads are ignored");
-    assert(messages[0].type === "net:message", "Hybrid should emit a complete net:message event");
-    assert(
-      JSON.stringify(messages[0].payload) === JSON.stringify({
-        type: "game:event", payload: { action: "draw", count: 2 }, traceId: "trace-7", fromPeerId: "actual-peer",
-      }),
-      "Hybrid should preserve generic fields and replace spoofed identity",
-    );
-    assert(
-      JSON.stringify(messages[1].payload) === JSON.stringify({
-        encrypted: true,
-        nonce: "nonce-1",
-        ciphertext: "ciphertext-1",
-        fromPeerId: "actual-peer",
-      }),
-      "Hybrid should pass through an untyped encrypted-shaped record",
-    );
-    assert(
-      JSON.stringify(messages[2].payload) === JSON.stringify({ type: "sync", data, fromPeerId: "actual-peer" }),
-      "Hybrid should emit the canonical payload with the captured peer ID",
-    );
-    assert(
-      JSON.stringify(messages[3].payload) === JSON.stringify({ type: "sync", fromPeerId: "actual-peer" }),
-      "Hybrid should leave malformed sync validation to ConsensusCore",
-    );
+    const limited = new MessageCodec({ maxDecodedBytes: 2 });
+    let limitedRejected = false;
+    try {
+      limited.decode(new Uint8Array([0, 0xa1, 0x61, 0x62]));
+    } catch {
+      limitedRejected = true;
+    }
+    assert(limitedRejected, "codec must reject an over-limit decoded message");
+    for (const flags of [0x02, 0x04]) {
+      let rejected = false;
+      try {
+        new MessageCodec().decode(new Uint8Array([flags, 0x78]));
+      } catch {
+        rejected = true;
+      }
+      assert(rejected, `codec must reject reserved/unknown flags (${flags}) before inflate`);
+    }
 
     const target = new Chronicle();
     const network = new TestNetwork();
     new ConsensusCore(target, network);
-    network.emit("net:peer:connected", { peerId: "actual-peer" });
+    network.open();
     network.sent = [];
 
     let syncGenerations = 0;
@@ -165,17 +163,16 @@ async function runTests(): Promise<void> {
       return originalGenerate(syncState);
     };
 
-    // ConsensusCore, rather than HybridPeerManager, owns sync validation.
-    network.emit("net:message", messages[3].payload);
+    // ConsensusCore receives only the transport-normalized bytes.
+    network.receive(new Uint8Array());
     assert(network.sent.length === 0, "Consensus should reject malformed sync without replying");
 
-    // Consume exactly the event payload emitted by HybridPeerManager.
-    network.emit("net:message", messages[2].payload);
+    network.receive(generated.message as Uint8Array);
 
     assert((target.state as any).canonical === true, "Consensus should consume the canonical sync payload");
     assert(network.sent.length === 1, "Consensus should preserve the sender acknowledgment");
     assert(network.sent[0].targetPeerId === "actual-peer", "the acknowledgment should target the sender");
-    assert(syncGenerations === 1, "the originator should be excluded from state-change fan-out");
+    assert(syncGenerations === 1, "the inbound update should schedule the active peer once");
   });
 
   // ========================================================================

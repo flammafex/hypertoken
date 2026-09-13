@@ -228,9 +228,9 @@ async function main(): Promise<void> {
     await c1.waitForOpen();
     await c2.waitForOpen();
     await c3.waitForOpen();
-    await c1.waitFor((m) => m.type === "welcome");
+    const welcome1 = await c1.waitFor((m) => m.type === "welcome");
     await c2.waitFor((m) => m.type === "welcome");
-    await c3.waitFor((m) => m.type === "welcome");
+    const welcome3 = await c3.waitFor((m) => m.type === "welcome");
 
     await c1.collect(100);
     await c2.collect(100);
@@ -249,6 +249,14 @@ async function main(): Promise<void> {
     c3.send({ type: "room:create" });
     const createdB = await c3.waitFor((m) => m.type === "room:created");
     assert(roomA !== createdB.roomCode, "Room codes should differ");
+
+    // Targeted P2P and signaling are both partitioned by room.
+    c1.send({ type: "p2p", targetPeerId: welcome3.peerId, payload: { type: "cross-room-p2p" } });
+    c1.send({ targetPeerId: welcome3.peerId, payload: { type: "webrtc-offer", sdp: "cross-room" } });
+    await sleep(150);
+    const crossRoomMessages = await c3.collect(100);
+    assert(!crossRoomMessages.some((m) => m.type === "p2p" || m.payload?.type === "webrtc-offer"), "Targeted cross-room traffic leaked");
+    assert(typeof welcome1.peerId === "string", "welcome did not provide a peer ID");
 
     await c1.collect(200);
     await c2.collect(200);
@@ -273,6 +281,27 @@ async function main(): Promise<void> {
   });
 
   await sleep(300);
+
+  await test("Leaving a room reconciles roomless rosters", async () => {
+    const server = new UniversalRelayServer({ port: 9307, verbose: false });
+    await server.start();
+    const roomPeer = new TestClient("ws://localhost:9307");
+    const outside = new TestClient("ws://localhost:9307");
+    await Promise.all([roomPeer.waitForOpen(), outside.waitForOpen()]);
+    const roomPeerWelcome = await roomPeer.waitFor((m) => m.type === "welcome");
+    await outside.waitFor((m) => m.type === "welcome");
+    await roomPeer.collect(100);
+    await outside.collect(100);
+    roomPeer.send({ type: "room:create" });
+    await roomPeer.waitFor((m) => m.type === "room:created");
+    roomPeer.send({ type: "room:leave" });
+    await roomPeer.waitFor((m) => m.type === "room:left");
+    const rejoined = await outside.waitFor((m) => m.type === "peer:joined");
+    assert(rejoined.peerId === roomPeerWelcome.peerId, "room leave did not restore the roomless roster");
+    roomPeer.close();
+    outside.close();
+    server.stop();
+  });
 
   // Test 4: Non-room peers don't receive room broadcasts
   await test("Non-room peers don't receive room-scoped broadcasts", async () => {

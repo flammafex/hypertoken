@@ -760,10 +760,24 @@ const TokenActions: ActionRegistryType = {
   },
   "token:merge": (engine, { tokens, properties, keepOriginals = false } = {} as TokenMergePayload) => {
     if (!tokens || tokens.length < 2) throw new Error("At least 2 tokens required to merge");
+    const occupiedIds = new Set(tokens.map((token: IToken) => token.id));
+    const propertyId = properties?.id;
+    if (typeof propertyId === "string") occupiedIds.add(propertyId);
+
+    const candidate = `merged-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    let generatedId = candidate;
+    let collision = 0;
+    while (occupiedIds.has(generatedId)) {
+      collision++;
+      generatedId = `${candidate}-${collision}`;
+    }
+
     const merged = {
-      id: `merged-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       ...Object.assign({}, ...tokens),
       ...(properties || {}),
+      // Keep generated identity last so source token or custom properties
+      // cannot turn the merge result back into an existing token.
+      id: generatedId,
       _mergedFrom: tokens.map((t: IToken) => t.id),
     };
     return { merged, originals: keepOriginals ? tokens : undefined };

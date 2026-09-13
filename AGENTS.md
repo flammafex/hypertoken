@@ -109,7 +109,7 @@ npm run mcp              # LLM MCP server
 
 ## Constraints — do not touch without asking
 
-1. **`network/E2EEncryption.ts`** — security-critical (ECDH/HKDF/AES-GCM). No visible security audit or constant-time guarantees. Treat as high-risk; ask before changing.
+1. **`network/E2EEncryption.ts`** — security-critical (direct ECDH-derived AES-GCM; HKDF is currently unused). No visible security audit or constant-time guarantees. Treat as high-risk; ask before changing.
 2. **`IChronicle` interface** — abstracts the Chronicle backend. Breaking this interface breaks the dispatch path.
 3. **`engine/actions.ts`** — the large `ActionRegistry`. Adding actions is fine; renaming/removing actions is a breaking API change across all examples.
 4. **`package.json` scripts** — many test scripts are referenced by CI and docs; renaming breaks tooling.
@@ -132,7 +132,7 @@ A change is complete when **all** of the following hold:
 
 ## Known inconsistencies
 
-- **E2E encryption is implemented but unwired.** `network/E2EEncryption.ts` (ECDH/HKDF/AES-GCM) exists but is not imported by any sync/peer path (`PeerConnection`, `HybridPeerManager`, `MessageCodec`, `AuthoritativeServer`). `MessageCodec` reserves `FLAG_ENCRYPTED` and throws "Encryption not yet implemented" when set. It is exercised only by the Cuttle example/tests. This is **intentional**, not a bug — wiring it into the network path is deferred to the phase-3 wallet-to-wallet workstream (see Constraints #1).
+- **E2E encryption is implemented but unwired.** `network/E2EEncryption.ts` uses a direct ECDH-derived AES-GCM session key; HKDF is currently unused. It is not imported by any generic sync/peer path (`PeerConnection`, `HybridPeerManager`, `MessageCodec`, `AuthoritativeServer`). `MessageCodec` reserves `FLAG_ENCRYPTED` and throws "Encryption not yet implemented" when set. It is exercised as optional, application-specific encryption by the Cuttle example/tests, not as generic Engine/CRDT sync encryption. This is **intentional**, not a bug — wiring it into the network path is deferred to the phase-3 wallet-to-wallet workstream (see Constraints #1).
 - **The relay is unauthenticated by design.** `cli/commands/relay.ts` runs `UniversalRelayServer`, which accepts connections and `room:join` with no auth. Peer-identity/TOFU and room-password auth live in separate server classes, not the relay. Relay hardening is deferred to phase-3 alongside E2E wiring.
 
 ## Quick orientation for new sessions

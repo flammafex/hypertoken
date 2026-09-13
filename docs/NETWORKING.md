@@ -31,6 +31,15 @@ not another event or a transport envelope. The transport adds or overwrites
   `fromPeerId` from the peer ID captured for that DataChannel and emits the
   same flat application payload.
 
+## CRDT sync wire form (V1)
+
+CRDT sync is not an application message. WebSocket and WebRTC adapters carry a
+discriminated envelope `{ version: 1, kind: "sync", data }`. JSON uses strict
+canonical base64 for `data`; binary codecs use a byte value. Adapters validate
+and normalize the envelope before invoking `SyncTransport.onSyncFrame` with
+the active opaque peer reference. A frame from an unknown or closed peer is
+dropped without allocating sync state.
+
 The default WebRTC DataChannel is reliable and ordered (`ordered: true`, with
 no `maxRetransmits` limit). This is the default for WebRTC control and
 application traffic; callers may override the WebRTC configuration.
@@ -41,11 +50,10 @@ Applications must never trust a `fromPeerId` value supplied in an application
 object. It is transport metadata and is authoritative only when assigned by
 the local transport layer.
 
-`ConsensusCore` owns sync-message validation. It accepts only the expected
-sync shape, requires sync data and the transport-provided `fromPeerId`, and
-passes accepted messages to the Chronicle sync protocol. Application handlers
-must not use an application-supplied sender field as a substitute for this
-identity.
+`ConsensusCore` owns the post-transport boundary: non-empty bytes, mandatory
+frame/rate budgets, Automerge encoding validation, quarantine, and serialized
+per-peer state. It has no generic message subscription and does not trust a
+sender identifier from a payload.
 
 Relay-assigned peer IDs are connection-scoped relay identifiers. They are not
 durable authenticated or TOFU identities and may change when a connection is

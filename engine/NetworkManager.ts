@@ -16,7 +16,9 @@
 
 import { PeerConnection, PeerConnectionOptions, ReconnectConfig } from "../network/PeerConnection.js";
 import { HybridPeerManager } from "../network/HybridPeerManager.js";
-import { ConsensusCore, INetworkConnection } from "../core/ConsensusCore.js";
+import { ConsensusCore } from "../core/ConsensusCore.js";
+import type { SyncTransport } from "../core/SyncTransport.js";
+import { Emitter } from "../core/events.js";
 import { MessageCodec, CodecConfig } from "../network/MessageCodec.js";
 import type { IChronicle } from "../core/IChronicle.js";
 import type { Engine } from "./Engine.js";
@@ -26,13 +28,22 @@ export interface NetworkManagerOptions {
   codec?: MessageCodec | Partial<CodecConfig>;
   reconnect?: Partial<ReconnectConfig> | false;
   messageBufferSize?: number;
+  getAdmissionCredential?: () => Promise<unknown>;
 }
 
+export type EngineNetworkConnection = SyncTransport & Emitter & {
+  connect(): void;
+  disconnect(): void;
+  sendToPeer(targetPeerId: string, payload: unknown): void;
+  broadcast(type: string, payload?: unknown): void;
+  getPeerId?(): string | null;
+};
+
 export class NetworkManager {
-  private _network?: INetworkConnection;
+  private _network?: EngineNetworkConnection;
   private _sync?: ConsensusCore;
 
-  get network(): INetworkConnection | undefined { return this._network; }
+  get network(): typeof this._network { return this._network; }
   get sync(): ConsensusCore | undefined { return this._sync; }
 
   connect(url: string, session: IChronicle, engine: Engine, options: NetworkManagerOptions): void {
@@ -42,6 +53,7 @@ export class NetworkManager {
       codec: options.codec,
       reconnect: options.reconnect,
       messageBufferSize: options.messageBufferSize,
+      getAdmissionCredential: options.getAdmissionCredential,
     };
 
     if (options.useWebRTC) {
@@ -94,6 +106,7 @@ export class NetworkManager {
   }
 
   disconnect(): void {
+    if (this._sync && typeof this._sync.close === "function") this._sync.close();
     this._network?.disconnect();
     this._network = undefined;
     this._sync = undefined;

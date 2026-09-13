@@ -10,8 +10,19 @@ new Engine(options?: EngineOptions)
 ```
 
 `EngineOptions` supports `session`, `stack`, `space`, `source`, `autoConnect`,
-`useWebRTC`, `networkOptions`, and an optional profiler. Supplied containers
-must share the exact same Chronicle session.
+`useWebRTC`, `networkOptions`, an optional profiler, and an optional
+`checkpointAttester`. Supplied containers must share the exact same Chronicle
+session.
+
+```ts
+new Engine({ checkpointAttester?: CheckpointAttester });
+```
+
+`CheckpointAttester` receives an already-created
+`CheckpointAttestationRequest` and returns a `CheckpointAttestationResult`.
+`Engine.attestCheckpoint(request)` validates the caller-supplied digest, kind,
+and version, then delegates to that attester. It does not create or hash state,
+commitment, or Automerge bytes, and it does not persist the returned proof.
 
 ## Core methods
 
@@ -21,6 +32,13 @@ must share the exact same Chronicle session.
   `ACTION_HANDLER_ERROR`.
 - `on/off/once` come from `Emitter`; useful events include `engine:action`,
   `engine:error`, and `state:updated`.
+- `attestCheckpoint(request: CheckpointAttestationRequest) =>
+  Promise<CheckpointAttestationResult>` delegates an already-created checkpoint
+  request to the configured attester.
+- Attestation emits `checkpoint:attested` on success and
+  `checkpoint:attestationFailed` when the provider fails. Both events expose
+  only `{ digest, kind, version }`. Validation failures and an unconfigured
+  attester throw without emitting either event; see [checkpoint attestation](../security/checkpoint-attestation.md).
 - `state`, `describe({ detail? })`, `_gameState`, and `_agents` expose
   materialized views where implemented by the source.
 
@@ -43,3 +61,10 @@ not replay the fork's actions as a sequential log.
 `persist(name?, description?)`, `resume(name?)`, `listSaves()`,
 `deleteSave(name)`, `enableAutoSave(intervalMs?, name?)`, and
 `disableAutoSave()` are operational APIs, not registry action names.
+
+`networkOptions.getAdmissionCredential?: () => Promise<unknown>` is an
+application callback for a future/experimental relay admission provider. It is
+called afresh for each WebSocket connection, including reconnects, and its
+opaque result is sent only as the reserved admission frame. It is not a player
+identity or transport-encryption mechanism. With no callback and no configured
+relay admission provider, the relay retains its exact open legacy behavior.

@@ -48,10 +48,22 @@ function normalizeTokens(data: TokenSetInput): Token[] {
   if (!Array.isArray(data.tokens))
     throw new Error("Stack JSON must include tokens[]");
 
+  const explicitIds = new Set<string>();
   return data.tokens.map((raw, i) => {
     const t = (raw && typeof raw === "object" ? raw : {}) as RawToken;
+    const explicitId = typeof t.id === "string" && t.id.length > 0 ? t.id : null;
+    if (explicitId !== null) {
+      if (explicitIds.has(explicitId)) {
+        throw new Error(`Duplicate token ID: ${explicitId}`);
+      }
+      explicitIds.add(explicitId);
+    }
+
     return new Token({
       ...t,
+      // Token defaults a missing id to token-${index}; retain an empty id so
+      // the deterministic slug generation pass below can handle it.
+      id: explicitId ?? "",
       group: t.group ?? t.suit ?? null,
       label: t.label ?? t.rank ?? t.id ?? `token-${i}`,
       kind,

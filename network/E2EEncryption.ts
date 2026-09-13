@@ -18,13 +18,14 @@
  * network/E2EEncryption.ts
  *
  * End-to-end encryption for peer-to-peer communication.
- * Uses Web Crypto API for ECDH key exchange and AES-GCM encryption.
+ * Uses Web Crypto API for ECDH key exchange and AES-GCM encryption. The
+ * session key is currently derived directly by ECDH; HKDF is not used.
  *
  * Protocol:
  * 1. Each peer generates an ECDH key pair
  * 2. Peers exchange public keys via signaling
  * 3. Shared secret is derived using ECDH
- * 4. Session key is derived from shared secret using HKDF
+ * 4. The ECDH result is used directly as the AES-GCM session key
  * 5. Messages are encrypted with AES-GCM
  */
 
@@ -38,7 +39,7 @@ export interface E2EConfig {
   curve: "P-256" | "P-384" | "P-521";
   /** AES key length in bits (default: 256) */
   aesKeyLength: 128 | 192 | 256;
-  /** Info string for HKDF derivation */
+  /** Reserved HKDF context string; HKDF is currently unused */
   hkdfInfo: string;
 }
 
@@ -85,7 +86,8 @@ interface PendingKeyExchange {
 }
 
 /**
- * E2EEncryption manages end-to-end encryption between peers
+ * E2EEncryption manages optional, application-level end-to-end encryption
+ * between peers. It is not wired into generic Engine/CRDT synchronization.
  *
  * Events emitted:
  * - 'e2e:key-exchange' - Key exchange message to send
@@ -230,7 +232,8 @@ export class E2EEncryption extends Emitter {
         []
       );
 
-      // Derive shared secret using ECDH
+      // Derive the AES-GCM session key directly using ECDH. HKDF is currently
+      // unused; hkdfInfo remains part of the configuration for compatibility.
       const sharedSecret = await crypto.subtle.deriveKey(
         {
           name: "ECDH",
@@ -263,7 +266,7 @@ export class E2EEncryption extends Emitter {
         publicKey: peerPublicKey,
         publicKeyData: publicKey,
         sharedSecret,
-        sessionKey: sharedSecret, // For now, use shared secret directly
+        sessionKey: sharedSecret, // Direct ECDH-derived AES-GCM key; no HKDF
         established: true,
       });
 

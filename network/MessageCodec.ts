@@ -54,7 +54,13 @@ export interface CodecConfig {
   format: CodecFormat;
   /** Compression settings */
   compression: CompressionConfig;
+  /** Maximum decoded/inflated message size in bytes (default: 4 MiB). */
+  maxDecodedBytes: number;
+  /** Compatibility alias for maxDecodedBytes. */
+  maxDecodedMessageBytes?: number;
 }
+
+export const DEFAULT_MAX_DECODED_BYTES = 4 * 1024 * 1024;
 
 export const DEFAULT_COMPRESSION: CompressionConfig = {
   enabled: true,
@@ -65,6 +71,7 @@ export const DEFAULT_COMPRESSION: CompressionConfig = {
 export const DEFAULT_CODEC_CONFIG: CodecConfig = {
   format: "msgpack",
   compression: DEFAULT_COMPRESSION,
+  maxDecodedBytes: DEFAULT_MAX_DECODED_BYTES,
 };
 
 // Flags byte bit positions
@@ -85,6 +92,9 @@ export class MessageCodec {
         ...DEFAULT_COMPRESSION,
         ...config.compression,
       },
+      maxDecodedBytes: Number.isFinite(config.maxDecodedMessageBytes ?? config.maxDecodedBytes)
+        ? Math.max(1, Math.floor((config.maxDecodedMessageBytes ?? config.maxDecodedBytes) as number))
+        : DEFAULT_MAX_DECODED_BYTES,
     };
   }
 
@@ -126,6 +136,9 @@ export class MessageCodec {
     // Try to detect format from content
     // JSON starts with '{' (0x7b) or '[' (0x5b)
     if (bytes.length > 0 && (bytes[0] === 0x7b || bytes[0] === 0x5b)) {
+      if (bytes.byteLength > this.config.maxDecodedBytes) {
+        throw new Error("MessageCodec: JSON message exceeds decoded size limit");
+      }
       const str = new TextDecoder().decode(bytes);
       return this.decodeJSON(str);
     }
@@ -150,10 +163,17 @@ export class MessageCodec {
   // ─────────────────────────────────────────────────────────────
 
   private encodeJSON(message: unknown): string {
-    return JSON.stringify(message);
+    const encoded = JSON.stringify(message);
+    if (new TextEncoder().encode(encoded).byteLength > this.config.maxDecodedBytes) {
+      throw new Error("MessageCodec: JSON message exceeds decoded size limit");
+    }
+    return encoded;
   }
 
   private decodeJSON(data: string): unknown {
+    if (new TextEncoder().encode(data).byteLength > this.config.maxDecodedBytes) {
+      throw new Error("MessageCodec: JSON message exceeds decoded size limit");
+    }
     return JSON.parse(data);
   }
 
@@ -164,6 +184,9 @@ export class MessageCodec {
   private encodeBinary(message: unknown): Uint8Array {
     // First encode with MessagePack
     let payload = msgpackEncode(message);
+    if (payload.byteLength > this.config.maxDecodedBytes) {
+      throw new Error("MessageCodec: Message exceeds decoded size limit");
+    }
     let flags = 0;
 
     // Apply compression if enabled and payload exceeds threshold
@@ -196,16 +219,47 @@ export class MessageCodec {
     }
 
     const flags = data[0];
-    let payload = data.slice(1);
+    // Reject all unsupported flags before doing any decompression.  In
+    // particular, the encrypted bit is reserved and must never reach pako.
+    if ((flags & FLAG_ENCRYPTED) !== 0) {
+      throw new Error("MessageCodec: Encryption not yet implemented");
+    }
+    if ((flags & ~(FLAG_COMPRESSED | FLAG_ENCRYPTED)) !== 0) {
+      throw new Error("MessageCodec: Unknown flags");
+    }
+
+    let payload = data.subarray(1);
+    if (payload.byteLength > this.config.maxDecodedBytes && !(flags & FLAG_COMPRESSED)) {
+      throw new Error("MessageCodec: Message exceeds decoded size limit");
+    }
 
     // Decompress if needed
     if (flags & FLAG_COMPRESSED) {
-      payload = pako.inflate(payload);
-    }
-
-    // Decrypt if needed (reserved for future E2E)
-    if (flags & FLAG_ENCRYPTED) {
-      throw new Error("MessageCodec: Encryption not yet implemented");
+      const chunks: Uint8Array[] = [];
+      let retained = 0;
+      const inflater = new pako.Inflate({ chunkSize: 16 * 1024 });
+      inflater.onData = (chunk: Uint8Array): void => {
+        retained += chunk.byteLength;
+        if (retained > this.config.maxDecodedBytes) {
+          throw new Error("MessageCodec: Inflated message exceeds decoded size limit");
+        }
+        chunks.push(chunk);
+      };
+      try {
+        inflater.push(payload, true);
+      } catch (error) {
+        if (error instanceof Error && error.message.includes("decoded size limit")) throw error;
+        throw new Error("MessageCodec: Invalid compressed data");
+      }
+      if (inflater.err) {
+        throw new Error(`MessageCodec: Invalid compressed data (${inflater.msg || "inflate failed"})`);
+      }
+      payload = new Uint8Array(retained);
+      let offset = 0;
+      for (const chunk of chunks) {
+        payload.set(chunk, offset);
+        offset += chunk.byteLength;
+      }
     }
 
     // Decode MessagePack

@@ -1,10 +1,10 @@
-# HyperToken
+# 🧩 HyperToken
 
 ## About HyperToken
 
-HyperToken is a distributed game engine where **all game state is a CRDT** (Automerge).
+HyperToken is a distributed game engine where **all game state is a Conflict-free Replicated Data Type** (CRDT).
 
-That architectural choice supports serverless multiplayer, replayable state, and forkable worlds in a single codebase. The repository ships three playable examples: Blackjack, Cuttle, and Watershed.
+That architectural choice supports serverless multiplayer, replayable state, and forkable worlds in a single codebase. The repository ships three playable examples. Two are familiar card games: [Blackjack](https://carpocratian.org/en/church/blackjack) and [Cuttle](https://cuttle.hypertoken.ai); and the third is a new game called [Watershed](https://watershed.hypertoken.ai).
 
 ## Core model
 

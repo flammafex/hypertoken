@@ -51,6 +51,7 @@ const CATEGORIES = {
     { file: 'testEmitIsolation.ts' },
     { file: 'testFork.ts' },
     { file: 'testRecursionGuards.ts' },
+    { file: 'testCheckpointAttestation.ts' },
   ],
   state: [
     { file: 'testPersistence.ts' },
@@ -66,9 +67,11 @@ const CATEGORIES = {
     { file: 'testRuleSync.ts' },
     { file: 'testSyncSpike.ts' },
     { file: 'testSyncHardening.ts' },
+    { file: 'testSyncBoundary.ts' },
     { file: 'testRoomMultiplexing.ts' },
     { file: 'testWebRTC.ts' },
     { file: 'testCuttleE2EWebRTC.ts' },
+    { file: 'testRelayAdmission.ts' },
   ],
   cuttle: [
     { file: 'testCuttleSync.ts' },
@@ -86,6 +89,9 @@ const CATEGORIES = {
   ],
   loaders: [
     { file: 'testTokenSetLoader.ts' },
+  ],
+  mcp: [
+    { file: 'testMcpSessionLifecycle.ts' },
   ],
 };
 

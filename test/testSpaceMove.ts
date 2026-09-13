@@ -131,6 +131,44 @@ async function run() {
     assert(ids.join(',') === 't1,t2,t3', 'all placements should be present in target zone');
   });
 
+  await test('Space drawFromZone ignores invalid counts without removing placements', () => {
+    const engine = makeEngine();
+    engine.dispatch('space:place', { zone: 'zone1', card: new Token({ id: 'd1', label: 'Draw 1' }) });
+    engine.dispatch('space:place', { zone: 'zone1', card: new Token({ id: 'd2', label: 'Draw 2' }) });
+    engine.dispatch('space:place', { zone: 'zone1', card: new Token({ id: 'd3', label: 'Draw 3' }) });
+
+    const before = JSON.stringify(engine.session.state);
+    for (const count of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      assert(engine.space.drawFromZone('zone1', count).length === 0, `draw count ${count} should be a no-op`);
+    }
+
+    assert(engine.space.zone('zone1').length === 3, 'invalid draw counts should not remove placements');
+    assert(JSON.stringify(engine.session.state) === before, 'invalid draw counts should not alter CRDT state');
+  });
+
+  await test('Space zone operations initialize fresh zone and rank sidecars', () => {
+    const clearEngine = new Engine();
+    clearEngine.space.clearZone('cleared');
+    assert(clearEngine.space.zone('cleared').length === 0, 'clearZone should create a fresh zone');
+    assert(!!clearEngine.session.state.zones?.cleared, 'clearZone should initialize the zones map');
+    assert(!!clearEngine.session.state.zoneRanks?.cleared, 'clearZone should initialize the zone rank sidecar');
+
+    const pushEngine = new Engine();
+    const placement = pushEngine.space.place('source', new Token({ id: 'p1', label: 'Push' }));
+    assert(!!placement, 'source placement should be created');
+    const [drawn] = pushEngine.space.drawFromZone('source');
+    pushEngine.space.pushToZone('pushed', drawn);
+    assert(pushEngine.space.zone('pushed').length === 1, 'pushToZone should create a fresh destination');
+    assert(!!pushEngine.session.state.zones?.pushed, 'pushToZone should initialize the zones map');
+    assert(!!pushEngine.session.state.zoneRanks?.pushed, 'pushToZone should initialize the destination rank sidecar');
+
+    const transferEngine = new Engine();
+    transferEngine.space.place('source', new Token({ id: 't4', label: 'Transfer' }));
+    assert(transferEngine.space.transferZone('source', 'transferred') === 1, 'transferZone should move to a fresh destination');
+    assert(transferEngine.space.zone('transferred').length === 1, 'transferred placement should reach the destination');
+    assert(!!transferEngine.session.state.zoneRanks?.transferred, 'transferZone should initialize the destination rank sidecar');
+  });
+
   console.log(`\n${passed} passed, ${failed} failed`);
   if (failed > 0) process.exit(1);
 }

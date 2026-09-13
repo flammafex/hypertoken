@@ -183,6 +183,20 @@ await test("mergeFrom propagates fork changes back to the parent", () => {
   assert(engine.stack!.size === parentSizeBefore - 1, "parent should see the fork's draw after merge");
 });
 
+await test("mergeFrom invalidates the parent's checkpoint timeline", async () => {
+  const engine = new Engine();
+  for (let i = 0; i < 51; i++) {
+    await engine.dispatch("space:createZone", { name: `merge-zone${i}` });
+  }
+  assert((engine.historyManager as any)._checkpoints.length === 1, "checkpoint should exist before merge");
+
+  const fork = engine.fork();
+  engine.mergeFrom(fork);
+
+  assert((engine.historyManager as any)._checkpoints.length === 0, "merge must invalidate checkpoints");
+  assert(engine.undo() === null, "undo must not use a pre-merge checkpoint");
+});
+
   console.log(`\n${passCount} passed, ${failCount} failed, ${testCount} total`);
   if (failCount > 0) process.exitCode = 1;
 }

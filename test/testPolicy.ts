@@ -161,6 +161,81 @@ await test('Policy with once=true fires only once', () => {
   assertEquals(executionCount, 1, 'Should not execute again');
 });
 
+await test('Policy with once=true reserves before a reentrant effect', () => {
+  const engine = new Engine();
+  let executionCount = 0;
+  let policy: Policy;
+
+  policy = new Policy(
+    'reentrant-once',
+    () => true,
+    () => {
+      executionCount++;
+      policy.evaluate(engine);
+    },
+    { once: true }
+  );
+
+  policy.evaluate(engine);
+
+  assertEquals(executionCount, 1, 'A reentrant once effect should execute once');
+  assert(policy._fired, 'The policy should be reserved before its effect returns');
+  assertEquals(policy._hits, 1, 'Only the completed outer effect should count as a hit');
+});
+
+await test('Policy guards reentry through its condition', () => {
+  const engine = new Engine();
+  let conditionCount = 0;
+  let effectCount = 0;
+  let policy: Policy;
+
+  policy = new Policy(
+    'reentrant-condition',
+    () => {
+      conditionCount++;
+      policy.evaluate(engine);
+      return true;
+    },
+    () => { effectCount++; },
+    { once: true }
+  );
+
+  policy.evaluate(engine);
+
+  assertEquals(conditionCount, 1, 'A reentrant condition should not be evaluated recursively');
+  assertEquals(effectCount, 1, 'The outer condition should still allow its effect to run');
+});
+
+await test('Policy once reservation is released when its effect errors', () => {
+  const engine = new Engine();
+  let executionCount = 0;
+  let errors = 0;
+  let shouldThrow = true;
+  engine.on('policy:error', () => { errors++; });
+
+  const policy = new Policy(
+    'error-once',
+    () => true,
+    () => {
+      executionCount++;
+      if (shouldThrow) throw new Error('expected effect failure');
+    },
+    { once: true }
+  );
+
+  policy.evaluate(engine);
+  assert(!policy._fired, 'A failed once effect should release its reservation');
+  shouldThrow = false;
+  policy.evaluate(engine);
+
+  // The in-progress guard prevents reentry, while the failed reservation is
+  // released so a later evaluation can retry and complete the once effect.
+  assertEquals(executionCount, 2, 'A failed once effect should be retried later');
+  assert(policy._fired, 'The successful retry should remain fired');
+  assertEquals(policy._hits, 1, 'Only the successful retry should count as a hit');
+  assertEquals(errors, 1, 'Only the failed evaluation should report an error');
+});
+
 await test('Policy reset() clears fired state', () => {
   const engine = new Engine();
   let executionCount = 0;

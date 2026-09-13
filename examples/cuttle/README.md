@@ -77,6 +77,15 @@ npm run cuttle:client
 ### Web Interface
 Open `examples/cuttle/web/index.html` in a browser for the graphical version.
 
+### Disabled private CRDT mode
+
+The former encrypted two-way Cuttle CRDT mode is unavailable. The
+`cuttle:crdt:host` and `cuttle:crdt:client` npm scripts were removed, and
+direct execution of `crdt-client.ts` fails closed before Engine, relay, or E2E
+setup. The local CLI, authoritative server/client, and browser modes above are
+unaffected. The retained CRDT implementation is non-operational source history
+only and offers no compatibility behavior.
+
 ## What You'll Learn
 
 - **Space zones:** Cards placed in point area, permanent area, scrap pile
@@ -103,7 +112,7 @@ cuttle/
 
 Cuttle is intentionally a **standalone environment** that does not use the HyperToken engine internally. The full game logic (Space zones, token attachments, phase management) is self-contained in `CuttleGame.ts` for clarity and portability.
 
-`CuttleAEC` implements the same `AECEnvironment` interface as engine-backed games. The `server.js` multiplayer server demonstrates how to build real-time networked play on top of the game layer directly. To add CRDT-backed state replication or engine-driven rule hooks, pass an engine instance and route mutations through `session.change()`.
+`CuttleAEC` implements the same `AECEnvironment` interface as engine-backed games. The `server.js` multiplayer server demonstrates how to build real-time networked play on top of the game layer directly. The former CRDT-backed state replication prototype is disabled and is not an available integration mode.
 
 ## Key Patterns
 

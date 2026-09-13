@@ -29,12 +29,23 @@ import type { IChronicle } from '../core/IChronicle.js';
 import { GameLoop } from "./GameLoop.js";
 import { RuleEngine } from "./RuleEngine.js";
 import { IEngineAgent, IGameState, ITransaction, IEngineSnapshot, IEngineState } from "./types.js";
-import type { INetworkConnection } from "../core/ConsensusCore.js";
 import type { ConsensusCore } from "../core/ConsensusCore.js";
 import type { MessageCodec, CodecConfig } from "../network/MessageCodec.js";
 import type { ReconnectConfig } from "../network/PeerConnection.js";
 import { HistoryManager } from "./HistoryManager.js";
+import type { CheckpointCandidate } from "./HistoryManager.js";
 import { NetworkManager } from "./NetworkManager.js";
+import type { EngineNetworkConnection } from "./NetworkManager.js";
+import {
+  CheckpointAttesterNotConfiguredError,
+  InvalidCheckpointAttestationRequestError,
+} from "./CheckpointAttester.js";
+import type {
+  CheckpointAttestationRequest,
+  CheckpointAttestationResult,
+  CheckpointAttester,
+  CheckpointKind,
+} from "./CheckpointAttester.js";
 import {
   assertSourceOrdering,
   assertSpaceOrdering,
@@ -63,6 +74,7 @@ export interface EngineNetworkOptions {
   codec?: MessageCodec | Partial<CodecConfig>;
   reconnect?: Partial<ReconnectConfig> | false;
   messageBufferSize?: number;
+  getAdmissionCredential?: () => Promise<unknown>;
 }
 
 export interface EngineOptions {
@@ -80,6 +92,7 @@ export interface EngineOptions {
    * structurally compatible profiler to collect per-action timing.
    */
   profiler?: IActionProfiler | null;
+  checkpointAttester?: CheckpointAttester;
 }
 
 export interface LegacySourceBinding {
@@ -423,13 +436,15 @@ export class Engine extends Emitter {
   private _useWebRTC: boolean;
   private _networkOptions: EngineNetworkOptions;
   private _profiler: IActionProfiler | null;
+  private _checkpointAttester: CheckpointAttester | null;
   private _policyDepth = 0;
   private _postCommitReported = new WeakSet<object>();
   private _activeDispatchActions = new WeakSet<object>();
+  private _activePublicDispatches = 0;
   private _suppressStateRelay = false;
   private static readonly MAX_POLICY_DEPTH = 10;
 
-  constructor({ session: explicitSession, stack = null, space = null, source = null, autoConnect, useWebRTC = false, networkOptions = {}, profiler = null }: EngineOptions = {}) {
+  constructor({ session: explicitSession, stack = null, space = null, source = null, autoConnect, useWebRTC = false, networkOptions = {}, profiler = null, checkpointAttester }: EngineOptions = {}) {
     super();
 
     const canonicalSession = resolveCanonicalSession(explicitSession, stack, space, source);
@@ -446,6 +461,7 @@ export class Engine extends Emitter {
     this._useWebRTC = useWebRTC;
     this._networkOptions = networkOptions;
     this._profiler = profiler;
+    this._checkpointAttester = checkpointAttester ?? null;
     this._policies = new Map();
     this.debug = false;
 
@@ -467,7 +483,7 @@ export class Engine extends Emitter {
   get history(): Action[] { return this.historyManager.history; }
   set history(v: Action[]) { this.historyManager.restoreHistory(v); }
 
-  get network(): INetworkConnection | undefined { return this.net.network; }
+  get network(): EngineNetworkConnection | undefined { return this.net.network; }
   get sync(): ConsensusCore | undefined { return this.net.sync; }
 
   // ── State getters ──────────────────────────────────────────────────────────
@@ -495,16 +511,66 @@ export class Engine extends Emitter {
   // ── Network ────────────────────────────────────────────────────────────────
 
   connect(url: string): void {
-    this.net.connect(url, this.session, this, {
+    // A network/sync attachment can introduce state that is not represented
+    // by the local action history. Old local-only checkpoints must not survive
+    // that boundary, even if connection setup later fails.
+    if (this.network === undefined && this.sync === undefined) {
+      this.historyManager.invalidateCheckpoints();
+    }
+    const networkOptions = {
       useWebRTC: this._useWebRTC,
       codec: this._networkOptions.codec,
       reconnect: this._networkOptions.reconnect,
       messageBufferSize: this._networkOptions.messageBufferSize,
-    });
+      getAdmissionCredential: this._networkOptions.getAdmissionCredential,
+    } as Parameters<NetworkManager["connect"]>[3] & Pick<EngineNetworkOptions, "getAdmissionCredential">;
+    this.net.connect(url, this.session, this, networkOptions);
   }
 
   disconnect(): void {
     this.net.disconnect();
+  }
+
+  /** Obtain a provider attestation for an already-created checkpoint artifact. */
+  async attestCheckpoint(request: CheckpointAttestationRequest): Promise<CheckpointAttestationResult> {
+    this._validateCheckpointAttestationRequest(request);
+    const attester = this._checkpointAttester;
+    if (!attester) throw new CheckpointAttesterNotConfiguredError();
+
+    const metadata = Object.freeze({
+      digest: request.digest,
+      kind: request.kind,
+      version: request.version,
+    });
+    try {
+      const result = await attester.attest(metadata);
+      this.emit("checkpoint:attested", { payload: metadata });
+      return result;
+    } catch (error) {
+      // Provider errors may contain proof material or other sensitive details;
+      // only the request metadata is exposed through the event.
+      this.emit("checkpoint:attestationFailed", { payload: metadata });
+      throw error;
+    }
+  }
+
+  private _validateCheckpointAttestationRequest(request: CheckpointAttestationRequest): asserts request is CheckpointAttestationRequest {
+    if (!request || typeof request !== "object") {
+      throw new InvalidCheckpointAttestationRequestError("Checkpoint attestation request must be an object.");
+    }
+    if (typeof request.digest !== "string" || !/^[a-f0-9]{64}$/.test(request.digest)) {
+      throw new InvalidCheckpointAttestationRequestError("Checkpoint attestation digest must be lowercase SHA-256 hex.");
+    }
+    if (!this._isCheckpointKind(request.kind)) {
+      throw new InvalidCheckpointAttestationRequestError("Checkpoint attestation kind is invalid.");
+    }
+    if (typeof request.version !== "string" || request.version.trim().length === 0) {
+      throw new InvalidCheckpointAttestationRequestError("Checkpoint attestation version must be nonempty.");
+    }
+  }
+
+  private _isCheckpointKind(value: unknown): value is CheckpointKind {
+    return value === "checkpoint" || value === "export" || value === "result" || value === "compaction";
   }
 
   // ── Lifecycle ──────────────────────────────────────────────────────────────
@@ -556,13 +622,27 @@ export class Engine extends Emitter {
   private _dispatchAction(action: Action): Promise<any> {
     if (this.debug) console.log("🧩 dispatch:", action.type, action.payload);
 
-    // Only snapshot at checkpoint intervals (fixes O(n²) memory + CPU)
-    const snapshot = this.historyManager.shouldCheckpoint()
-      ? this.session.saveToBase64()
-      : null;
-    const stateBefore = this.session.state;
-    const context = this._createActionExecutionContext();
+    const hasOtherPublicDispatch = this._activePublicDispatches > 0;
     this._activeDispatchActions.add(action);
+    this._activePublicDispatches++;
+    const stateBefore = this.session.state;
+
+    // Only snapshot at checkpoint intervals (fixes O(n²) memory + CPU). A
+    // candidate is captured only by an otherwise-idle public dispatch.
+    let checkpointCandidate: CheckpointCandidate | null = null;
+    try {
+      if (!hasOtherPublicDispatch && this.network === undefined && this.sync === undefined && this.historyManager.shouldCheckpoint()) {
+        checkpointCandidate = this.historyManager.captureCheckpointCandidate(this.session.saveToBase64());
+      }
+    } catch (err) {
+      this._endDispatchExecution(action);
+      try {
+        return Promise.reject(this._handleDispatchFailure(action, err, stateBefore));
+      } finally {
+        this._finishPublicDispatch();
+      }
+    }
+    const context = this._createActionExecutionContext();
 
     let result: unknown;
     try {
@@ -571,29 +651,59 @@ export class Engine extends Emitter {
       // mutate path remains lifecycle-free.
       result = this.apply(action, context);
     } catch (err) {
-      this._activeDispatchActions.delete(action);
-      return Promise.reject(this._handleDispatchFailure(action, err, stateBefore));
+      this._endDispatchExecution(action);
+      try {
+        return Promise.reject(this._handleDispatchFailure(action, err, stateBefore));
+      } finally {
+        this._finishPublicDispatch();
+      }
     }
 
     if (this._isPromiseLike(result)) {
       return Promise.resolve(result).then(
         resolved => {
-          this._activeDispatchActions.delete(action);
-          return this._recordSuccessfulAction(action, snapshot, resolved);
+          this._endDispatchExecution(action);
+          try {
+            return this._recordSuccessfulAction(action, checkpointCandidate, resolved);
+          } finally {
+            this._finishPublicDispatch();
+          }
         },
         err => {
-          this._activeDispatchActions.delete(action);
-          return Promise.reject(this._handleDispatchFailure(action, err, stateBefore));
+          this._endDispatchExecution(action);
+          try {
+            return Promise.reject(this._handleDispatchFailure(action, err, stateBefore));
+          } finally {
+            this._finishPublicDispatch();
+          }
         },
       );
     }
 
-    this._activeDispatchActions.delete(action);
-    return Promise.resolve(this._recordSuccessfulAction(action, snapshot, result));
+    this._endDispatchExecution(action);
+    try {
+      return Promise.resolve(this._recordSuccessfulAction(action, checkpointCandidate, result));
+    } finally {
+      this._finishPublicDispatch();
+    }
   }
 
-  private _recordSuccessfulAction(action: Action, snapshot: string | null, result: unknown): unknown {
-    this.historyManager.recordAction(action, snapshot);
+  private _endDispatchExecution(action: Action): void {
+    this._activeDispatchActions.delete(action);
+  }
+
+  private _finishPublicDispatch(): void {
+    this._activePublicDispatches--;
+  }
+
+  private _recordSuccessfulAction(action: Action, candidate: CheckpointCandidate | null, result: unknown): unknown {
+    // If another public dispatch is still in flight, the candidate's snapshot
+    // is no longer a safe checkpoint boundary even when history has not yet
+    // recorded that overlapping action.
+    this.historyManager.recordAction(
+      action,
+      this._activePublicDispatches === 1 ? candidate : null,
+    );
     // Emitter isolates listener failures. Engine's error listener maps a
     // committed engine:action failure to post-commit engine:error reporting.
     this.emit("engine:action", { payload: action });
@@ -759,6 +869,12 @@ export class Engine extends Emitter {
   // ── Undo / Redo ────────────────────────────────────────────────────────────
 
   undo(): Action | null {
+    if (this.network !== undefined || this.sync !== undefined) {
+      throw new Error("Cannot undo while network or sync is attached; disconnect first.");
+    }
+    if (this._activePublicDispatches > 0) {
+      throw new Error("Cannot undo while a public dispatch is in flight.");
+    }
     const action = this.historyManager.undo(this.session);
     if (!action) return null;
     this.emit("engine:undo", { payload: action });
@@ -923,6 +1039,9 @@ export class Engine extends Emitter {
    * CRDT conflict resolution handles divergent changes automatically.
    */
   mergeFrom(fork: Engine): void {
+    // Merge changes are outside this engine's local action history, so no
+    // checkpoint captured before the merge may be used afterward.
+    this.historyManager.invalidateCheckpoints();
     this.session.merge(fork.session);
     this.emit("engine:merged", { from: fork });
     this.emit("state:updated", { source: "merge" });

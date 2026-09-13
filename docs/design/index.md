@@ -1,6 +1,7 @@
 # Design guidance
 
-HyperToken is a CRDT-native state engine, not a complete game production stack.
+HyperToken is a CRDT-native state engine.
+
 Design the state and conflict semantics before choosing containers. Every game
 should name its entities, invariants, visibility rules, authority model, and
 acceptable result when two peers act concurrently.

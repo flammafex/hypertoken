@@ -186,6 +186,61 @@ async function runTests() {
     assert(updates === 1, `Expected one state-updated relay, got ${updates}`);
   });
 
+  await runTest("GameLoop queues notifications during listener dispatch", async () => {
+    const engine = new Engine();
+    const events = [];
+    let nestedDispatch;
+    engine.loop.on("loop:start", () => {
+      events.push("start");
+      nestedDispatch = engine.dispatch("game:nextTurn", { agentCount: 1 });
+    });
+    engine.loop.on("turn:changed", event => {
+      events.push(`turn:${event.payload.payload.turn}`);
+    });
+
+    await engine.dispatch("game:loopStart", {});
+    if (nestedDispatch) await nestedDispatch;
+
+    assert(events.join(",") === "start,turn:1",
+      `Expected queued notifications to preserve current state order, got ${events.join(",")}`);
+    assert(engine.loop.turn === 1, `Nested listener dispatch should advance to turn 1, got ${engine.loop.turn}`);
+  });
+
+  await runTest("token:merge always generates a fresh result id", async () => {
+    const engine = new Engine();
+    const tokens = [legacyToken("first"), legacyToken("second")];
+    const first = await engine.dispatch("token:merge", {
+      tokens,
+      properties: { id: "property-id" },
+    });
+    const second = await engine.dispatch("token:merge", {
+      tokens,
+      properties: { id: first.merged.id },
+    });
+
+    assert(first.merged.id !== "first" && first.merged.id !== "second",
+      "Merged id should not reuse an input id");
+    assert(first.merged.id !== "property-id", "Merged id should not reuse a property id");
+    assert(second.merged.id !== first.merged.id, "Each merge should generate a fresh id");
+
+    const originalNow = Date.now;
+    const originalRandom = Math.random;
+    try {
+      Date.now = () => 123;
+      Math.random = () => 0;
+      const collisionBase = "merged-123-";
+      const collision = await engine.dispatch("token:merge", {
+        tokens: [legacyToken(collisionBase), legacyToken(`${collisionBase}-1`)],
+        properties: { id: `${collisionBase}-2` },
+      });
+      assert(collision.merged.id === `${collisionBase}-3`,
+        `Deterministic collision avoidance should choose the next free id, got ${collision.merged.id}`);
+    } finally {
+      Date.now = originalNow;
+      Math.random = originalRandom;
+    }
+  });
+
   await runTest("Engine compacts locally and clears history", () => {
     const engine = new Engine();
     engine.dispatch("space:createZone", { name: "local-compaction" });

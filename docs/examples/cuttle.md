@@ -17,36 +17,28 @@ npm run cuttle:server       # authoritative room server
 npm run cuttle:client       # client (use another terminal)
 ```
 
-For the browser UI, open `examples/cuttle/web/index.html` with a static server.
-For serverless CRDT play, run a relay (`npm run relay`, on the configured port)
-and use:
+For the browser UI, open `examples/cuttle/web/index.html` with a static server;
+it uses the authoritative browser/server path. The local CLI and authoritative
+server/client modes are unaffected.
 
-```bash
-npm run cuttle:crdt:host
-npm run cuttle:crdt:client
-```
+The former private two-way CRDT mode is unavailable. Its npm scripts were
+removed, and direct execution of `examples/cuttle/crdt-client.ts` fails closed
+before Engine, relay, or E2E setup. `CRDT_SYNC_SCOPE.md` and the retained CRDT
+helpers document the disabled design for source-level review only.
 
-## Three integration modes
+## Supported integration modes
 
 The local CLI calls `CuttleGame.action(player, command)` after checking the
 valid-action list. The authoritative server binds `cuttle:*` actions to a
 `RoomAuthoritativeServer`, projects per-player state, and serializes room
-dispatches. The CRDT client writes a sanitized snapshot under `doc.cuttle` and
-uses `ConsensusCore` for sync. Those modes share rules but are not identical
-state backends.
-
-The CRDT mode encrypts private hands for their recipients, stores deck
-commitments, and uses `expectedTurnNumber` to reject stale actions. Opponents
-receive observations and counts, not another player's plaintext hand. Cuttle's
-encrypted mode deliberately has an honest dealer: commitments detect card
-substitution, but do not prove a fair shuffle or prevent a dealer from biasing
-the deal. Generic network E2E is not automatically enabled by the relay.
+dispatches. The browser client uses that authoritative path. These supported
+modes share rules but are not identical state backends.
 
 ## Variants and tests
 
 Classic is the two-player default. Standard changes several card effects;
-cutthroat adds three-player rules and Jokers. The encrypted CRDT scope is
-classic two-player only. Relevant checks are:
+cutthroat adds three-player rules and Jokers. Relevant checks for the retained
+CRDT helpers and Cuttle rules are:
 
 ```bash
 npm run test:cuttle:sync

@@ -5,6 +5,7 @@
  * Exposes HyperToken games as tools that Claude and other LLMs can use.
  */
 
+import { randomUUID } from 'node:crypto';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -26,10 +27,122 @@ interface GameSession {
   game: BlackjackMCPGame | CuttleMCPGame;
   engine: Engine;
   history: string[];
+  lastUsedAt: number;
 }
 
 const sessions: Map<string, GameSession> = new Map();
 let activeSessionId: string | null = null;
+let sessionEvictionTimer: ReturnType<typeof setInterval> | undefined;
+
+/**
+ * The MCP command is normally a single in-process stdio server. Keep a small
+ * bounded cache so switching between game types cannot retain an unbounded
+ * number of engines, while allowing an idle client to continue its game for
+ * a reasonable period of time.
+ */
+export const MCP_SESSION_CONFIG = Object.freeze({
+  maxSessions: 8,
+  idleTimeoutMs: 30 * 60 * 1000,
+  evictionIntervalMs: 60 * 1000,
+});
+
+type SessionCleanup = () => void | Promise<void>;
+
+function createSessionId(): string {
+  let sessionId: string;
+  do {
+    sessionId = `session-${randomUUID()}`;
+  } while (sessions.has(sessionId));
+  return sessionId;
+}
+
+function stopSessionEvictionTimer(): void {
+  if (sessionEvictionTimer !== undefined) {
+    clearInterval(sessionEvictionTimer);
+    sessionEvictionTimer = undefined;
+  }
+}
+
+function ensureSessionEvictionTimer(): void {
+  if (sessionEvictionTimer !== undefined) return;
+
+  sessionEvictionTimer = setInterval(() => {
+    evictIdleSessions();
+  }, MCP_SESSION_CONFIG.evictionIntervalMs);
+  // A housekeeping timer must not keep an otherwise idle stdio process alive.
+  sessionEvictionTimer.unref?.();
+}
+
+function disposeSession(session: GameSession): Promise<void> {
+  const pending: Promise<void>[] = [];
+  const gameWithCleanup = session.game as GameSession['game'] & { dispose?: SessionCleanup };
+
+  const cleanups: SessionCleanup[] = [];
+  if (typeof gameWithCleanup.dispose === 'function') {
+    cleanups.push(() => gameWithCleanup.dispose!());
+  }
+  if (typeof session.engine.shutdown === 'function') {
+    cleanups.push(() => session.engine.shutdown());
+  }
+
+  for (const cleanup of cleanups) {
+    try {
+      pending.push(Promise.resolve(cleanup()).catch(() => undefined));
+    } catch {
+      // Eviction must not make an MCP request or timer callback fail.
+    }
+  }
+
+  return Promise.all(pending).then(() => undefined);
+}
+
+function evictSession(sessionId: string): void {
+  const session = sessions.get(sessionId);
+  if (!session) return;
+
+  sessions.delete(sessionId);
+  if (activeSessionId === sessionId) activeSessionId = null;
+  void disposeSession(session);
+
+  if (sessions.size === 0) stopSessionEvictionTimer();
+}
+
+function evictIdleSessions(now = Date.now()): number {
+  let evicted = 0;
+  for (const [sessionId, session] of sessions) {
+    if (now - session.lastUsedAt >= MCP_SESSION_CONFIG.idleTimeoutMs) {
+      evictSession(sessionId);
+      evicted++;
+    }
+  }
+  return evicted;
+}
+
+function evictForCapacity(): void {
+  while (sessions.size >= MCP_SESSION_CONFIG.maxSessions) {
+    let oldestSessionId: string | undefined;
+    let oldestLastUsedAt = Number.POSITIVE_INFINITY;
+
+    for (const [sessionId, session] of sessions) {
+      if (session.lastUsedAt < oldestLastUsedAt) {
+        oldestSessionId = sessionId;
+        oldestLastUsedAt = session.lastUsedAt;
+      }
+    }
+
+    if (oldestSessionId === undefined) return;
+    evictSession(oldestSessionId);
+  }
+}
+
+function clearSessions(): Promise<void> {
+  const pending: Promise<void>[] = [];
+  for (const session of sessions.values()) pending.push(disposeSession(session));
+  sessions.clear();
+  activeSessionId = null;
+  stopSessionEvictionTimer();
+  return Promise.all(pending).then(() => undefined);
+}
 
 function parseArgs(args: string[]): boolean {
   for (const arg of args) {
@@ -78,15 +191,15 @@ EXAMPLE:
 }
 
 // === Helper Functions ===
-function getOrCreateSession(gameType: string): GameSession {
+export function getOrCreateSession(gameType: string): GameSession {
   if (activeSessionId && sessions.has(activeSessionId)) {
     const session = sessions.get(activeSessionId)!;
     if (session.type === gameType) {
+      session.lastUsedAt = Date.now();
       return session;
     }
   }
 
-  const sessionId = `session-${Date.now()}`;
   // MCP games dispatch TS-only actions (game:setState, space ops); route them
   // through the TS ActionRegistry path.
   const engine = new Engine();
@@ -103,18 +216,30 @@ function getOrCreateSession(gameType: string): GameSession {
       throw new Error(`Unknown game type: ${gameType}`);
   }
 
+  evictForCapacity();
+  const sessionId = createSessionId();
   const session: GameSession = {
     type: gameType,
     game,
     engine,
     history: [],
+    lastUsedAt: Date.now(),
   };
 
   sessions.set(sessionId, session);
   activeSessionId = sessionId;
+  ensureSessionEvictionTimer();
 
   return session;
 }
+
+// Kept intentionally narrow: this makes lifecycle behavior testable without
+// starting a live MCP stdio transport, without exposing protocol state.
+export const __mcpSessionTestHooks = Object.freeze({
+  clearSessions,
+  evictIdleSessions,
+  getSessionIds: (): string[] => [...sessions.keys()],
+});
 
 function formatGameState(session: GameSession): string {
   return session.game.describe();
@@ -334,6 +459,7 @@ Start a game by calling the appropriate new_game tool!`,
     }
 
     const session = sessions.get(activeSessionId)!;
+    session.lastUsedAt = Date.now();
 
     switch (uri) {
       case 'hypertoken://game/state':

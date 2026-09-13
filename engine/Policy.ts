@@ -36,6 +36,7 @@ export class Policy {
   enabled: boolean;
   _fired: boolean;
   _hits: number;
+  _inProgress: boolean;
 
   constructor(
     name: string, 
@@ -51,33 +52,45 @@ export class Policy {
     this.enabled = enabled;
     this._fired = false;
     this._hits = 0;
+    this._inProgress = false;
   }
 
   evaluate(engine: Engine): boolean {
     if (!this.enabled) return false;
+    // Conditions and effects can both synchronously re-enter evaluation.
+    // Keep the whole evaluation guarded, not just the effect invocation.
+    if (this._inProgress) return false;
     if (this.once && this._fired) return false;
 
-    let shouldFire = false;
+    this._inProgress = true;
     try {
-      shouldFire = !!this.condition(engine);
-    } catch (err) {
-      engine.emit("policy:error", { payload: { name: this.name, error: err } });
-      return false;
-    }
-
-    if (shouldFire) {
+      let shouldFire = false;
       try {
-        this.effect(engine);
-        this._hits++;
-        if (this.once) this._fired = true;
-        engine.emit("policy:triggered", { payload: { name: this.name, hits: this._hits } });
+        shouldFire = !!this.condition(engine);
       } catch (err) {
         engine.emit("policy:error", { payload: { name: this.name, error: err } });
+        return false;
       }
-      return true;
-    }
 
-    return false;
+      if (shouldFire) {
+        if (this.once) this._fired = true;
+        try {
+          this.effect(engine);
+          this._hits++;
+          engine.emit("policy:triggered", { payload: { name: this.name, hits: this._hits } });
+        } catch (err) {
+          // A once reservation protects the in-flight evaluation from reentry,
+          // but a failed effect may be retried by a later evaluation.
+          if (this.once) this._fired = false;
+          engine.emit("policy:error", { payload: { name: this.name, error: err } });
+        }
+        return true;
+      }
+
+      return false;
+    } finally {
+      this._inProgress = false;
+    }
   }
 
   reset(): this {

@@ -19,8 +19,34 @@ export { Space as Space } from "./Space.js";
 export { Source as Source } from "./Source.js";
 export { Chronicle as Chronicle } from "./Chronicle.js";
 export { ConsensusCore } from "./ConsensusCore.js";
+export {
+  DEFAULT_SYNC_LIMITS,
+} from "./ConsensusCore.js";
+export { createSyncPeerRef } from "./SyncTransport.js";
+export type {
+  SyncLimits,
+  ConsensusCoreOptions,
+  SyncViolation,
+  SyncViolationCode,
+} from "./ConsensusCore.js";
+export type {
+  SyncPeerRef,
+  SyncTransport,
+} from "./SyncTransport.js";
 export { Emitter } from "./events.js";
 export { mulberry32, shuffleArray } from "./random.js";
 export { parseTokenSetObject } from "./loaders/tokenSetLoader.js";
 export { loadTokenSetJSON } from "./loaders/tokenSetLoader.js";
 export { Engine } from "../engine/Engine.js";
+export {
+  CheckpointAttestationError,
+  CheckpointAttesterNotConfiguredError,
+  InvalidCheckpointAttestationRequestError,
+} from "../engine/CheckpointAttester.js";
+export type {
+  CheckpointKind,
+  CheckpointAttestationRequest,
+  CheckpointAttestationResult,
+  CheckpointAttester,
+  CheckpointAttestationErrorCode,
+} from "../engine/CheckpointAttester.js";

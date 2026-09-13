@@ -24,7 +24,13 @@
 import { Emitter } from "../core/events.js";
 import { Engine } from "../engine/Engine.js";
 import { MessageCodec, CodecConfig, jsonCodec } from "./MessageCodec.js";
+import type { SyncPeerRef, SyncTransport, SyncPeerListener, SyncFrameListener } from "../core/SyncTransport.js";
+import { createSyncPeerRef } from "../core/SyncTransport.js";
+import { decodeSyncEnvelope, encodeSyncEnvelope } from "./SyncWire.js";
 import * as Ws from "ws";
+
+const DEFAULT_MAX_RAW_MESSAGE_BYTES = 1024 * 1024;
+const MAX_PEER_ID_LENGTH = 128;
 
 // Message Types
 export interface NetworkMessage {
@@ -80,6 +86,12 @@ export interface PeerConnectionOptions {
   reconnect?: Partial<ReconnectConfig> | false;
   /** Maximum messages to buffer during reconnection (default: 100) */
   messageBufferSize?: number;
+  /** Obtain a fresh relay admission credential for each socket open. */
+  getAdmissionCredential?: () => Promise<unknown>;
+  /** Maximum raw inbound WebSocket message size (default: 1 MiB). */
+  maxRawMessageBytes?: number;
+  /** Compatibility alias for maxRawMessageBytes. */
+  maxMessageBytes?: number;
 }
 
 /**
@@ -94,9 +106,9 @@ export interface PeerConnectionOptions {
  * - 'net:error' - Connection error
  * - 'net:peer:connected' - A peer joined
  * - 'net:peer:disconnected' - A peer left
- * - 'net:message' - Received a message
+ * - 'net:message' - Received an application message (sync uses SyncTransport)
  */
-export class PeerConnection extends Emitter {
+export class PeerConnection extends Emitter implements SyncTransport {
   url: string;
   engine: Engine | null;
   socket: WebSocket | null;
@@ -116,6 +128,19 @@ export class PeerConnection extends Emitter {
   private intentionalClose: boolean = false;
   private messageBuffer: Array<Partial<NetworkMessage>> = [];
   private messageBufferSize: number;
+  private readonly getAdmissionCredential?: () => Promise<unknown>;
+  private readonly maxRawMessageBytes: number;
+  private socketGeneration = 0;
+  private welcomeGeneration: number | null = null;
+  private admissionPendingSocket: WebSocket | null = null;
+  private admissionCredentialSentSocket: WebSocket | null = null;
+  private admissionWasReconnecting = false;
+  private admissionQueuedMessages: NetworkMessage[] = [];
+  private readonly syncPeers = new Map<string, SyncPeerRef>();
+  private readonly syncPeerIds = new Map<SyncPeerRef, string>();
+  private readonly syncOpenListeners = new Set<SyncPeerListener>();
+  private readonly syncCloseListeners = new Set<SyncPeerListener>();
+  private readonly syncFrameListeners = new Set<SyncFrameListener>();
 
   constructor(
     url: string,
@@ -147,6 +172,11 @@ export class PeerConnection extends Emitter {
     }
 
     this.messageBufferSize = options.messageBufferSize ?? 100;
+    this.getAdmissionCredential = options.getAdmissionCredential;
+    const maxRawMessageBytes = options.maxRawMessageBytes ?? options.maxMessageBytes;
+    this.maxRawMessageBytes = Number.isFinite(maxRawMessageBytes)
+      ? Math.max(1, Math.floor(maxRawMessageBytes as number))
+      : DEFAULT_MAX_RAW_MESSAGE_BYTES;
   }
 
   /**
@@ -157,6 +187,11 @@ export class PeerConnection extends Emitter {
   }
 
   connect(): void {
+    if (
+      this.connectionState === ConnectionState.Connecting ||
+      this.connectionState === ConnectionState.Connected ||
+      (this.socket && (this.socket.readyState === 0 || this.socket.readyState === 1))
+    ) return;
     this.intentionalClose = false;
     this._connect();
   }
@@ -175,32 +210,35 @@ export class PeerConnection extends Emitter {
     // Check for Node's 'ws' constructor (Ws.WebSocket) first, otherwise fall back to browser global
     const WS = typeof Ws.WebSocket !== "undefined" ? Ws.WebSocket : (global as any).WebSocket;
 
+    let socket: WebSocket;
     try {
-      this.socket = new WS(this.url);
+      socket = new WS(this.url);
     } catch (err) {
       console.error("[PeerConnection] Failed to create WebSocket:", err);
       this._scheduleReconnect();
       return;
     }
 
-    if (!this.socket) return;
+    this.socket = socket;
+    const generation = ++this.socketGeneration;
+    this.welcomeGeneration = null;
 
     // Set binary type for ArrayBuffer handling
-    if (this.binaryMode && this.socket.binaryType !== undefined) {
-      this.socket.binaryType = "arraybuffer";
+    if (this.binaryMode && socket.binaryType !== undefined) {
+      socket.binaryType = "arraybuffer";
     }
 
     // Use standard 'on' pattern if available (Node/ws), fall back to addEventListener (Browser)
-    if (typeof (this.socket as any).on === "function") {
-      (this.socket as any).on("open", () => this._onOpen());
-      (this.socket as any).on("message", (data: any) => this._handleMessageData(data));
-      (this.socket as any).on("close", (code: number, reason: string) => this._onClose(code, reason));
-      (this.socket as any).on("error", (err: any) => this._onError(err));
+    if (typeof (socket as any).on === "function") {
+      (socket as any).on("open", () => this._onOpen(socket, generation));
+      (socket as any).on("message", (data: any) => this._handleMessageData(data, socket, generation));
+      (socket as any).on("close", (code: number, reason: string) => this._onClose(socket, generation, code, reason));
+      (socket as any).on("error", (err: any) => this._onError(socket, generation, err));
     } else {
-      this.socket.addEventListener("open", () => this._onOpen());
-      this.socket.addEventListener("message", (ev: any) => this._handleMessageEvent(ev));
-      this.socket.addEventListener("close", (ev: CloseEvent) => this._onClose(ev.code, ev.reason));
-      this.socket.addEventListener("error", (err: any) => this._onError(err));
+      socket.addEventListener("open", () => this._onOpen(socket, generation));
+      socket.addEventListener("message", (ev: any) => this._handleMessageEvent(ev, socket, generation));
+      socket.addEventListener("close", (ev: CloseEvent) => this._onClose(socket, generation, ev.code, ev.reason));
+      socket.addEventListener("error", (err: any) => this._onError(socket, generation, err));
     }
   }
 
@@ -210,9 +248,16 @@ export class PeerConnection extends Emitter {
   disconnect(): void {
     this.intentionalClose = true;
     this._cancelReconnect();
-    if (this.socket) {
-      this.socket.close(1000, "Client disconnect");
-    }
+    this.admissionPendingSocket = null;
+    this.admissionCredentialSentSocket = null;
+    this.admissionWasReconnecting = false;
+    this.admissionQueuedMessages = [];
+    const socket = this.socket;
+    this.socket = null;
+    this.connected = false;
+    this._closeAllSyncPeers();
+    this.peers.clear();
+    if (socket) socket.close(1000, "Client disconnect");
     this.connectionState = ConnectionState.Disconnected;
   }
 
@@ -220,23 +265,60 @@ export class PeerConnection extends Emitter {
     this._send({ type: "p2p", targetPeerId, payload });
   }
 
+  onSyncPeerOpen(listener: SyncPeerListener): () => void {
+    this.syncOpenListeners.add(listener);
+    return () => this.syncOpenListeners.delete(listener);
+  }
+
+  onSyncPeerClose(listener: SyncPeerListener): () => void {
+    this.syncCloseListeners.add(listener);
+    return () => this.syncCloseListeners.delete(listener);
+  }
+
+  onSyncFrame(listener: SyncFrameListener): () => void {
+    this.syncFrameListeners.add(listener);
+    return () => this.syncFrameListeners.delete(listener);
+  }
+
+  sendSync(peer: SyncPeerRef, frame: Uint8Array): boolean {
+    const peerId = this.syncPeerIds.get(peer);
+    if (!peerId) return false;
+    const payload = encodeSyncEnvelope(frame, this.codec);
+    return this._send({ type: "p2p", targetPeerId: peerId, payload }, false);
+  }
+
+  /** Used by HybridPeerManager to encode the same wire format on WebRTC. */
+  getSyncCodec(): MessageCodec {
+    return this.codec;
+  }
+
+  getSyncPeerRef(peerId: string): SyncPeerRef | undefined {
+    return this.syncPeers.get(peerId);
+  }
+
   broadcast(type: string, payload: any = {}): void {
     this._send({ type, payload });
   }
 
-  private _send(msg: Partial<NetworkMessage>): void {
+  private _send(msg: Partial<NetworkMessage>, buffer = true): boolean {
     // Buffer messages during reconnection
-    if (this.connectionState === ConnectionState.Reconnecting) {
+    if (buffer && this.connectionState === ConnectionState.Reconnecting) {
       if (this.messageBuffer.length < this.messageBufferSize) {
         this.messageBuffer.push(msg);
       }
-      return;
+      return false;
     }
 
-    if (!this.socket || this.socket.readyState !== 1) return;
+    if (!this.socket || this.socket.readyState !== 1) return false;
+    if (this.admissionPendingSocket === this.socket) return false;
 
-    const encoded = this.codec.encode(msg);
-    this.socket.send(encoded);
+    try {
+      const encoded = this.codec.encode(msg);
+      this.socket.send(encoded);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -251,8 +333,37 @@ export class PeerConnection extends Emitter {
 
   // --- Event Handlers ---
 
-  private _onOpen() {
+  private _onOpen(socket: WebSocket, generation: number): void {
+    if (!this._isCurrentSocket(socket, generation)) return;
+    void this._completeOpen(socket, generation);
+  }
+
+  private async _completeOpen(socket: WebSocket, generation: number): Promise<void> {
+    if (!this._isCurrentSocket(socket, generation)) return;
     const wasReconnecting = this.connectionState === ConnectionState.Reconnecting;
+
+    if (this.getAdmissionCredential) {
+      this.admissionPendingSocket = socket;
+      this.admissionWasReconnecting = wasReconnecting;
+      try {
+        const credential = await this.getAdmissionCredential();
+        if (!this._isCurrentSocket(socket, generation) || socket.readyState !== 1) return;
+        socket.send(this.codec.encode({ type: "admission", credential }));
+      } catch {
+        if (this._isCurrentSocket(socket, generation)) this._failAdmission(socket);
+        return;
+      }
+      if (this.admissionPendingSocket !== socket || !this._isCurrentSocket(socket, generation)) return;
+      this.admissionCredentialSentSocket = socket;
+
+      // A providerless legacy relay sends welcome immediately on open. If it
+      // arrived while the credential callback was pending, welcome is the
+      // release signal now that the admission frame has been sent.
+      if (this.admissionQueuedMessages.some(message => message.type === "welcome")) {
+        this._releaseAdmission();
+      }
+      return;
+    }
 
     this.connected = true;
     this.connectionState = ConnectionState.Connected;
@@ -269,7 +380,30 @@ export class PeerConnection extends Emitter {
     this.reconnectAttempts = 0;
   }
 
-  private _onClose(code?: number, reason?: string) {
+  private _failAdmission(socket: WebSocket): void {
+    if (this.admissionPendingSocket !== socket) return;
+    this.admissionPendingSocket = null;
+    this.admissionCredentialSentSocket = null;
+    this.admissionWasReconnecting = false;
+    this.admissionQueuedMessages = [];
+    this.intentionalClose = true;
+    this.emit("net:error", { payload: { error: new Error("Admission failed") } });
+    try {
+      socket.close(1008);
+    } catch {
+      // Ignore errors when closing
+    }
+  }
+
+  private _onClose(socket: WebSocket, generation: number, code?: number, reason?: string) {
+    if (!this._isCurrentSocket(socket, generation)) return;
+    const closedSocket = socket;
+    if (closedSocket && this.admissionPendingSocket === closedSocket) {
+      this.admissionPendingSocket = null;
+      this.admissionCredentialSentSocket = null;
+      this.admissionWasReconnecting = false;
+      this.admissionQueuedMessages = [];
+    }
     this.connected = false;
     this.socket = null;
 
@@ -278,6 +412,7 @@ export class PeerConnection extends Emitter {
 
     if (this.intentionalClose || isNormalClosure) {
       // Intentional disconnect - clear state and don't reconnect
+      this._closeAllSyncPeers();
       this.peers.clear();
       this.connectionState = ConnectionState.Disconnected;
       this.emit("net:disconnected", { code, reason, intentional: true });
@@ -285,13 +420,16 @@ export class PeerConnection extends Emitter {
     }
 
     // Unexpected disconnect - try to reconnect
+    this._closeAllSyncPeers();
+    this.peers.clear();
     this.connectionState = ConnectionState.Reconnecting;
     this.emit("net:disconnected", { code, reason, intentional: false });
 
     this._scheduleReconnect();
   }
 
-  private _onError(err: any) {
+  private _onError(socket: WebSocket, generation: number, err: any) {
+    if (!this._isCurrentSocket(socket, generation)) return;
     this.emit("net:error", { payload: { error: err } });
 
     // If not connected, the close handler will trigger reconnection
@@ -357,63 +495,148 @@ export class PeerConnection extends Emitter {
   }
 
   // Browser-style event wrapper
-  private _handleMessageEvent(ev: any) {
-    this._handleMessageData(ev.data);
+  private _handleMessageEvent(ev: any, socket: WebSocket, generation: number) {
+    this._handleMessageData(ev.data, socket, generation);
   }
 
   // Core logic handling raw data string/buffer
-  private _handleMessageData(data: any) {
+  private _handleMessageData(data: any, socket: WebSocket, generation: number) {
+    if (!this._isCurrentSocket(socket, generation)) return;
+    if (this._rawByteLength(data) > this.maxRawMessageBytes) return;
     try {
       // Decode using codec (handles both binary and JSON)
       const msg = this.codec.decode(data) as NetworkMessage;
 
-      switch (msg.type) {
-        case "welcome":
-          this.peerId = (msg as any).peerId;
-          this.emit("net:ready", { peerId: this.peerId });
-          break;
-
-        case "peer:joined":
-          if ((msg as any).peerId !== this.peerId) {
-            this.peers.add((msg as any).peerId);
-            this.emit("net:peer:connected", { peerId: (msg as any).peerId });
-          }
-          break;
-
-        case "peer:left":
-          this.peers.delete((msg as any).peerId);
-          this.emit("net:peer:disconnected", { peerId: (msg as any).peerId });
-          break;
-
-        case "p2p":
-          if (this._isApplicationRecord(msg.payload)) {
-            this._emitApplicationMessage({
-              ...msg.payload,
-              fromPeerId: msg.fromPeerId,
-            });
-          }
-          break;
-
-        case "error":
-          this.emit("net:error", msg);
-          break;
-
-        default:
-          if (this._isApplicationRecord(msg)) {
-            this._emitApplicationMessage({
-              ...msg,
-              fromPeerId: msg.fromPeerId,
-            });
-          }
-          break;
+      if (this.admissionPendingSocket === socket && this.socket === socket) {
+        this.admissionQueuedMessages.push(msg);
+        if (
+          this.admissionCredentialSentSocket === socket &&
+          msg?.type === "welcome"
+        ) {
+          this._releaseAdmission();
+        }
+        return;
       }
+
+      this._handleDecodedMessage(msg);
     } catch (err) {
       console.error("Network parse error", err);
     }
   }
 
+  private _releaseAdmission(): void {
+    const socket = this.admissionPendingSocket;
+    if (!socket || this.admissionCredentialSentSocket !== socket || this.socket !== socket) return;
+
+    const wasReconnecting = this.admissionWasReconnecting;
+    const queuedMessages = this.admissionQueuedMessages.splice(0);
+    this.admissionPendingSocket = null;
+    this.admissionCredentialSentSocket = null;
+
+    this.connected = true;
+    this.connectionState = ConnectionState.Connected;
+    if (wasReconnecting) {
+      console.log(`[PeerConnection] Reconnected after ${this.reconnectAttempts} attempts`);
+      this.emit("net:reconnected", { attempts: this.reconnectAttempts });
+      this._flushMessageBuffer();
+    } else {
+      this.emit("net:connected");
+    }
+    this.reconnectAttempts = 0;
+
+    for (const message of queuedMessages) {
+      this._handleDecodedMessage(message);
+    }
+  }
+
+  private _handleDecodedMessage(msg: NetworkMessage): void {
+    switch (msg.type) {
+      case "welcome":
+        if (this.welcomeGeneration === this.socketGeneration) return;
+        if (this._hasFromPeerId(msg) || !this._isValidPeerId((msg as any).peerId)) return;
+        this.welcomeGeneration = this.socketGeneration;
+        this.peerId = (msg as any).peerId;
+        this.emit("net:ready", { peerId: this.peerId });
+        break;
+
+      case "peer:joined":
+        if (this._hasFromPeerId(msg)) return;
+        if ((msg as any).peerId !== this.peerId) {
+          const peerId = (msg as any).peerId as string;
+          if (!this._isValidPeerId(peerId)) return;
+          this.peers.add(peerId);
+          if (!this.syncPeers.has(peerId)) {
+            const peer = createSyncPeerRef();
+            this.syncPeers.set(peerId, peer);
+            this.syncPeerIds.set(peer, peerId);
+            for (const listener of this.syncOpenListeners) listener(peer);
+          }
+          this.emit("net:peer:connected", { peerId });
+        }
+        break;
+
+      case "peer:left":
+        {
+          if (this._hasFromPeerId(msg)) return;
+          const peerId = (msg as any).peerId as string;
+          if (!this._isValidPeerId(peerId) || (!this.peers.has(peerId) && !this.syncPeers.has(peerId))) return;
+          this.peers.delete(peerId);
+          this._closeSyncPeer(peerId);
+          this.emit("net:peer:disconnected", { peerId });
+        }
+        break;
+
+      case "p2p":
+        if (this._isSyncCandidate(msg.payload)) {
+          const peer = typeof msg.fromPeerId === "string" ? this.syncPeers.get(msg.fromPeerId) : undefined;
+          const frame = decodeSyncEnvelope(msg.payload);
+          if (peer && frame) {
+            for (const listener of this.syncFrameListeners) listener(peer, frame);
+          }
+          return;
+        }
+        if (this._isApplicationRecord(msg.payload)) {
+          this._emitApplicationMessage({
+            ...msg.payload,
+            fromPeerId: msg.fromPeerId,
+          });
+        }
+        break;
+
+      case "error":
+        this.emit("net:error", msg);
+        break;
+
+      default:
+        if (this._isApplicationRecord(msg)) {
+          this._emitApplicationMessage({
+            ...msg,
+            fromPeerId: msg.fromPeerId,
+          });
+        }
+        break;
+    }
+  }
+
   private _isApplicationRecord(value: unknown): value is Record<string, any> {
     return typeof value === "object" && value !== null && !Array.isArray(value);
+  }
+
+  private _isSyncCandidate(value: unknown): boolean {
+    if (!this._isApplicationRecord(value)) return false;
+    return value.version === 1 || value.kind === "sync";
+  }
+
+  private _closeSyncPeer(peerId: string): void {
+    const peer = this.syncPeers.get(peerId);
+    if (!peer) return;
+    this.syncPeers.delete(peerId);
+    this.syncPeerIds.delete(peer);
+    for (const listener of this.syncCloseListeners) listener(peer);
+  }
+
+  private _closeAllSyncPeers(): void {
+    for (const peerId of this.syncPeers.keys()) this._closeSyncPeer(peerId);
   }
 
   private _emitApplicationMessage(message: Record<string, any>): void {
@@ -424,5 +647,28 @@ export class PeerConnection extends Emitter {
       payload: message,
       ts: Date.now(),
     });
+  }
+
+  private _isCurrentSocket(socket: WebSocket, generation: number): boolean {
+    return this.socket === socket && this.socketGeneration === generation;
+  }
+
+  private _isValidPeerId(peerId: unknown): peerId is string {
+    return typeof peerId === "string" && peerId.length > 0 && peerId.length <= MAX_PEER_ID_LENGTH &&
+      /^[A-Za-z0-9._:-]+$/.test(peerId);
+  }
+
+  private _hasFromPeerId(message: NetworkMessage): boolean {
+    return Object.prototype.hasOwnProperty.call(message, "fromPeerId");
+  }
+
+  private _rawByteLength(data: any): number {
+    if (typeof data === "string") return new TextEncoder().encode(data).byteLength;
+    if (data instanceof ArrayBuffer) return data.byteLength;
+    if (ArrayBuffer.isView(data)) return data.byteLength;
+    if (Array.isArray(data)) {
+      return data.reduce((size, part) => size + this._rawByteLength(part), 0);
+    }
+    return Number.POSITIVE_INFINITY;
   }
 }

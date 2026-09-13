@@ -1,19 +1,10 @@
 #!/usr/bin/env node
 /**
- * Cuttle CRDT Client — Serverless multiplayer with encrypted hands
+ * Cuttle CRDT Client — retired private multiplayer implementation
  *
- * Uses Engine + ConsensusCore for CRDT sync (no authoritative server).
- * Uses E2EEncryption for hidden hand information.
- *
- * Usage:
- *   node --loader ../../test/ts-esm-loader.js crdt-client.js [relay-url] [--host]
- *
- * Examples:
- *   # Terminal 1 (host):
- *   node --loader ../../test/ts-esm-loader.js crdt-client.js ws://localhost:9091 --host
- *
- *   # Terminal 2 (client):
- *   node --loader ../../test/ts-esm-loader.js crdt-client.js ws://localhost:9091
+ * This retained implementation is not an available entry point. Direct
+ * execution fails closed before creating an Engine, connecting to a relay, or
+ * creating an E2E session.
  */
 
 import readline from "readline";
@@ -27,6 +18,12 @@ import {
   loadCuttleStateFromChronicle,
   setCuttleGameplayReady,
 } from "./crdt-actions.js";
+
+// Private two-way Cuttle CRDT multiplayer is intentionally unavailable. Keep
+// the implementation below for security review, but do not allow it to
+// initialize any runtime components or provide compatibility behavior.
+console.error("Cuttle private multiplayer is unavailable.");
+process.exit(1);
 
 // Parse args
 const args = process.argv.slice(2);

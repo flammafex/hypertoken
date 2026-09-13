@@ -47,6 +47,32 @@ await test("parseTokenSetObject normalizes token sets", () => {
     "token suit should normalize into group");
 });
 
+await test("parseTokenSetObject rejects duplicate explicit token IDs", () => {
+  let message = "";
+  try {
+    parseTokenSetObject({ tokens: [{ id: "duplicate" }, { id: "duplicate" }] });
+  } catch (error) {
+    message = error instanceof Error ? error.message : String(error);
+  }
+  assert(message === "Duplicate token ID: duplicate", "duplicate explicit IDs should fail clearly");
+});
+
+await test("parseTokenSetObject generates deterministic IDs for missing IDs", () => {
+  const input = {
+    kind: "Card",
+    tokens: [
+      { group: "Spades", label: "Ace" },
+      { group: "Spades", label: "Ace" },
+      { group: "Hearts", label: "King" },
+    ],
+  };
+  const first = parseTokenSetObject(input).tokens.map(token => token.id);
+  const second = parseTokenSetObject(input).tokens.map(token => token.id);
+  assert(first.join(",") === "card-spades-ace,card-spades-ace-2,card-hearts-king",
+    `missing IDs should use stable slugs, got ${first.join(",")}`);
+  assert(first.join(",") === second.join(","), "generated IDs should be deterministic");
+});
+
 await test("loadTokenSetJSON uses the supplied fetch implementation", async () => {
   let requested = "";
   const parsed = await loadTokenSetJSON("https://example.test/set.json", async url => {

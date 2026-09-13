@@ -34,6 +34,11 @@ export class GameLoop extends Emitter {
     activeAgentIndex: -1,
     phase: "setup",
   };
+  private _notificationQueue: Array<{
+    previous: Partial<IGameLoopState>;
+    next: IGameLoopState;
+  }> = [];
+  private _notifying = false;
 
   constructor(engine: Engine, { maxTurns = 100, delay = 0 } = {}) {
     super();
@@ -76,23 +81,66 @@ export class GameLoop extends Emitter {
     const current = this.engine.session.state.gameLoop;
     if (!current) return;
 
+    const previous = this._lastState;
+    const next = { ...current } as IGameLoopState;
+    // Reserve the transition before notifying listeners. A listener may
+    // synchronously dispatch another loop action, which re-enters this method;
+    // that nested evaluation is queued behind the current notification batch.
+    this._lastState = next;
+
+    if (next.turn === previous.turn &&
+        next.running === previous.running &&
+        next.activeAgentIndex === previous.activeAgentIndex &&
+        next.phase === previous.phase) {
+      return;
+    }
+
+    this._notificationQueue.push({ previous, next });
+    this._drainNotifications();
+  }
+
+  private _drainNotifications() {
+    if (this._notifying) return;
+
+    this._notifying = true;
+    try {
+      while (this._notificationQueue.length > 0) {
+        const transition = this._notificationQueue.shift()!;
+        this._notifyTransition(transition.previous, transition.next);
+      }
+    } finally {
+      this._notifying = false;
+    }
+  }
+
+  private _notifyTransition(previous: Partial<IGameLoopState>, next: IGameLoopState) {
+    const current = next;
+
     // 1. Detect Stop
-    if (this._lastState.running && !current.running) {
+    if (previous.running && !next.running) {
       this.emit("loop:stop", {
-        payload: { reason: "state_change", phase: current.phase, turn: current.turn }
+        payload: { reason: "state_change", phase: next.phase, turn: next.turn }
       });
+      // A stop listener may have queued a newer state. Do not emit the old
+      // transition's turn notification after that newer state is observed.
+      if (this._notificationQueue.length > 0) return;
     }
 
     // 2. Detect Start
-    if (!this._lastState.running && current.running) {
-      this.emit("loop:start", { payload: { turn: current.turn } });
+    if (!previous.running && next.running) {
+      this.emit("loop:start", { payload: { turn: next.turn } });
+      // A start listener may synchronously dispatch and queue a newer state.
+      // Its turn notification must supersede this stale outer transition.
+      if (this._notificationQueue.length > 0) return;
     }
 
     // 3. Detect Turn/Agent Change
-    if (current.turn !== this._lastState.turn ||
-        current.activeAgentIndex !== this._lastState.activeAgentIndex) {
+    if (next.turn !== previous.turn ||
+        next.activeAgentIndex !== previous.activeAgentIndex) {
 
-       const agent = this.activeAgent;
+       const agent = next.activeAgentIndex >= 0 && next.activeAgentIndex < this.engine._agents.length
+         ? this.engine._agents[next.activeAgentIndex]
+         : null;
        this.emit("turn:changed", {
         payload: {
           turn: current.turn,
@@ -101,8 +149,6 @@ export class GameLoop extends Emitter {
       });
     }
 
-    // Update cache
-    this._lastState = { ...current };
   }
 
   // --- CONTROLS ---

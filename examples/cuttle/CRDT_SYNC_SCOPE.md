@@ -1,14 +1,25 @@
-# Cuttle CRDT Sync — Scope & Threat Model
+# Cuttle CRDT Sync — Retired Scope & Threat Model
 
-## Goal
+> **Status: unavailable.** The private two-way Cuttle CRDT path is disabled and
+> is not a supported or runnable multiplayer mode. The former `cuttle:crdt:host`
+> and `cuttle:crdt:client` npm entry points have been removed, and direct
+> execution of `crdt-client.ts` fails closed before Engine, relay, or E2E setup.
+> The implementation and this document are retained as non-operational source
+> and threat-model history; they do not provide compatibility behavior.
 
-Wire Cuttle to use real Engine + Chronicle + ConsensusCore CRDT sync, with
-encrypted hands so hidden information is preserved in a serverless model.
+Supported Cuttle modes are unaffected: `npm run cuttle` is the local mode,
+`cuttle:server`/`cuttle:client` use the authoritative room server, and the
+browser UI uses the authoritative browser/server path.
 
-This is the flagship demo proving the engine's core thesis: serverless
-multiplayer with CRDT state convergence, no central server deciding state.
+## Historical goal
 
-## In scope
+The retired design wired Cuttle to Engine + Chronicle + ConsensusCore CRDT sync,
+with encrypted hands intended to preserve hidden information in a serverless
+model.
+
+It is no longer an executable demo or an available multiplayer service.
+
+## Historical design scope (not operational)
 
 - **Classic 2-player Cuttle only.** No teams, no cutthroat variant.
 - **Trusted dealer.** Host shuffles and deals. No mental poker protocol.
@@ -58,7 +69,7 @@ multiplayer with CRDT state convergence, no central server deciding state.
 | Stale action from disconnected peer | `expectedTurnNumber` guard rejects stale actions | Concurrent edge cases may need manual resolution |
 | Key exchange MITM | E2EEncryption uses ECDH via relay signaling | Relay could MITM (future: signed keys) |
 
-## Architecture
+## Historical architecture (disabled)
 
 ```
 ┌─────────────────────────────────────────────────────────┐
@@ -139,7 +150,7 @@ EncryptedCardRef = {
 }
 ```
 
-### Action flow
+### Historical action flow
 
 1. Player dispatches: `engine.dispatch("cuttle:action", { action, player, expectedTurnNumber })`
 2. Action handler validates (using CuttleGame rules)
@@ -150,7 +161,7 @@ EncryptedCardRef = {
 7. Peer receives, Chronicle merges, emits `state:changed`
 8. Peer's client decrypts own hand, renders public state
 
-### Key exchange flow
+### Historical key exchange flow
 
 1. Both players `engine.connect("ws://relay:3000")`
 2. Each calls `E2EEncryption.initialize(peerId)` — generates ECDH key pair

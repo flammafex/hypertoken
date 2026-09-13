@@ -1,11 +1,10 @@
 # Peer sync
 
-`ConsensusCore` connects a Chronicle to an `INetworkConnection`. On a local
-state change it calls `generateSyncMessage()` and sends a base64-encoded
-Automerge sync message to peers. A received `sync` message is validated,
-passed to `receiveSyncMessage()`, and may produce an acknowledgement. The
-Chronicles converge through Automerge semantics; the transport does not
-interpret game rules.
+`ConsensusCore` connects a Chronicle to the core-owned `SyncTransport` port.
+On a local state change it calls `generateSyncMessage()` and sends raw
+Automerge bytes. The transport owns the versioned V1 wire envelope and
+normalizes its payload to `Uint8Array`; the core never parses JSON, base64,
+MessagePack, or sender IDs.
 
 The relay-assisted path is therefore not server-authoritative:
 
@@ -13,10 +12,10 @@ The relay-assisted path is therefore not server-authoritative:
 Engine → Chronicle → ConsensusCore → transport → peer Chronicle
 ```
 
-Messages are sent to peers other than the source of a change to avoid an echo
-loop. `net:message` exposes application messages; sync-message validation is
-owned by `ConsensusCore`, and handlers must use the transport-assigned
-`fromPeerId`, not an application-supplied sender field.
+Every active peer is scheduled for valid local or inbound changes. Sync state
+is keyed by the exact opaque peer reference, is removed on close, and a
+reconnect receives a fresh reference. `net:message` remains an application
+message event only; it is not a sync path.
 
 Relay peer IDs are connection-scoped identifiers. They can change after a
 reconnect and are not durable authenticated identities. Establish a separate

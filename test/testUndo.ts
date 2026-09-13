@@ -135,6 +135,47 @@ async function runTests(): Promise<void> {
     assert(engine.space.zones.length === 52, "state must be unchanged when last action is non-reversible");
   });
 
+  await runTest("undo never crosses an irreversible action in the selected checkpoint range", async () => {
+    const engine = new Engine();
+    await dispatchZones(engine, 51);
+    await engine.dispatch("space:createZone", { name: "irreversible" }, { reversible: false });
+    await engine.dispatch("space:createZone", { name: "after-irreversible" });
+
+    const result = engine.undo();
+    assert(result === null, "undo must reject a range containing an irreversible action");
+    assert(engine.space.zones.length === 53, "state must be unchanged when the range is rejected");
+    assert(engine.history.length === 53, "history must be unchanged when the range is rejected");
+  });
+
+  await runTest("network attachment invalidates checkpoints and rejects undo", async () => {
+    const engine = new Engine();
+    await dispatchZones(engine, 51);
+    assert((engine.historyManager as any)._checkpoints.length === 1, "checkpoint should exist before attachment");
+
+    // Keep this regression transport-free while exercising Engine.connect's
+    // attachment barrier and both network/sync getters.
+    const manager = engine.net as any;
+    const originalConnect = manager.connect;
+    manager.connect = () => {
+      manager._network = { disconnect() {} };
+      manager._sync = { close() {} };
+    };
+    try {
+      engine.connect("ws://checkpoint-barrier.invalid");
+      assert((engine.historyManager as any)._checkpoints.length === 0, "attachment must invalidate checkpoints");
+      let rejected = false;
+      try {
+        engine.undo();
+      } catch (err) {
+        rejected = err instanceof Error && /network or sync is attached/.test(err.message);
+      }
+      assert(rejected, "undo must reject while network or sync is attached");
+    } finally {
+      manager.connect = originalConnect;
+      engine.disconnect();
+    }
+  });
+
   if (failed > 0) {
     console.error(`\n❌ ${failed} test(s) failed, ${passed} passed`);
     process.exit(1);

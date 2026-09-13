@@ -39,6 +39,36 @@ import { RateLimiter, RateLimitConfig } from "./RateLimiter.js";
 import { MessageCodec, CodecConfig, jsonCodec } from "./MessageCodec.js";
 import { WebSocketServer, WebSocket } from "ws";
 
+export const DEFAULT_MAX_RAW_MESSAGE_BYTES = 1024 * 1024;
+export const DEFAULT_MAX_ADMISSION_CREDENTIAL_BYTES = 64 * 1024;
+
+export interface RelayAdmissionContext {
+  operation: "connect";
+  connectionId: string;
+  remoteAddress?: string;
+}
+
+export interface RelayAdmissionDecision {
+  allowed: boolean;
+  reason?: string;
+}
+
+export interface RelayAdmissionProvider {
+  authorize(credential: unknown, context: RelayAdmissionContext): Promise<RelayAdmissionDecision>;
+}
+
+interface PendingAdmission {
+  connectionId: string;
+  remoteAddress?: string;
+  processing: boolean;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+function boundedOption(value: number | undefined, fallback: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return fallback;
+  return Math.min(max, Math.max(min, Math.floor(value as number)));
+}
+
 export interface UniversalRelayServerOptions {
   /** Listening port (default: 3000) */
   port?: number;
@@ -52,6 +82,20 @@ export interface UniversalRelayServerOptions {
    *  rooms and broadcasts are scoped to the room. Non-room peers broadcast to
    *  other non-room peers only (backward compatible). */
   rooms?: boolean;
+  /** Optional asynchronous admission policy for new WebSocket connections. */
+  admissionProvider?: RelayAdmissionProvider;
+  /** Maximum time allowed for admission (default: 5000ms). */
+  admissionTimeoutMs?: number;
+  /** Maximum raw size of the first admission frame (default: 16KiB). */
+  maxAdmissionFrameBytes?: number;
+  /** Maximum raw size of any inbound WebSocket message (default: 1 MiB). */
+  maxRawMessageBytes?: number;
+  /** Compatibility alias for maxRawMessageBytes. */
+  maxMessageBytes?: number;
+  /** Maximum decoded/inflated codec message size (default: 4 MiB). */
+  maxDecodedMessageBytes?: number;
+  /** Maximum decoded admission credential size (default: 64 KiB). */
+  maxAdmissionCredentialBytes?: number;
 }
 
 export interface ClientInfo {
@@ -80,8 +124,16 @@ export class UniversalRelayServer extends Emitter {
   private wss: WebSocketServer | null = null;
   private clients: Map<WebSocket, ClientInfo> = new Map();
   private rateLimiter: RateLimiter | null = null;
+  private readonly clientRateLimitKeys: Map<WebSocket, string> = new Map();
   private startTime: number = Date.now();
   private codec: MessageCodec;
+  private readonly admissionProvider?: RelayAdmissionProvider;
+  private readonly admissionTimeoutMs: number;
+  private readonly maxAdmissionFrameBytes: number;
+  private readonly maxRawMessageBytes: number;
+  private readonly maxAdmissionCredentialBytes: number;
+  private readonly pendingAdmissions: Map<WebSocket, PendingAdmission> = new Map();
+  private admissionSequence = 0;
 
   /** Room multiplexing: roomCode → set of client WebSockets */
   private rooms: Map<string, Set<WebSocket>> = new Map();
@@ -99,14 +151,36 @@ export class UniversalRelayServer extends Emitter {
     this.port = options.port ?? 3000;
     this.verbose = options.verbose ?? false;
     this.roomsEnabled = options.rooms ?? true;
+    this.admissionProvider = options.admissionProvider;
+    this.admissionTimeoutMs = boundedOption(options.admissionTimeoutMs, 5000, 1, 60000);
+    this.maxAdmissionFrameBytes = boundedOption(options.maxAdmissionFrameBytes, 16 * 1024, 1, 1024 * 1024);
+    this.maxRawMessageBytes = boundedOption(
+      options.maxRawMessageBytes ?? options.maxMessageBytes,
+      DEFAULT_MAX_RAW_MESSAGE_BYTES,
+      1,
+      64 * 1024 * 1024,
+    );
+    this.maxAdmissionCredentialBytes = boundedOption(
+      options.maxAdmissionCredentialBytes,
+      DEFAULT_MAX_ADMISSION_CREDENTIAL_BYTES,
+      1,
+      DEFAULT_MAX_RAW_MESSAGE_BYTES,
+    );
 
     // Setup codec (default to JSON for backward compatibility)
     if (options.codec instanceof MessageCodec) {
       this.codec = options.codec;
     } else if (options.codec) {
-      this.codec = new MessageCodec(options.codec);
+      this.codec = new MessageCodec({
+        ...options.codec,
+        ...(options.maxDecodedMessageBytes !== undefined
+          ? { maxDecodedBytes: options.maxDecodedMessageBytes }
+          : {}),
+      });
     } else {
-      this.codec = jsonCodec;
+      this.codec = options.maxDecodedMessageBytes === undefined
+        ? jsonCodec
+        : new MessageCodec({ format: "json", maxDecodedBytes: options.maxDecodedMessageBytes });
     }
 
     // Initialize rate limiter unless explicitly disabled
@@ -125,7 +199,7 @@ export class UniversalRelayServer extends Emitter {
     this.httpServer = createServer((req, res) => this._handleHttpRequest(req, res));
 
     // Attach WebSocket server to HTTP server
-    this.wss = new WebSocketServer({ server: this.httpServer });
+    this.wss = new WebSocketServer({ server: this.httpServer, maxPayload: this.maxRawMessageBytes });
 
     const codecFormat = this.codec.getConfig().format;
     console.log(`[UniversalRelay] Relay server running on ws://localhost:${this.port}`);
@@ -135,10 +209,39 @@ export class UniversalRelayServer extends Emitter {
       console.log(`[UniversalRelay] Rate limiting: enabled`);
     }
 
-    this.wss.on("connection", (ws: WebSocket) => this._handleConnection(ws));
+    this.wss.on("connection", (ws: WebSocket, request: IncomingMessage) => this._handleConnection(ws, request));
 
-    return new Promise((resolve) => {
-      this.httpServer!.listen(this.port, () => {
+    return new Promise((resolve, reject) => {
+      const server = this.httpServer!;
+      const webSocketServer = this.wss!;
+      let settled = false;
+      const onError = (error: Error): void => {
+        if (settled) return;
+        settled = true;
+        server.off("error", onError);
+        // The WebSocketServer is attached to the HTTP server and has not
+        // started listening successfully. Closing it here can wait forever
+        // inside ws; closing the HTTP server is sufficient cleanup.
+        this.wss = null;
+        this.httpServer = null;
+        try {
+          server.close();
+        } catch {
+          // The listen failed before the server became active.
+        }
+        reject(error);
+      };
+      // ws mirrors listen failures as an error on WebSocketServer. Keep a
+      // listener attached so a rejected start never becomes an unhandled
+      // EventEmitter error.
+      webSocketServer.on("error", (error: Error) => {
+        if (!settled) onError(error);
+        else if (this.verbose) console.error("[UniversalRelay] WebSocket server error:", error);
+      });
+      server.once("error", onError);
+      server.listen(this.port, () => {
+        settled = true;
+        server.off("error", onError);
         this.emit("server:start", { payload: { port: this.port } });
         resolve();
       });
@@ -190,7 +293,16 @@ export class UniversalRelayServer extends Emitter {
         // Ignore errors when closing
       }
     }
+    for (const [client] of this.pendingAdmissions) {
+      this._clearPendingAdmission(client);
+      try {
+        client.close();
+      } catch {
+        // Ignore errors when closing
+      }
+    }
     this.clients.clear();
+    this.clientRateLimitKeys.clear();
     this.rooms.clear();
     this.peerRooms.clear();
 
@@ -225,7 +337,16 @@ export class UniversalRelayServer extends Emitter {
     Private: Connection handling
   ───────────────────────────────────────────────*/
 
-  private _handleConnection(ws: WebSocket): void {
+  private _handleConnection(ws: WebSocket, request?: IncomingMessage): void {
+    if (this.admissionProvider) {
+      this._startAdmission(ws, request);
+      return;
+    }
+
+    this._activateClient(ws);
+  }
+
+  private _activateClient(ws: WebSocket, rateLimitKey?: string): void {
     const peerId = `peer-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 7)}`;
     const clientInfo: ClientInfo = {
       peerId,
@@ -234,6 +355,7 @@ export class UniversalRelayServer extends Emitter {
     };
 
     this.clients.set(ws, clientInfo);
+    this.clientRateLimitKeys.set(ws, rateLimitKey ?? peerId);
 
     if (this.verbose) {
       console.log(`[UniversalRelay] Client connected: ${peerId} (${this.clients.size} total)`);
@@ -251,7 +373,7 @@ export class UniversalRelayServer extends Emitter {
 
     // Send list of existing peers to the new client
     for (const info of this.clients.values()) {
-      if (info.peerId !== peerId) {
+      if (info.peerId !== peerId && (!this.roomsEnabled || !this.peerRooms.has(info.peerId))) {
         this._send(ws, clientInfo, { type: "peer:joined", peerId: info.peerId });
       }
     }
@@ -275,7 +397,9 @@ export class UniversalRelayServer extends Emitter {
     // Set up close handler
     ws.on("close", () => {
       this.clients.delete(ws);
-      this.rateLimiter?.remove(peerId);
+      const clientRateLimitKey = this.clientRateLimitKeys.get(ws) ?? peerId;
+      this.rateLimiter?.remove(clientRateLimitKey);
+      this.clientRateLimitKeys.delete(ws);
 
       // Clean up room membership (notifies room peers if applicable)
       const wasInRoom = this.roomsEnabled && this.peerRooms.has(peerId);
@@ -303,15 +427,160 @@ export class UniversalRelayServer extends Emitter {
     this.emit("client:connect", { payload: { peerId } });
   }
 
+  private _startAdmission(ws: WebSocket, request?: IncomingMessage): void {
+    const pending: PendingAdmission = {
+      connectionId: `connection-${Date.now().toString(36)}-${(++this.admissionSequence).toString(36)}-${Math.random().toString(36).substring(2, 7)}`,
+      remoteAddress: request?.socket?.remoteAddress,
+      processing: false,
+      timer: setTimeout(() => this._rejectAdmission(ws), this.admissionTimeoutMs),
+    };
+    this.pendingAdmissions.set(ws, pending);
+
+    ws.on("message", (data: Buffer | ArrayBuffer | Buffer[]) => {
+      this._handleAdmissionMessage(ws, data);
+    });
+    ws.on("close", () => {
+      if (this.pendingAdmissions.has(ws)) this._clearPendingAdmission(ws);
+    });
+    ws.on("error", () => {
+      if (this.pendingAdmissions.has(ws)) this._rejectAdmission(ws);
+    });
+  }
+
+  private _handleAdmissionMessage(ws: WebSocket, data: Buffer | ArrayBuffer | Buffer[]): void {
+    const pending = this.pendingAdmissions.get(ws);
+    if (!pending) return;
+
+    if (this.rateLimiter && !this.rateLimiter.check(pending.connectionId)) {
+      this._rejectAdmission(ws);
+      return;
+    }
+
+    if (pending.processing) {
+      this._rejectAdmission(ws);
+      return;
+    }
+    pending.processing = true;
+
+    const rawData = this._rawData(data);
+    if (rawData.byteLength > this.maxRawMessageBytes || rawData.byteLength > this.maxAdmissionFrameBytes) {
+      this._rejectAdmission(ws);
+      return;
+    }
+
+    let message: any;
+    try {
+      message = this.codec.decode(rawData) as any;
+    } catch {
+      this._rejectAdmission(ws);
+      return;
+    }
+
+    if (
+      !message ||
+      typeof message !== "object" ||
+      Array.isArray(message) ||
+      message.type !== "admission" ||
+      !Object.prototype.hasOwnProperty.call(message, "credential") ||
+      message.credential === undefined
+    ) {
+      this._rejectAdmission(ws);
+      return;
+    }
+
+    let credentialBytes: number;
+    try {
+      credentialBytes = Buffer.byteLength(JSON.stringify(message.credential), "utf8");
+    } catch {
+      this._rejectAdmission(ws);
+      return;
+    }
+    if (!Number.isFinite(credentialBytes) || credentialBytes > this.maxAdmissionCredentialBytes) {
+      this._rejectAdmission(ws);
+      return;
+    }
+
+    const provider = this.admissionProvider;
+    if (!provider) {
+      this._rejectAdmission(ws);
+      return;
+    }
+
+    void this._authorizeAdmission(ws, pending, message.credential, provider);
+  }
+
+  private async _authorizeAdmission(
+    ws: WebSocket,
+    pending: PendingAdmission,
+    credential: unknown,
+    provider: RelayAdmissionProvider,
+  ): Promise<void> {
+    let decision: RelayAdmissionDecision | undefined;
+    try {
+      decision = await provider.authorize(credential, {
+        operation: "connect",
+        connectionId: pending.connectionId,
+        ...(pending.remoteAddress ? { remoteAddress: pending.remoteAddress } : {}),
+      });
+    } catch {
+      this._rejectAdmission(ws);
+      return;
+    }
+
+    if (this.pendingAdmissions.get(ws) !== pending || decision?.allowed !== true) {
+      if (this.pendingAdmissions.has(ws)) this._rejectAdmission(ws);
+      return;
+    }
+
+    this._clearPendingAdmission(ws, true);
+    this._activateClient(ws, pending.connectionId);
+  }
+
+  private _rejectAdmission(ws: WebSocket): void {
+    if (!this.pendingAdmissions.has(ws)) return;
+    this._clearPendingAdmission(ws);
+    try {
+      ws.close(1008);
+    } catch {
+      // Ignore errors when closing
+    }
+  }
+
+  private _clearPendingAdmission(ws: WebSocket, retainRateLimitKey = false): void {
+    const pending = this.pendingAdmissions.get(ws);
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    this.pendingAdmissions.delete(ws);
+    if (!retainRateLimitKey) this.rateLimiter?.remove(pending.connectionId);
+  }
+
+  private _rawData(data: Buffer | ArrayBuffer | Buffer[]): Uint8Array {
+    if (Buffer.isBuffer(data)) return new Uint8Array(data);
+    if (data instanceof ArrayBuffer) return new Uint8Array(data);
+    if (Array.isArray(data)) return new Uint8Array(Buffer.concat(data));
+    return new Uint8Array(data as ArrayBuffer);
+  }
+
   /*───────────────────────────────────────────────
     Private: Message handling
   ───────────────────────────────────────────────*/
 
   private async _handleMessage(ws: WebSocket, clientInfo: ClientInfo, rawData: Uint8Array): Promise<void> {
     const fromPeerId = clientInfo.peerId;
+    const rateLimitKey = this.clientRateLimitKeys.get(ws) ?? fromPeerId;
+
+    // Check before content sniffing or codec allocation.
+    if (rawData.byteLength > this.maxRawMessageBytes) {
+      try {
+        ws.close(1009, "Message too large");
+      } catch {
+        // Ignore errors when closing.
+      }
+      return;
+    }
 
     // Rate limiting check
-    if (this.rateLimiter && !this.rateLimiter.check(fromPeerId)) {
+    if (this.rateLimiter && !this.rateLimiter.check(rateLimitKey)) {
       if (this.verbose) {
         console.warn(`[UniversalRelay] Rate limit exceeded for ${fromPeerId}, closing connection`);
       }
@@ -331,6 +600,26 @@ export class UniversalRelayServer extends Emitter {
 
       // Decode message using codec
       const msg = this.codec.decode(rawData) as any;
+
+      // Admission is reserved in every mode. A legacy relay drops an
+      // accidental admission frame; an admission-enabled relay closes an
+      // already activated client that repeats the credential-bearing frame.
+      if (msg?.type === "admission") {
+        if (this.admissionProvider) {
+          try {
+            ws.close(1008);
+          } catch {
+            // Ignore errors when closing
+          }
+        }
+        return;
+      }
+
+      // These records are relay authority, never client traffic. Drop them
+      // before any target or broadcast routing can add a forged roster event.
+      if (msg && ["welcome", "peer:joined", "peer:left"].includes(msg.type)) {
+        return;
+      }
 
       // Handle room protocol messages (if rooms enabled)
       if (this.roomsEnabled && this._isRoomMessage(msg)) {
@@ -395,6 +684,7 @@ export class UniversalRelayServer extends Emitter {
     // Find target client and send
     for (const [client, info] of this.clients) {
       if (info.peerId === targetPeerId) {
+        if (!this._samePartition(fromPeerId, targetPeerId)) return;
         this._send(client, info, { ...msg, fromPeerId });
         return;
       }
@@ -429,8 +719,11 @@ export class UniversalRelayServer extends Emitter {
           return;
         }
 
-        // Leave current room if in one
+        // Leave current room if in one, and remove the peer from the old
+        // roomless roster before entering the new partition.
+        const wasRoomless = !this.peerRooms.has(clientInfo.peerId);
         this._leaveCurrentRoom(ws, clientInfo);
+        if (wasRoomless) this._notifyNonRoomPeers(clientInfo.peerId, ws, "peer:left");
 
         // Create room and add peer
         this.rooms.set(roomCode, new Set([ws]));
@@ -454,8 +747,11 @@ export class UniversalRelayServer extends Emitter {
           return;
         }
 
-        // Leave current room if in one
+        // Leave current room if in one, and remove the peer from the old
+        // roomless roster before entering the new partition.
+        const wasRoomless = !this.peerRooms.has(clientInfo.peerId);
         this._leaveCurrentRoom(ws, clientInfo);
+        if (wasRoomless) this._notifyNonRoomPeers(clientInfo.peerId, ws, "peer:left");
 
         // Join new room
         room.add(ws);
@@ -481,7 +777,16 @@ export class UniversalRelayServer extends Emitter {
       }
 
       case "room:leave": {
+        const wasInRoom = this.peerRooms.has(clientInfo.peerId);
         this._leaveCurrentRoom(ws, clientInfo);
+        if (wasInRoom) {
+          this._notifyNonRoomPeers(clientInfo.peerId, ws, "peer:joined");
+          for (const [client, info] of this.clients) {
+            if (client !== ws && !this.peerRooms.has(info.peerId)) {
+              this._send(ws, clientInfo, { type: "peer:joined", peerId: info.peerId });
+            }
+          }
+        }
         this._send(ws, clientInfo, { type: "room:left" });
         break;
       }
@@ -543,6 +848,7 @@ export class UniversalRelayServer extends Emitter {
 
     for (const [client, info] of this.clients) {
       if (info.peerId === targetPeerId) {
+        if (!this._samePartition(fromPeerId, targetPeerId)) return;
         this._send(client, info, { ...msg, fromPeerId });
         return;
       }
@@ -550,6 +856,20 @@ export class UniversalRelayServer extends Emitter {
 
     if (this.verbose) {
       console.warn(`[UniversalRelay] Target peer not found: ${targetPeerId}`);
+    }
+  }
+
+  private _samePartition(fromPeerId: string, targetPeerId: string): boolean {
+    if (!this.roomsEnabled) return true;
+    return this.peerRooms.get(fromPeerId) === this.peerRooms.get(targetPeerId);
+  }
+
+  private _notifyNonRoomPeers(peerId: string, excluded: WebSocket, type: "peer:left" | "peer:joined"): void {
+    if (!this.roomsEnabled) return;
+    for (const [client, info] of this.clients) {
+      if (client !== excluded && !this.peerRooms.has(info.peerId)) {
+        this._send(client, info, { type, peerId });
+      }
     }
   }
 

@@ -30,6 +30,19 @@ const DB_NAME = "hypertoken";
 const DB_VERSION = 1;
 const STORE_NAME = "saves";
 
+function assertSafeSaveName(name: string): void {
+  if (
+    typeof name !== "string" ||
+    name.length === 0 ||
+    name === "." ||
+    name === ".." ||
+    /[\\/]/.test(name) ||
+    name.includes("\0")
+  ) {
+    throw new Error(`Invalid save name: ${String(name)}`);
+  }
+}
+
 export interface IndexedDBAdapterOptions {
   /** Database name (default: 'hypertoken') */
   dbName?: string;
@@ -64,6 +77,7 @@ export class IndexedDBAdapter implements StorageAdapter {
   }
 
   async save(name: string, data: string, description?: string): Promise<void> {
+    assertSafeSaveName(name);
     const db = await this.getDB();
 
     const metadata: SaveMetadata = {
@@ -80,13 +94,27 @@ export class IndexedDBAdapter implements StorageAdapter {
       const tx = db.transaction(STORE_NAME, "readwrite");
       const store = tx.objectStore(STORE_NAME);
       const request = store.put(savedGame);
+      let settled = false;
 
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error);
+      const fail = (error: DOMException | null | undefined, fallback: string) => {
+        if (settled) return;
+        settled = true;
+        reject(error ?? new Error(fallback));
+      };
+
+      tx.oncomplete = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      tx.onerror = () => fail(tx.error ?? request.error, "IndexedDB save transaction failed");
+      tx.onabort = () => fail(tx.error, "IndexedDB save transaction aborted");
+      request.onerror = () => fail(request.error, "IndexedDB save request failed");
     });
   }
 
   async load(name: string): Promise<SavedGame | null> {
+    assertSafeSaveName(name);
     const db = await this.getDB();
 
     return new Promise((resolve, reject) => {
@@ -100,15 +128,29 @@ export class IndexedDBAdapter implements StorageAdapter {
   }
 
   async delete(name: string): Promise<void> {
+    assertSafeSaveName(name);
     const db = await this.getDB();
 
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, "readwrite");
       const store = tx.objectStore(STORE_NAME);
       const request = store.delete(name);
+      let settled = false;
 
-      request.onsuccess = () => resolve();
-      request.onerror = () => reject(request.error);
+      const fail = (error: DOMException | null | undefined, fallback: string) => {
+        if (settled) return;
+        settled = true;
+        reject(error ?? new Error(fallback));
+      };
+
+      tx.oncomplete = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      tx.onerror = () => fail(tx.error ?? request.error, "IndexedDB delete transaction failed");
+      tx.onabort = () => fail(tx.error, "IndexedDB delete transaction aborted");
+      request.onerror = () => fail(request.error, "IndexedDB delete request failed");
     });
   }
 

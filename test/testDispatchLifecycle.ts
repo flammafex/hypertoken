@@ -112,5 +112,55 @@ await test("public RuleEngine actions retain their own lifecycle", async () => {
   });
 });
 
+await test("undo rejects while a public dispatch is in flight", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+
+  await withAction("test:pendingDispatch", async () => {
+    await gate;
+  }, async () => {
+    const engine = new Engine();
+    const pending = engine.dispatch("test:pendingDispatch");
+    await Promise.resolve();
+
+    let rejected = false;
+    try {
+      engine.undo();
+    } catch (err) {
+      rejected = err instanceof Error && /public dispatch is in flight/.test(err.message);
+    }
+    assert(rejected, "undo must reject while a public dispatch is pending");
+
+    release();
+    await pending;
+  });
+});
+
+await test("overlapping dispatches cannot retain a checkpoint candidate at the boundary", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+
+  await withAction("test:deferredBoundary", async (engine: Engine, _payload: unknown, context: any) => {
+    context.mutate("space:createZone", { name: "deferred-boundary" });
+    await gate;
+  }, async () => {
+    const engine = new Engine();
+    for (let i = 0; i < 50; i++) {
+      await engine.dispatch("space:createZone", { name: `boundary${i}` });
+    }
+
+    const deferred = engine.dispatch("test:deferredBoundary");
+    await Promise.resolve();
+    await engine.dispatch("space:createZone", { name: "overlap" });
+    release();
+    await deferred;
+
+    assert(engine.history.length === 52, "both overlapping public actions should be recorded");
+    assert((engine.historyManager as any)._checkpoints.length === 0,
+      "a candidate captured before overlap must not be retained");
+    assert(engine.undo() === null, "undo must not use a stale overlap checkpoint");
+  });
+});
+
 console.log(`\n${passed} passed, ${failed} failed\n`);
 if (failed > 0) process.exit(1);

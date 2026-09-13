@@ -5,9 +5,9 @@ entrypoint is `core/index.ts` (published as `dist/core/index.js`).
 
 The root export surface currently includes:
 
-`Token`, `Stack`, `Space`, `Source`, `Chronicle`, `ConsensusCore`, `Emitter`,
-`mulberry32`, `shuffleArray`, `parseTokenSetObject`, `loadTokenSetJSON`, and
-`Engine`.
+`Token`, `Stack`, `Space`, `Source`, `Chronicle`, `ConsensusCore`, the typed
+`SyncTransport` port and `SyncPeerRef`, `Emitter`, `mulberry32`,
+`shuffleArray`, `parseTokenSetObject`, `loadTokenSetJSON`, and `Engine`.
 
 Storage adapters and network classes are not re-exported by `core/index.ts`; use
 their documented deep module paths.

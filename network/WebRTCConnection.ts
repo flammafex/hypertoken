@@ -30,6 +30,7 @@ export interface WebRTCConfig {
   ordered?: boolean;
   maxRetransmits?: number;
   // Connection retry configuration
+  /** @deprecated TURN retry is disabled; the caller falls back to WebSocket. */
   enableTurnFallback?: boolean;
   connectionTimeout?: number; // ms to wait before considering connection failed
   maxRetries?: number;
@@ -49,8 +50,8 @@ export const DEFAULT_RTC_CONFIG: WebRTCConfig = {
   maxRetries: 1
 };
 
-// Public TURN servers (for fallback)
-// Note: For production, use your own TURN servers with authentication
+// Retained as an export for compatibility. Automatic TURN renegotiation is
+// intentionally disabled; the hybrid manager uses WebSocket fallback.
 export const DEFAULT_TURN_SERVERS: RTCIceServer[] = [
   {
     urls: 'turn:openrelay.metered.ca:80',
@@ -74,7 +75,7 @@ export const DEFAULT_TURN_SERVERS: RTCIceServer[] = [
  * - 'rtc:data' - Data received from peer
  * - 'rtc:error' - Connection error occurred
  * - 'rtc:connection-failed' - Connection attempt failed (before retry)
- * - 'rtc:retrying' - Attempting to reconnect with TURN
+ * - 'rtc:retrying' - Reserved legacy event (never emitted by this class)
  */
 export class WebRTCConnection extends Emitter {
   private peerConnection!: RTCPeerConnection; // Initialized in initializePeerConnection()
@@ -86,6 +87,9 @@ export class WebRTCConnection extends Emitter {
   private retryCount: number = 0;
   private usingTurn: boolean = false;
   private codec: MessageCodec;
+  private failureTerminal = false;
+  private disconnectedEmitted = false;
+  private closed = false;
 
   constructor(remotePeerId: string, config: WebRTCConfig = DEFAULT_RTC_CONFIG) {
     super();
@@ -212,6 +216,11 @@ export class WebRTCConnection extends Emitter {
    * Close the connection
    */
   close(): void {
+    if (this.disconnectedEmitted) {
+      this.peerConnection.close();
+      return;
+    }
+    this.closed = true;
     this.clearConnectionTimeout();
 
     if (this.dataChannel) {
@@ -220,7 +229,7 @@ export class WebRTCConnection extends Emitter {
     }
 
     this.peerConnection.close();
-    this.emit('rtc:disconnected', { peerId: this.remotePeerId });
+    this.emitDisconnected();
   }
 
   /**
@@ -249,55 +258,27 @@ export class WebRTCConnection extends Emitter {
   }
 
   /**
-   * Handle connection failure and retry with TURN if enabled
+   * Handle connection failure. TURN retry is intentionally not performed
+   * here; the hybrid manager falls back cleanly to WebSocket instead.
    */
   private handleConnectionFailure(): void {
-    const maxRetries = this.config.maxRetries || 1;
-    const enableTurnFallback = this.config.enableTurnFallback !== false;
+    if (this.failureTerminal || this.closed) return;
+    this.failureTerminal = true;
+    this.clearConnectionTimeout();
 
-    // Emit failure event
+    // Preserve the configured value in the event contract, including 0, but
+    // never advertise a retry that this connection cannot perform.
+    const maxRetries = this.config.maxRetries ?? 0;
     this.emit('rtc:connection-failed', {
       peerId: this.remotePeerId,
       retryCount: this.retryCount,
-      willRetry: enableTurnFallback && this.retryCount < maxRetries
+      willRetry: false,
+      maxRetries,
     });
-
-    // Retry with TURN if enabled and within retry limit
-    if (enableTurnFallback && this.retryCount < maxRetries && !this.usingTurn) {
-      this.retryCount++;
-      this.retryWithTurn();
-    } else {
-      console.error(`[WebRTC] Connection failed permanently with ${this.remotePeerId}`);
-      this.emit('rtc:error', {
-        error: 'Connection failed after retries',
-        peerId: this.remotePeerId
-      });
-    }
-  }
-
-  /**
-   * Retry connection with TURN servers
-   */
-  private retryWithTurn(): void {
-    console.log(`[WebRTC] Retrying connection with TURN servers (attempt ${this.retryCount}/${this.config.maxRetries})`);
-
-    this.usingTurn = true;
-
-    // Add TURN servers to existing STUN servers
-    const turnConfig = [...this.config.iceServers, ...DEFAULT_TURN_SERVERS];
-    this.config = {
-      ...this.config,
-      iceServers: turnConfig
-    };
-
-    this.emit('rtc:retrying', {
-      peerId: this.remotePeerId,
-      retryCount: this.retryCount,
-      usingTurn: true
+    this.emit('rtc:error', {
+      error: 'Connection failed',
+      peerId: this.remotePeerId
     });
-
-    // Reinitialize connection with TURN servers
-    this.initializePeerConnection();
   }
 
   /**
@@ -327,7 +308,7 @@ export class WebRTCConnection extends Emitter {
         // Connection failed, trigger failure handler
         this.handleConnectionFailure();
       } else if (this.connectionState === 'closed') {
-        this.emit('rtc:disconnected', { peerId: this.remotePeerId });
+        this.emitDisconnected();
       }
     };
 
@@ -379,7 +360,7 @@ export class WebRTCConnection extends Emitter {
 
     this.dataChannel.onclose = () => {
       console.log(`[WebRTC] DataChannel closed with ${this.remotePeerId}`);
-      this.emit('rtc:disconnected', { peerId: this.remotePeerId });
+      this.emitDisconnected();
     };
 
     this.dataChannel.onerror = (error) => {
@@ -398,6 +379,14 @@ export class WebRTCConnection extends Emitter {
         console.error('[WebRTC] Error parsing message:', err);
       }
     };
+  }
+
+  private emitDisconnected(): void {
+    if (this.disconnectedEmitted) return;
+    this.disconnectedEmitted = true;
+    this.closed = true;
+    this.clearConnectionTimeout();
+    this.emit('rtc:disconnected', { peerId: this.remotePeerId });
   }
 
   /**

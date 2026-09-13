@@ -84,8 +84,6 @@
     "cuttle": "npx tsx examples/cuttle/cli.js",
     "cuttle:server": "npx tsx examples/cuttle/server.js",
     "cuttle:client": "npx tsx examples/cuttle/network-client.js",
-    "cuttle:crdt:host": "node --loader ./test/ts-esm-loader.js examples/cuttle/crdt-client.ts ws://localhost:3000 --host",
-    "cuttle:crdt:client": "node --loader ./test/ts-esm-loader.js examples/cuttle/crdt-client.ts ws://localhost:3000",
     "cli": "npx tsx cli/index.ts",
     "relay": "npx tsx cli/index.ts relay",
     "mcp": "npx tsx cli/index.ts mcp",

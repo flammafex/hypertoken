@@ -18,7 +18,8 @@ import { Token } from "../core/Token.js";
 import { MemoryAdapter } from "../core/storage/MemoryAdapter.js";
 import { FilesystemAdapter } from "../core/storage/FilesystemAdapter.js";
 import { STORAGE_VERSION } from "../core/StorageAdapter.js";
-import { existsSync, rmSync } from "fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { join } from "path";
 
 let passed = 0;
 let failed = 0;
@@ -110,6 +111,27 @@ async function runTests(): Promise<void> {
     assert(loaded === null, "Should return null for non-existent save");
   });
 
+  await runTest("FilesystemAdapter: rejects unsafe save names for save/load/delete", async () => {
+    const adapter = new FilesystemAdapter({ dir: TEST_DIR });
+    const unsafeNames = ["../escape", "nested/name", "nested\\name", ".", "..", ""];
+
+    for (const name of unsafeNames) {
+      for (const operation of [
+        () => adapter.save(name, "data"),
+        () => adapter.load(name),
+        () => adapter.delete(name),
+      ]) {
+        let rejected = false;
+        try {
+          await operation();
+        } catch {
+          rejected = true;
+        }
+        assert(rejected, `save name should be rejected: ${JSON.stringify(name)}`);
+      }
+    }
+  });
+
   await runTest("FilesystemAdapter: delete", async () => {
     const adapter = new FilesystemAdapter({ dir: TEST_DIR });
     await adapter.save("to-delete", "data");
@@ -131,6 +153,47 @@ async function runTests(): Promise<void> {
     const newSave = list.find(s => s.name === "new2");
     assert(oldSave && newSave, "Both saves should be in list");
     assert(newSave!.timestamp > oldSave!.timestamp, "New save should have later timestamp");
+  });
+
+  await runTest("FilesystemAdapter: atomically replaces saves and cleans failed temp files", async () => {
+    const dir = "./test-saves-atomic";
+    rmSync(dir, { recursive: true, force: true });
+    try {
+      const adapter = new FilesystemAdapter({ dir });
+      await adapter.save("replace", "old-data");
+      await adapter.save("replace", "new-data");
+      const replaced = await adapter.load("replace");
+      assert(replaced?.data === "new-data", "replacement should leave the complete new save");
+
+      mkdirSync(join(dir, "blocked.json"));
+      let rejected = false;
+      try {
+        await adapter.save("blocked", "data");
+      } catch {
+        rejected = true;
+      }
+      assert(rejected, "a failed rename should reject the save");
+      assert(
+        readdirSync(dir).every(file => !file.endsWith(".tmp")),
+        "failed atomic saves should clean up their temporary file",
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  await runTest("FilesystemAdapter: list skips structurally invalid JSON saves", async () => {
+    const invalidFiles = [
+      { file: "invalid-metadata.json", value: { metadata: { name: "invalid-metadata" }, data: "data" } },
+      { file: "invalid-data.json", value: { metadata: { name: "invalid-data", timestamp: Date.now() }, data: 42 } },
+      { file: "invalid-json.json", value: "not JSON" },
+    ];
+    for (const entry of invalidFiles) {
+      writeFileSync(join(TEST_DIR, entry.file), JSON.stringify(entry.value), "utf-8");
+    }
+
+    const list = await new FilesystemAdapter({ dir: TEST_DIR }).list();
+    assert(!list.some(save => save.name.startsWith("invalid-")), "invalid save structures should be skipped");
   });
 
   // ========================================================================

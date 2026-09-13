@@ -402,8 +402,10 @@ export class Space extends Emitter {
     this._orderingState();
     if (this._isLocked(name)) return this;
     this.session.change(`clear zone ${name}`, (doc) => {
-      if (doc.zones) doc.zones[name] = [];
-      doc.zoneRanks![name] = {};
+      if (!doc.zones) doc.zones = {};
+      if (!doc.zoneRanks) doc.zoneRanks = {};
+      doc.zones[name] = [];
+      doc.zoneRanks[name] = {};
     });
     this.emit("space:clearZone", { name });
     return this;
@@ -428,9 +430,9 @@ export class Space extends Emitter {
       if (!doc.zones) return;
       const from = doc.zones[fromZone];
       if (!from || from.length === 0) return;
-      
-      if (!doc.zones[toZone]) doc.zones[toZone] = [];
-      const zoneRanks = doc.zoneRanks!;
+
+      const zoneRanks = doc.zoneRanks;
+      if (!zoneRanks) throw new Error("Space ordering sidecar is corrupt.");
       if (!zoneRanks[fromZone]) throw new Error("Space source zone ordering sidecar is corrupt.");
       if (!doc.zones[toZone]) {
         doc.zones[toZone] = [];
@@ -537,6 +539,7 @@ export class Space extends Emitter {
   drawFromZone(name: string, n: number = 1): IPlacementCRDT[] {
     this._orderingState();
     if (this._isLocked(name)) return [];
+    if (!Number.isFinite(n) || !Number.isInteger(n) || n <= 0) return [];
     let drawn: IPlacementCRDT[] = [];
     this.session.change(`draw ${n} from ${name}`, (doc) => {
       if (!doc.zones) return;
@@ -569,12 +572,10 @@ export class Space extends Emitter {
 
     this.session.change(`push ${arr.length} to ${name}`, (doc) => {
       if (!doc.zones) doc.zones = {};
+      if (!doc.zoneRanks) doc.zoneRanks = {};
       if (!doc.zones[name]) doc.zones[name] = [];
-      const zoneRanks = doc.zoneRanks!;
-      if (!doc.zones[name]) {
-        doc.zones[name] = [];
-        zoneRanks[name] = {};
-      }
+      const zoneRanks = doc.zoneRanks;
+      if (!zoneRanks[name]) zoneRanks[name] = {};
       const ranks = zoneRanks[name];
       const zone = doc.zones[name];
       for (const card of arr) {

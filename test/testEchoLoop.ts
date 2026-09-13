@@ -9,10 +9,14 @@
  * INCLUDES: Control group demonstrating behavior WITHOUT source tracking.
  */
 import { Chronicle } from "../core/Chronicle.js";
-import { ConsensusCore, INetworkConnection } from "../core/ConsensusCore.js";
+import { ConsensusCore } from "../core/ConsensusCore.js";
+import type { SyncPeerRef, SyncTransport } from "../core/SyncTransport.js";
+import { createSyncPeerRef } from "../core/SyncTransport.js";
 import { Emitter } from "../core/events.js";
 import * as A from "@automerge/automerge";
 import { Buffer } from "node:buffer";
+
+type LegacyTestTransport = Emitter & { sendToPeer(targetPeerId: string, payload: any): void };
 
 /**
  * BrokenConsensusCore: A deliberately flawed sync implementation
@@ -29,14 +33,14 @@ import { Buffer } from "node:buffer";
  */
 class BrokenConsensusCore extends Emitter {
   session: Chronicle;
-  network: INetworkConnection;
+  network: LegacyTestTransport;
   private _syncStates: Map<string, A.SyncState> = new Map();
 
   // Track how many times the state:changed listener fires
   public listenerInvocations: number = 0;
   public updateAttempts: number = 0;
 
-  constructor(session: Chronicle, network: INetworkConnection) {
+  constructor(session: Chronicle, network: LegacyTestTransport) {
     super();
     this.session = session;
     this.network = network;
@@ -127,14 +131,14 @@ class BrokenConsensusCore extends Emitter {
  */
 class FixedConsensusCore extends Emitter {
   session: Chronicle;
-  network: INetworkConnection;
+  network: LegacyTestTransport;
   private _syncStates: Map<string, A.SyncState> = new Map();
 
   // Track metrics for comparison
   public listenerInvocations: number = 0;
   public updateAttempts: number = 0;
 
-  constructor(session: Chronicle, network: INetworkConnection) {
+  constructor(session: Chronicle, network: LegacyTestTransport) {
     super();
     this.session = session;
     this.network = network;
@@ -227,10 +231,15 @@ class FixedConsensusCore extends Emitter {
  * This allows us to verify exactly which peers receive messages
  * and detect any echo loop conditions.
  */
-class MockNetwork extends Emitter implements INetworkConnection {
+class MockNetwork extends Emitter implements SyncTransport, LegacyTestTransport {
   peerId: string;
   messageLog: Array<{ from: string; to: string; type: string }> = [];
   private _peers: Map<string, MockNetwork> = new Map();
+  private _refs = new Map<string, SyncPeerRef>();
+  private _refIds = new Map<SyncPeerRef, string>();
+  private _openListeners = new Set<(peer: SyncPeerRef) => void>();
+  private _closeListeners = new Set<(peer: SyncPeerRef) => void>();
+  private _frameListeners = new Set<(peer: SyncPeerRef, frame: Uint8Array) => void>();
 
   constructor(peerId: string) {
     super();
@@ -256,8 +265,41 @@ class MockNetwork extends Emitter implements INetworkConnection {
     const peerId = peerNetwork.peerId;
     this._peers.set(peerId, peerNetwork);
 
-    // Emit peer connected event (Emitter wraps this in { type, payload, ts })
+    const ref = createSyncPeerRef();
+    this._refs.set(peerId, ref);
+    this._refIds.set(ref, peerId);
+    for (const listener of this._openListeners) listener(ref);
+    // Keep the old event for the control-group implementations above.
     this.emit("net:peer:connected", { peerId });
+  }
+
+  onSyncPeerOpen(listener: (peer: SyncPeerRef) => void): () => void {
+    this._openListeners.add(listener);
+    return () => this._openListeners.delete(listener);
+  }
+
+  onSyncPeerClose(listener: (peer: SyncPeerRef) => void): () => void {
+    this._closeListeners.add(listener);
+    return () => this._closeListeners.delete(listener);
+  }
+
+  onSyncFrame(listener: (peer: SyncPeerRef, frame: Uint8Array) => void): () => void {
+    this._frameListeners.add(listener);
+    return () => this._frameListeners.delete(listener);
+  }
+
+  sendSync(peer: SyncPeerRef, frame: Uint8Array): boolean {
+    const targetPeerId = this._refIds.get(peer);
+    if (!targetPeerId) return false;
+    this.messageLog.push({ from: this.peerId, to: targetPeerId, type: "sync" });
+    const targetNetwork = this._peers.get(targetPeerId);
+    const targetRef = targetNetwork?._refs.get(this.peerId);
+    if (targetNetwork && targetRef) {
+      setImmediate(() => {
+        for (const listener of targetNetwork._frameListeners) listener(targetRef, frame);
+      });
+    }
+    return true;
   }
 
   /**

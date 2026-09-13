@@ -1,7 +1,15 @@
 # Consensus Core
 
-`core/ConsensusCore.ts` adapts Chronicle's Automerge sync protocol to an `INetworkConnection`. It listens for local `state:changed` events, tracks one sync state per peer, generates base64-encoded sync payloads, and sends them without echoing a change back to its source peer.
+`core/ConsensusCore.ts` adapts Chronicle's Automerge sync protocol to the
+core-owned typed `SyncTransport` port. It tracks one sync state per opaque,
+transport-created peer reference and accepts only non-empty `Uint8Array`
+frames. Wire envelopes, JSON/base64, MessagePack, and sender IDs are outside
+the core boundary.
 
-Inbound `type: "sync"` messages are decoded and passed to `session.receiveSyncMessage()`. The Chronicle applies the resulting document and emits a state change; `ConsensusCore` then sends the next message needed to acknowledge and converge the peer's sync state.
+Inbound frames are validated for size, rate, and Automerge encoding before
+`session.receiveSyncMessage()` is called. Peer-open and peer-close explicitly
+create and remove sync state. Outbound state advances only when
+`sendSync()` accepts the frame; backpressure is represented by one coalesced
+pending bit rather than an unbounded queue.
 
 ConsensusCore does not interpret game actions or choose winners for domain conflicts. It provides transport-independent document synchronization. Authentication, room policy, relay behavior, and connection selection belong to the network layer.

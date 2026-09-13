@@ -1,4 +1,4 @@
-site_name: HyperToken
+site_name: 🧩 HyperToken
 site_url: https://hypertoken.ai
 site_description: CRDT-native state engine for games, simulations, and forkable collaborative applications
 docs_dir: docs
@@ -106,6 +106,7 @@ nav:
       - Overview: networking/index.md
       - Peer Sync: networking/peer-sync.md
       - Relay Mode: networking/relay-mode.md
+      - Relay Admission (EXPERIMENTAL): networking/relay-admission.md
       - Authoritative Server: networking/authoritative-server.md
       - Hybrid Peer Manager: networking/hybrid-peer-manager.md
       - WebSocket Transport: networking/websocket-transport.md
@@ -167,6 +168,7 @@ nav:
       - Privacy Limitations: security/privacy-limitations.md
       - Denial of Service: security/denial-of-service.md
       - Audit Status: security/audit-status.md
+      - Checkpoint Attestation (EXPERIMENTAL): security/checkpoint-attestation.md
   - Comparison:
       - Overview: comparison/index.md
       - Traditional Engines: comparison/traditional-engines.md
