@@ -3,7 +3,8 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#2a0e3f">
+  <meta name="theme-color" content="#1a0826">
+  <meta name="color-scheme" content="dark">
   <meta name="description" content="Classic Blackjack card game - beat the dealer to 21">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -14,60 +15,83 @@
   <link rel="apple-touch-icon" href="icons/icon-192.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700;9..144,800&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <div id="app" role="application" aria-label="Blackjack Card Game">
-    <div class="crt-overlay"></div>
-    <!-- Screen reader announcements -->
-    <div id="sr-announcements" class="sr-only" aria-live="polite" aria-atomic="true"></div>
-
+  <div id="app">
     <!-- Header -->
     <header id="header">
-      <h1 id="logo">♠ Blackjack</h1>
-      <div id="game-info" aria-label="Game status">
-        <span id="bankroll-display" aria-label="Current bankroll">$1000</span>
-        <span id="bet-display" aria-label="Current bet">Bet: $5</span>
-        <button id="sound-btn" class="btn-icon" aria-label="Toggle sound" title="Toggle Sound">Sound: On</button>
-        <button id="stats-btn" class="btn-icon" aria-label="View statistics" title="View Statistics">Stats</button>
+      <h1 id="logo"><span class="logo-mark" aria-hidden="true">♠</span><span class="logo-word">Blackjack</span></h1>
+      <div id="game-info">
+        <div class="hud-stat hud-bankroll">
+          <span class="hud-label">Bankroll</span>
+          <span class="hud-value-wrap">
+            <span id="bankroll-display" class="hud-value">$1,000</span>
+            <span id="bankroll-delta" class="bankroll-delta" aria-hidden="true"></span>
+          </span>
+        </div>
+        <div class="hud-stat hud-bet">
+          <span class="hud-label">Bet</span>
+          <span id="bet-display" class="hud-value">$5</span>
+        </div>
+        <div class="hud-tools">
+          <button id="rules-btn" class="btn-icon" type="button" aria-label="How to play">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H19v15H6.5A1.5 1.5 0 0 0 5 19.5m0-15v15m0 0A1.5 1.5 0 0 0 6.5 21H19"/></svg>
+            <span class="btn-icon-text">Rules</span>
+          </button>
+          <button id="stats-btn" class="btn-icon" type="button" aria-label="Session statistics">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m6 10V4m6 16v-7m4 7H2"/></svg>
+            <span class="btn-icon-text">Stats</span>
+          </button>
+          <button id="sound-btn" class="btn-icon" type="button" aria-pressed="true" aria-label="Sound">
+            <svg class="icon-sound-on" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4zM16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>
+            <svg class="icon-sound-off" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4zM17 9l5 6m0-6-5 6"/></svg>
+            <span class="btn-icon-text">Sound</span>
+          </button>
+        </div>
       </div>
     </header>
 
-    <!-- Main game area -->
-    <main id="game-area" aria-label="Game board">
+    <!-- The table -->
+    <main id="game-area" aria-label="Blackjack table">
+      <svg class="felt-print" viewBox="0 0 800 170" preserveAspectRatio="xMidYMid meet" aria-hidden="true" focusable="false">
+        <defs>
+          <path id="felt-arc-1" d="M 70 30 Q 400 190 730 30"/>
+          <path id="felt-arc-2" d="M 130 66 Q 400 206 670 66"/>
+        </defs>
+        <text class="felt-print-main"><textPath href="#felt-arc-1" startOffset="50%" text-anchor="middle" id="felt-line-1">BLACKJACK PAYS 3 TO 2</textPath></text>
+        <text class="felt-print-sub"><textPath href="#felt-arc-2" startOffset="50%" text-anchor="middle" id="felt-line-2">Dealer stands on all 17s · Insurance pays 2 to 1</textPath></text>
+      </svg>
+
       <!-- Dealer area -->
-      <section id="dealer-section" role="region" aria-label="Dealer's cards">
-        <div class="dealer-area-content">
-          <div id="deck-visual" class="deck-visual" aria-hidden="true">
-            <div class="card card-back"></div>
-            <span class="deck-count-label" id="deck-count-label">312</span>
+      <section id="dealer-section" aria-label="Dealer">
+        <div id="card-count-display" class="card-count-display hidden" aria-label="Card count">
+          <span class="count-label">Count</span>
+          <span class="count-item"><span class="count-key">Running</span> <span id="running-count" class="count-value">0</span></span>
+          <span class="count-item"><span class="count-key">True</span> <span id="true-count" class="count-value">0</span></span>
+        </div>
+        <div class="dealer-cards-area">
+          <div class="player-header">
+            <span class="player-name">Dealer</span>
+            <span id="dealer-value" class="hand-value"></span>
           </div>
-          <div id="card-count-display" class="card-count-display hidden">
-            <div class="count-label">Card Count</div>
-            <div class="count-values">
-              <span class="count-item"><span class="count-key">Running:</span> <span id="running-count" class="count-value">0</span></span>
-              <span class="count-item"><span class="count-key">True:</span> <span id="true-count" class="count-value">0</span></span>
-            </div>
-          </div>
-          <div class="dealer-cards-area">
-            <div class="player-header">
-              <span class="player-name">Dealer</span>
-              <span id="dealer-value" class="hand-value"></span>
-            </div>
-            <div id="dealer-hand" class="hand dealer-hand" role="list" aria-label="Dealer's hand"></div>
-          </div>
+          <div id="dealer-hand" class="hand dealer-hand" role="list" aria-label="Dealer's cards"></div>
+        </div>
+        <div id="deck-visual" class="deck-visual">
+          <div class="shoe" aria-hidden="true"><div class="card card-back"></div></div>
+          <span class="deck-count"><span id="deck-count-label">312</span> <span class="deck-count-unit">cards left</span></span>
         </div>
       </section>
 
-      <!-- Phase banner (multiplayer) -->
-      <div id="phase-banner" class="phase-banner hidden" role="status" aria-live="polite">
+      <!-- Phase banner (multiplayer, visual only; the status line announces it) -->
+      <div id="phase-banner" class="phase-banner hidden">
         <span id="phase-text">Place Your Bets</span>
       </div>
 
-      <!-- Center area: result banner and side bet results -->
-      <section id="center-area" aria-label="Central area">
-        <div id="result-banner" class="result-banner hidden" role="alert" aria-live="assertive"></div>
+      <!-- Center: result plaque and side bet results -->
+      <section id="center-area" aria-label="Round result">
+        <div id="result-banner" class="result-banner hidden"></div>
         <div id="sidebet-results" class="sidebet-results hidden">
           <div id="perfect-pairs-result" class="sidebet-result"></div>
           <div id="twentyone-plus3-result" class="sidebet-result"></div>
@@ -77,559 +101,476 @@
       </section>
 
       <!-- Player area -->
-      <section id="player-section" role="region" aria-label="Your cards">
-        <div class="player-header">
-          <span class="player-name">Your Hand</span>
-          <span id="player-value" class="hand-value"></span>
-        </div>
-        <div id="player-hand" class="hand player-hand" role="list" aria-label="Your hand"></div>
-
-        <!-- Split hands container (hidden initially) -->
+      <section id="player-section" aria-label="Your hand">
+        <div id="player-hand" class="hand player-hand" role="list" aria-label="Your cards"></div>
         <div id="split-hands-container" class="split-hands-container hidden">
           <div id="split-hands" class="split-hands"></div>
         </div>
-      </section>
-
-      <!-- Multiplayer: Player seats (hidden by default) -->
-      <section id="seats-container" class="seats-container hidden" role="region" aria-label="Player seats">
-        <div class="player-seat" data-seat="0">
-          <div class="seat-header">
-            <span class="seat-name">Player 1</span>
-            <span class="seat-badge">AI</span>
-          </div>
-          <div class="seat-bankroll">$1000</div>
-          <div class="seat-bet">Bet: $0</div>
-          <div class="seat-hand"></div>
-          <div class="seat-value"></div>
-          <div class="seat-status"></div>
-          <div class="seat-sidebets"></div>
-        </div>
-        <div class="player-seat" data-seat="1">
-          <div class="seat-header">
-            <span class="seat-name">Player 2</span>
-            <span class="seat-badge">AI</span>
-          </div>
-          <div class="seat-bankroll">$1000</div>
-          <div class="seat-bet">Bet: $0</div>
-          <div class="seat-hand"></div>
-          <div class="seat-value"></div>
-          <div class="seat-status"></div>
-          <div class="seat-sidebets"></div>
-        </div>
-        <div class="player-seat" data-seat="2">
-          <div class="seat-header">
-            <span class="seat-name">Player 3</span>
-            <span class="seat-badge">AI</span>
-          </div>
-          <div class="seat-bankroll">$1000</div>
-          <div class="seat-bet">Bet: $0</div>
-          <div class="seat-hand"></div>
-          <div class="seat-value"></div>
-          <div class="seat-status"></div>
-          <div class="seat-sidebets"></div>
-        </div>
-        <div class="player-seat" data-seat="3">
-          <div class="seat-header">
-            <span class="seat-name">Player 4</span>
-            <span class="seat-badge">AI</span>
-          </div>
-          <div class="seat-bankroll">$1000</div>
-          <div class="seat-bet">Bet: $0</div>
-          <div class="seat-hand"></div>
-          <div class="seat-value"></div>
-          <div class="seat-status"></div>
-          <div class="seat-sidebets"></div>
-        </div>
-        <div class="player-seat" data-seat="4">
-          <div class="seat-header">
-            <span class="seat-name">Player 5</span>
-            <span class="seat-badge">AI</span>
-          </div>
-          <div class="seat-bankroll">$1000</div>
-          <div class="seat-bet">Bet: $0</div>
-          <div class="seat-hand"></div>
-          <div class="seat-value"></div>
-          <div class="seat-status"></div>
-          <div class="seat-sidebets"></div>
-        </div>
-        <div class="player-seat" data-seat="5">
-          <div class="seat-header">
-            <span class="seat-name">Player 6</span>
-            <span class="seat-badge">AI</span>
-          </div>
-          <div class="seat-bankroll">$1000</div>
-          <div class="seat-bet">Bet: $0</div>
-          <div class="seat-hand"></div>
-          <div class="seat-value"></div>
-          <div class="seat-status"></div>
-          <div class="seat-sidebets"></div>
+        <div class="player-header">
+          <span class="player-name">You</span>
+          <span id="player-value" class="hand-value"></span>
         </div>
       </section>
 
-      <!-- Multiplayer: Mobile carousel (hidden by default) -->
-      <section id="mobile-carousel" class="mobile-carousel hidden" role="region" aria-label="Player carousel">
-        <div class="carousel-track" id="carousel-track"></div>
-        <div class="carousel-dots" id="carousel-dots"></div>
-      </section>
-
-      <!-- Action buttons -->
-      <section id="action-area" aria-label="Game actions">
-        <!-- Betting phase buttons -->
-        <div id="betting-controls" class="action-controls">
-          <div class="betting-layout">
-            <div class="main-bet-section">
-              <div class="bet-label">Main Bet <span id="bet-limits" class="bet-limits">($5 - $500)</span></div>
-              <div class="wager-total" aria-live="polite">Current wager: <strong id="bet-amount">$5</strong></div>
-              <button type="button" id="main-bet-target" class="main-bet-target" data-bet-key="main" aria-pressed="true">Main bet · next chip goes here</button>
-              <div class="chip-rack" aria-label="Choose a chip denomination">
-                <button type="button" class="wager-chip" data-denomination="5" aria-pressed="true" aria-label="Select and place a 5 dollar chip">$5</button>
-                <button type="button" class="wager-chip" data-denomination="25" aria-pressed="false" aria-label="Select and place a 25 dollar chip">$25</button>
-                <button type="button" class="wager-chip" data-denomination="100" aria-pressed="false" aria-label="Select and place a 100 dollar chip">$100</button>
-                <button type="button" class="wager-chip" data-denomination="500" aria-pressed="false" aria-label="Select and place a 500 dollar chip">$500</button>
-                <button type="button" class="wager-chip" data-denomination="1000" aria-pressed="false" aria-label="Select and place a 1,000 dollar chip">$1,000</button>
-                <button type="button" class="wager-chip" data-denomination="5000" aria-pressed="false" aria-label="Select and place a 5,000 dollar chip">$5,000</button>
-              </div>
-              <div class="wager-tray" aria-label="Current chip stack">
-                <span class="tray-label">Stack:</span>
-                <span id="wager-stack" class="wager-stack">$5</span>
-              </div>
-              <div class="wager-actions">
-                <button type="button" id="undo-chip" class="btn-secondary btn-wager-control" aria-label="Undo last chip placement">Undo last chip</button>
-                <button type="button" id="clear-bet" class="btn-secondary btn-wager-control" aria-label="Clear all chips from wager">Clear bet</button>
-              </div>
-              <div id="wager-help" class="wager-help" role="status">Tap a chip to add it. Chips are removed last in, first out.</div>
-            </div>
-            <div class="side-bets-wrapper" id="side-bets-wrapper">
-              <button class="side-bets-toggle" id="side-bets-toggle" type="button" aria-expanded="false" aria-controls="side-bets-content">
-                Side Bets <span id="side-bets-count" class="side-bets-active-count" style="display: none;">0</span>
-                <span class="toggle-icon" aria-hidden="true">▼</span>
-              </button>
-              <div id="side-bets-offer-summary" class="side-bets-offer-summary" role="status" aria-live="polite"></div>
-              <div class="side-bets-section" id="side-bets-content">
-                <div class="side-bet" data-tooltip="Bet on your first 2 cards being a pair&#10;&#10;Mixed Pair: 5:1&#10;Colored Pair: 10:1&#10;Perfect Pair: 30:1">
-                  <h3 class="side-bet-label">Perfect Pairs</h3>
-                  <span class="side-bet-limit">$5–$50 · up to 30:1</span>
-                  <button type="button" class="side-bet-target" data-bet-key="perfectPairs" aria-label="Select Perfect Pairs as the chip target" aria-pressed="false">Place selected chip here</button>
-                  <div class="side-bet-stack" id="perfect-pairs-stack" aria-label="Perfect Pairs chip stack">No chips placed</div>
-                  <div class="side-bet-total">Total: <strong id="pp-amount">$0</strong></div>
-                  <div class="side-bet-actions"><button class="btn-chip-small side-bet-undo" data-bet-key="perfectPairs" aria-label="Undo last Perfect Pairs chip" type="button">Undo last chip</button><button class="btn-chip-small side-bet-clear" data-bet-key="perfectPairs" aria-label="Clear Perfect Pairs side bet" type="button">Clear side bet</button></div>
-                </div>
-                <div class="side-bet" data-tooltip="Your 2 cards + dealer's up card form a poker hand&#10;&#10;Flush: 5:1&#10;Straight: 10:1&#10;Three of a Kind: 30:1&#10;Straight Flush: 40:1&#10;Suited Trips: 100:1">
-                  <h3 class="side-bet-label">21+3</h3>
-                  <span class="side-bet-limit">$5–$50 · up to 100:1</span>
-                  <button type="button" class="side-bet-target" data-bet-key="twentyOnePlus3" aria-label="Select 21 plus 3 as the chip target" aria-pressed="false">Place selected chip here</button>
-                  <div class="side-bet-stack" id="twentyone-plus3-stack" aria-label="21 plus 3 chip stack">No chips placed</div>
-                  <div class="side-bet-total">Total: <strong id="tp-amount">$0</strong></div>
-                  <div class="side-bet-actions"><button class="btn-chip-small side-bet-undo" data-bet-key="twentyOnePlus3" aria-label="Undo last 21 plus 3 chip" type="button">Undo last chip</button><button class="btn-chip-small side-bet-clear" data-bet-key="twentyOnePlus3" aria-label="Clear 21 plus 3 side bet" type="button">Clear side bet</button></div>
-                </div>
-                <div class="side-bet" data-tooltip="Bet on your first 2 cards totaling 20&#10;&#10;Any 20: 4:1&#10;Suited 20: 9:1&#10;Matched 20: 19:1&#10;Q♥ Pair: 125:1&#10;Q♥ Pair + Dealer BJ: 1000:1">
-                  <h3 class="side-bet-label">Lucky Ladies</h3>
-                  <span class="side-bet-limit">$5–$25 · up to 1,000:1</span>
-                  <button type="button" class="side-bet-target" data-bet-key="luckyLadies" aria-label="Select Lucky Ladies as the chip target" aria-pressed="false">Place selected chip here</button>
-                  <div class="side-bet-stack" id="lucky-ladies-stack" aria-label="Lucky Ladies chip stack">No chips placed</div>
-                  <div class="side-bet-total">Total: <strong id="ll-amount">$0</strong></div>
-                  <div class="side-bet-actions"><button class="btn-chip-small side-bet-undo" data-bet-key="luckyLadies" aria-label="Undo last Lucky Ladies chip" type="button">Undo last chip</button><button class="btn-chip-small side-bet-clear" data-bet-key="luckyLadies" aria-label="Clear Lucky Ladies side bet" type="button">Clear side bet</button></div>
-                </div>
-                <div class="side-bet" data-tooltip="Bet on dealer busting&#10;&#10;3-card bust: 2:1&#10;4-card bust: 4:1&#10;5-card bust: 12:1&#10;6-card bust: 50:1&#10;7-card bust: 100:1&#10;8+ cards: 250:1">
-                  <h3 class="side-bet-label">Buster BJ</h3>
-                  <span class="side-bet-limit">$5–$50 or main bet · up to 250:1</span>
-                  <button type="button" class="side-bet-target" data-bet-key="busterBlackjack" aria-label="Select Buster Blackjack as the chip target" aria-pressed="false">Place selected chip here</button>
-                  <div class="side-bet-stack" id="buster-blackjack-stack" aria-label="Buster Blackjack chip stack">No chips placed</div>
-                  <div class="side-bet-total">Total: <strong id="bb-amount">$0</strong></div>
-                  <div class="side-bet-actions"><button class="btn-chip-small side-bet-undo" data-bet-key="busterBlackjack" aria-label="Undo last Buster Blackjack chip" type="button">Undo last chip</button><button class="btn-chip-small side-bet-clear" data-bet-key="busterBlackjack" aria-label="Clear Buster Blackjack side bet" type="button">Clear side bet</button></div>
-                </div>
-              </div>
-            </div>
-          </div>
-          <button id="deal-btn" class="btn-primary">Deal</button>
-        </div>
-
-        <!-- Playing phase buttons -->
-        <div id="playing-controls" class="action-controls hidden">
-          <button id="hit-btn" class="btn-action" data-action="hit">Hit (H)</button>
-          <button id="stand-btn" class="btn-action" data-action="stand">Stand (S)</button>
-          <button id="double-btn" class="btn-action" data-action="double">Double (D)</button>
-          <button id="split-btn" class="btn-action" data-action="split">Split (P)</button>
-          <button id="surrender-btn" class="btn-action btn-surrender" data-action="surrender">
-            <span class="surrender-text">Surrender (R)</span>
-            <span class="surrender-type-badge"></span>
-          </button>
-        </div>
-
-        <!-- Early Surrender buttons -->
-        <div id="early-surrender-controls" class="action-controls hidden">
-          <span class="surrender-prompt">Early Surrender?</span>
-          <button id="early-surrender-yes" class="btn-action">Yes (R)</button>
-          <button id="early-surrender-no" class="btn-action">No</button>
-        </div>
-
-        <!-- Insurance buttons -->
-        <div id="insurance-controls" class="action-controls hidden">
-          <span class="insurance-prompt">Insurance?</span>
-          <button id="insurance-yes" class="btn-action">Yes</button>
-          <button id="insurance-no" class="btn-action">No</button>
-        </div>
-
-        <!-- Result phase buttons -->
-        <div id="result-controls" class="action-controls hidden">
-          <button id="new-hand-btn" class="btn-primary">Continue (N)</button>
-        </div>
+      <!-- Multiplayer: player seats (hidden by default) -->
+      <section id="seats-container" class="seats-container hidden" aria-label="Player seats">
+        <div class="player-seat" data-seat="0"><div class="seat-header"><span class="seat-name">Player 1</span><span class="seat-badge">AI</span></div><div class="seat-money"><span class="seat-bankroll">$1000</span><span class="seat-bet">Bet: $0</span></div><div class="seat-hand"></div><div class="seat-foot"><span class="seat-value"></span><span class="seat-status"></span></div><div class="seat-sidebets"></div></div>
+        <div class="player-seat" data-seat="1"><div class="seat-header"><span class="seat-name">Player 2</span><span class="seat-badge">AI</span></div><div class="seat-money"><span class="seat-bankroll">$1000</span><span class="seat-bet">Bet: $0</span></div><div class="seat-hand"></div><div class="seat-foot"><span class="seat-value"></span><span class="seat-status"></span></div><div class="seat-sidebets"></div></div>
+        <div class="player-seat" data-seat="2"><div class="seat-header"><span class="seat-name">Player 3</span><span class="seat-badge">AI</span></div><div class="seat-money"><span class="seat-bankroll">$1000</span><span class="seat-bet">Bet: $0</span></div><div class="seat-hand"></div><div class="seat-foot"><span class="seat-value"></span><span class="seat-status"></span></div><div class="seat-sidebets"></div></div>
+        <div class="player-seat" data-seat="3"><div class="seat-header"><span class="seat-name">Player 4</span><span class="seat-badge">AI</span></div><div class="seat-money"><span class="seat-bankroll">$1000</span><span class="seat-bet">Bet: $0</span></div><div class="seat-hand"></div><div class="seat-foot"><span class="seat-value"></span><span class="seat-status"></span></div><div class="seat-sidebets"></div></div>
+        <div class="player-seat" data-seat="4"><div class="seat-header"><span class="seat-name">Player 5</span><span class="seat-badge">AI</span></div><div class="seat-money"><span class="seat-bankroll">$1000</span><span class="seat-bet">Bet: $0</span></div><div class="seat-hand"></div><div class="seat-foot"><span class="seat-value"></span><span class="seat-status"></span></div><div class="seat-sidebets"></div></div>
+        <div class="player-seat" data-seat="5"><div class="seat-header"><span class="seat-name">Player 6</span><span class="seat-badge">AI</span></div><div class="seat-money"><span class="seat-bankroll">$1000</span><span class="seat-bet">Bet: $0</span></div><div class="seat-hand"></div><div class="seat-foot"><span class="seat-value"></span><span class="seat-status"></span></div><div class="seat-sidebets"></div></div>
       </section>
     </main>
 
-    <!-- Status bar -->
-    <footer id="status-bar" role="region" aria-label="Game status">
-      <div id="message" role="status" aria-live="polite">Place your bet and click Deal to start!</div>
+    <!-- Dock: status line + controls -->
+    <footer id="dock">
+      <p id="message" role="status" aria-live="polite">Place your bet and press Deal to start.</p>
+
+      <section id="action-area" aria-label="Game actions">
+        <!-- Betting -->
+        <div id="betting-controls" class="action-controls betting-controls">
+          <div class="side-bets-wrapper hidden" id="side-bets-wrapper">
+            <div class="side-bets-section" id="side-bets-content">
+              <p id="side-bets-offer-summary" class="side-bets-offer-summary"></p>
+              <div class="side-bet">
+                <div class="side-bet-head"><h3 class="side-bet-label">Perfect Pairs</h3><span class="side-bet-limit">$5–$50</span></div>
+                <p class="side-bet-pays">Pair 5:1 · Same color 10:1 · Same suit 30:1</p>
+                <div class="side-bet-stack" id="perfect-pairs-stack">No chips placed</div>
+                <div class="side-bet-foot">
+                  <span class="side-bet-total">Total <strong id="pp-amount">$0</strong></span>
+                  <button type="button" class="side-bet-target" data-bet-key="perfectPairs" aria-label="Put chips on Perfect Pairs" aria-pressed="false">Add chips here</button>
+                </div>
+                <div class="side-bet-actions"><button class="btn-chip-small side-bet-undo" data-bet-key="perfectPairs" aria-label="Undo last Perfect Pairs chip" type="button">Undo</button><button class="btn-chip-small side-bet-clear" data-bet-key="perfectPairs" aria-label="Clear Perfect Pairs side bet" type="button">Clear</button></div>
+              </div>
+              <div class="side-bet">
+                <div class="side-bet-head"><h3 class="side-bet-label">21+3</h3><span class="side-bet-limit">$5–$50</span></div>
+                <p class="side-bet-pays">Your 2 cards + dealer up card: Flush 5:1 · Straight 10:1 · Trips 30:1 · Straight flush 40:1 · Suited trips 100:1</p>
+                <div class="side-bet-stack" id="twentyone-plus3-stack">No chips placed</div>
+                <div class="side-bet-foot">
+                  <span class="side-bet-total">Total <strong id="tp-amount">$0</strong></span>
+                  <button type="button" class="side-bet-target" data-bet-key="twentyOnePlus3" aria-label="Put chips on 21 plus 3" aria-pressed="false">Add chips here</button>
+                </div>
+                <div class="side-bet-actions"><button class="btn-chip-small side-bet-undo" data-bet-key="twentyOnePlus3" aria-label="Undo last 21 plus 3 chip" type="button">Undo</button><button class="btn-chip-small side-bet-clear" data-bet-key="twentyOnePlus3" aria-label="Clear 21 plus 3 side bet" type="button">Clear</button></div>
+              </div>
+              <div class="side-bet">
+                <div class="side-bet-head"><h3 class="side-bet-label">Lucky Ladies</h3><span class="side-bet-limit">$5–$25</span></div>
+                <p class="side-bet-pays">First 2 cards total 20: Any 4:1 · Suited 9:1 · Matched 19:1 · Q♥ pair 125:1 · Q♥ pair + dealer BJ 1000:1</p>
+                <div class="side-bet-stack" id="lucky-ladies-stack">No chips placed</div>
+                <div class="side-bet-foot">
+                  <span class="side-bet-total">Total <strong id="ll-amount">$0</strong></span>
+                  <button type="button" class="side-bet-target" data-bet-key="luckyLadies" aria-label="Put chips on Lucky Ladies" aria-pressed="false">Add chips here</button>
+                </div>
+                <div class="side-bet-actions"><button class="btn-chip-small side-bet-undo" data-bet-key="luckyLadies" aria-label="Undo last Lucky Ladies chip" type="button">Undo</button><button class="btn-chip-small side-bet-clear" data-bet-key="luckyLadies" aria-label="Clear Lucky Ladies side bet" type="button">Clear</button></div>
+              </div>
+              <div class="side-bet">
+                <div class="side-bet-head"><h3 class="side-bet-label">Buster Blackjack</h3><span class="side-bet-limit">$5–$50, up to main bet</span></div>
+                <p class="side-bet-pays">Dealer busts with 3 cards 2:1 · 4: 4:1 · 5: 12:1 · 6: 50:1 · 7: 100:1 · 8+: 250:1</p>
+                <div class="side-bet-stack" id="buster-blackjack-stack">No chips placed</div>
+                <div class="side-bet-foot">
+                  <span class="side-bet-total">Total <strong id="bb-amount">$0</strong></span>
+                  <button type="button" class="side-bet-target" data-bet-key="busterBlackjack" aria-label="Put chips on Buster Blackjack" aria-pressed="false">Add chips here</button>
+                </div>
+                <div class="side-bet-actions"><button class="btn-chip-small side-bet-undo" data-bet-key="busterBlackjack" aria-label="Undo last Buster Blackjack chip" type="button">Undo</button><button class="btn-chip-small side-bet-clear" data-bet-key="busterBlackjack" aria-label="Clear Buster Blackjack side bet" type="button">Clear</button></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="betting-row">
+            <div class="bet-spot" id="bet-spot">
+              <div class="bet-spot-top">
+                <span class="bet-spot-label">Your bet</span>
+                <span id="bet-limits" class="bet-limits">Table $5–$500</span>
+              </div>
+              <strong id="bet-amount" class="bet-amount">$5</strong>
+              <span id="wager-stack" class="wager-stack" aria-label="Chips in your bet">$5</span>
+              <button type="button" id="main-bet-target" class="main-bet-target" data-bet-key="main" aria-pressed="true" aria-label="Put chips on the main bet">Adding here</button>
+            </div>
+
+            <div class="chip-rack" role="group" aria-label="Add a chip">
+              <button type="button" class="wager-chip" data-denomination="5" aria-pressed="true" aria-label="Add a 5 dollar chip"><span>5</span></button>
+              <button type="button" class="wager-chip" data-denomination="25" aria-pressed="false" aria-label="Add a 25 dollar chip"><span>25</span></button>
+              <button type="button" class="wager-chip" data-denomination="100" aria-pressed="false" aria-label="Add a 100 dollar chip"><span>100</span></button>
+              <button type="button" class="wager-chip" data-denomination="500" aria-pressed="false" aria-label="Add a 500 dollar chip"><span>500</span></button>
+              <button type="button" class="wager-chip" data-denomination="1000" aria-pressed="false" aria-label="Add a 1,000 dollar chip"><span>1K</span></button>
+              <button type="button" class="wager-chip" data-denomination="5000" aria-pressed="false" aria-label="Add a 5,000 dollar chip"><span>5K</span></button>
+            </div>
+
+            <div class="wager-actions">
+              <button type="button" id="undo-chip" class="btn-quiet btn-wager-control" aria-label="Undo last chip">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span>Undo</span>
+              </button>
+              <button type="button" id="clear-bet" class="btn-quiet btn-wager-control" aria-label="Clear bet">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg><span>Clear</span>
+              </button>
+            </div>
+
+            <div class="deal-group">
+              <button class="side-bets-toggle hidden" id="side-bets-toggle" type="button" aria-expanded="false" aria-controls="side-bets-content">
+                Side bets <span id="side-bets-count" class="side-bets-active-count" style="display: none;">0</span>
+                <svg class="toggle-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6"/></svg>
+              </button>
+              <button id="deal-btn" class="btn-primary btn-deal" type="button" data-primary>Deal <kbd aria-hidden="true">↵</kbd></button>
+            </div>
+          </div>
+          <p id="wager-help" class="wager-help" role="status">Tap a chip to add it to your bet.</p>
+        </div>
+
+        <!-- Playing -->
+        <div id="playing-controls" class="action-controls playing-controls hidden">
+          <button id="hit-btn" class="btn-action btn-hit" data-action="hit" data-primary type="button" aria-keyshortcuts="h">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Hit</span><kbd aria-hidden="true">H</kbd>
+          </button>
+          <button id="stand-btn" class="btn-action btn-stand" data-action="stand" type="button" aria-keyshortcuts="s">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14"/></svg><span>Stand</span><kbd aria-hidden="true">S</kbd>
+          </button>
+          <button id="double-btn" class="btn-action btn-minor" data-action="double" type="button" aria-keyshortcuts="d">
+            <span class="btn-glyph" aria-hidden="true">×2</span><span>Double</span><kbd aria-hidden="true">D</kbd>
+          </button>
+          <button id="split-btn" class="btn-action btn-minor" data-action="split" type="button" aria-keyshortcuts="p">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20v-6M12 14 6 6m6 8 6-8M6 6v4M6 6h4m8 0v4m0-4h-4"/></svg><span>Split</span><kbd aria-hidden="true">P</kbd>
+          </button>
+          <button id="surrender-btn" class="btn-action btn-minor btn-surrender" data-action="surrender" type="button" aria-keyshortcuts="r">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 21V4m0 0h11l-2 4 2 4H5"/></svg><span class="surrender-text">Surrender</span><span class="surrender-type-badge"></span><kbd aria-hidden="true">R</kbd>
+          </button>
+        </div>
+
+        <!-- Early surrender (multiplayer) -->
+        <div id="early-surrender-controls" class="action-controls prompt-controls hidden">
+          <span class="surrender-prompt">Surrender early? <small>Get half your bet back before the dealer checks for blackjack.</small></span>
+          <div class="prompt-buttons">
+            <button id="early-surrender-yes" class="btn-action btn-stand" type="button" aria-keyshortcuts="y">Surrender <kbd aria-hidden="true">Y</kbd></button>
+            <button id="early-surrender-no" class="btn-action btn-hit" type="button" data-primary aria-keyshortcuts="n">Keep playing <kbd aria-hidden="true">N</kbd></button>
+          </div>
+        </div>
+
+        <!-- Insurance -->
+        <div id="insurance-controls" class="action-controls prompt-controls hidden">
+          <span class="insurance-prompt">Insurance? <small>The dealer shows an ace. Insurance costs half your bet and pays 2 to 1 if the dealer has blackjack.</small></span>
+          <div class="prompt-buttons">
+            <button id="insurance-yes" class="btn-action btn-stand" type="button" aria-keyshortcuts="y">Take insurance <kbd aria-hidden="true">Y</kbd></button>
+            <button id="insurance-no" class="btn-action btn-hit" type="button" data-primary aria-keyshortcuts="n">No thanks <kbd aria-hidden="true">N</kbd></button>
+          </div>
+        </div>
+
+        <!-- Result -->
+        <div id="result-controls" class="action-controls hidden">
+          <button id="new-hand-btn" class="btn-primary btn-deal" type="button" data-primary aria-keyshortcuts="n">Next hand <kbd aria-hidden="true">N</kbd></button>
+        </div>
+      </section>
     </footer>
 
-    <!-- Start screen modal -->
-    <div id="start-screen" class="modal" role="dialog" aria-labelledby="start-title" aria-modal="true">
-      <div class="modal-content">
-        <h2 id="start-title">Blackjack</h2>
-        <p>Beat the dealer to 21!</p>
-        <div class="start-options">
-          <div class="option-row">
-            <label for="game-mode">Game Mode:</label>
-            <select id="game-mode">
-              <option value="single">Single Player</option>
-              <option value="multiplayer">Multiplayer (vs AI)</option>
-            </select>
+    <!-- Start screen -->
+    <div id="start-screen" class="modal" role="dialog" aria-labelledby="start-title" aria-describedby="start-tagline" aria-modal="true">
+      <div class="modal-content start-content">
+        <div class="modal-scroll">
+          <div class="start-hero" aria-hidden="true">
+            <div class="card card-sprite sprite-ace-spades hero-card hero-card-1"></div>
+            <div class="card card-sprite sprite-king-hearts hero-card hero-card-2"></div>
           </div>
-          <div id="multiplayer-options" class="multiplayer-options hidden">
-            <div class="option-row">
-              <label for="num-players">Number of Players:</label>
-              <select id="num-players">
-                <option value="2">2 Players</option>
-                <option value="3">3 Players</option>
-                <option value="4" selected>4 Players</option>
-                <option value="5">5 Players</option>
-                <option value="6">6 Players</option>
-              </select>
-            </div>
-          </div>
-          <div class="option-row">
-            <label for="starting-bankroll">Starting Bankroll:</label>
-            <select id="starting-bankroll">
-              <option value="100">$100</option>
-              <option value="500">$500</option>
-              <option value="1000" selected>$1000</option>
-              <option value="5000">$5000</option>
-            </select>
-          </div>
-          <div class="option-row">
-            <label for="min-bet-input">Table Minimum:</label>
-            <input type="number" id="min-bet-input" value="5" min="5" step="5" inputmode="numeric" aria-describedby="bet-limit-help bet-limit-error">
-          </div>
-          <div class="option-row">
-            <label for="max-bet-input">Table Maximum:</label>
-            <input type="number" id="max-bet-input" value="500" min="5" step="5" inputmode="numeric" aria-describedby="bet-limit-help bet-limit-error">
-          </div>
-          <p id="bet-limit-help" class="option-hint bet-limit-help">Use positive whole dollars in $5 increments. The maximum may be higher than your bankroll.</p>
-          <p id="bet-limit-error" class="form-error" role="alert" aria-live="polite"></p>
-          <div class="option-divider">Optional Side Bets</div>
-          <p id="side-bet-config-help" class="option-hint side-bet-config-help">Choose game-provided offers for this table. Payouts and rules are fixed; this does not create custom rules.</p>
-          <div class="option-row">
-            <label for="side-bet-preset">Offer preset:</label>
-            <select id="side-bet-preset" aria-describedby="side-bet-config-help side-bet-config-summary">
-              <option value="none" selected>No side bets</option>
-              <option value="popular">Popular casino bets</option>
-              <option value="all">All supported bets</option>
-              <option value="custom">Choose supported bets</option>
-            </select>
-          </div>
-          <div id="side-bet-config-chooser" class="side-bet-config-chooser hidden" aria-label="Supported side bets">
-            <label class="config-side-bet"><input type="checkbox" data-config-side-bet="perfectPairs"><span><strong>Perfect Pairs</strong><small>First two cards form a pair · $5–$50 · up to 30:1</small></span></label>
-            <label class="config-side-bet"><input type="checkbox" data-config-side-bet="twentyOnePlus3"><span><strong>21+3</strong><small>Your first two cards plus dealer up card · $5–$50 · up to 100:1</small></span></label>
-            <label class="config-side-bet"><input type="checkbox" data-config-side-bet="luckyLadies"><span><strong>Lucky Ladies</strong><small>First two cards total 20 · $5–$25 · up to 1,000:1</small></span></label>
-            <label class="config-side-bet"><input type="checkbox" data-config-side-bet="busterBlackjack"><span><strong>Buster Blackjack</strong><small>Bet on a dealer bust · $5–$50 or main bet · up to 250:1</small></span></label>
-          </div>
-          <p id="side-bet-config-summary" class="side-bet-config-summary" role="status" aria-live="polite">No side bets configured.</p>
-          <div class="option-row">
-            <label for="variant-select">Variant:</label>
-            <select id="variant-select">
-              <option value="american" selected>American (2 cards)</option>
-              <option value="european">European (1 card)</option>
-            </select>
-          </div>
-          <div class="option-row">
-            <label for="num-decks">Number of Decks:</label>
-            <select id="num-decks">
-              <option value="1">1 Deck</option>
-              <option value="2">2 Decks</option>
-              <option value="4">4 Decks</option>
-              <option value="6" selected>6 Decks</option>
-              <option value="8">8 Decks</option>
-            </select>
-          </div>
-          <div class="option-row">
-            <label for="strategy-select">Betting Strategy:</label>
-            <select id="strategy-select">
-              <option value="manual" selected>Manual</option>
-              <option value="flat">Flat ($10)</option>
-              <option value="martingale">Martingale</option>
-              <option value="progressive">Progressive</option>
-              <option value="percentage">2% Bankroll</option>
-              <option value="dalembert">D'Alembert</option>
-              <option value="fibonacci">Fibonacci</option>
-              <option value="labouchere">Labouchere</option>
-            </select>
-          </div>
-          <div class="option-row">
-            <label for="seed-input">Seed (optional):</label>
-            <input type="number" id="seed-input" placeholder="Random" min="0" max="999999999">
-          </div>
-          <div class="option-divider">House Rules</div>
-          <div class="option-row checkbox-row">
-            <label>
-              <input type="checkbox" id="hit-soft-17">
-              Dealer hits soft 17
-            </label>
-          </div>
-          <div class="option-row checkbox-row">
-            <label>
-              <input type="checkbox" id="allow-early-surrender">
-              Early surrender
-              <span class="option-hint">(before dealer checks)</span>
-            </label>
-          </div>
-          <div class="option-row checkbox-row">
-            <label>
-              <input type="checkbox" id="allow-late-surrender">
-              Late surrender
-              <span class="option-hint">(after dealer checks)</span>
-            </label>
-          </div>
-          <div class="option-row checkbox-row">
-            <label>
-              <input type="checkbox" id="resplit-aces" checked>
-              Re-split aces allowed
-            </label>
-          </div>
-          <div class="option-divider">Accessibility</div>
-          <div class="option-row">
-            <label for="motion-effects">Motion Effects:</label>
-            <select id="motion-effects">
-              <option value="full">Full</option>
-              <option value="reduced">Reduced</option>
-              <option value="off">Off</option>
-            </select>
-          </div>
-          <div class="option-row">
-            <label for="ai-pacing">AI Pacing:</label>
-            <select id="ai-pacing">
-              <option value="fast">Fast</option>
-              <option value="standard" selected>Standard</option>
-              <option value="relaxed">Relaxed</option>
-            </select>
-          </div>
-          <div class="option-divider">Tools</div>
-          <div class="option-row checkbox-row">
-            <label>
-              <input type="checkbox" id="show-card-count">
-              Show card count
-            </label>
-          </div>
-          <div class="option-row" id="counting-system-row" style="display: none;">
-            <label for="counting-system">Counting System:</label>
-            <select id="counting-system">
-              <option value="hilo" selected>Hi-Lo</option>
-              <option value="ko">KO Count</option>
-              <option value="redseven">Red Seven</option>
-              <option value="wonghalves">Wong Halves</option>
-            </select>
+          <h2 id="start-title">Blackjack</h2>
+          <p id="start-tagline" class="start-tagline">Get closer to 21 than the dealer without going over.</p>
+
+          <div class="start-options">
+            <fieldset class="segmented-field">
+              <legend>Table</legend>
+              <div class="segmented">
+                <label><input type="radio" name="game-mode" value="single" checked><span>Just you and the dealer</span></label>
+                <label><input type="radio" name="game-mode" value="multiplayer"><span>Full table with AI players</span></label>
+              </div>
+            </fieldset>
+
+            <fieldset id="multiplayer-options" class="segmented-field multiplayer-options hidden">
+              <legend>Players at the table, including you</legend>
+              <div class="segmented segmented-compact">
+                <label><input type="radio" name="num-players" value="2"><span>2</span></label>
+                <label><input type="radio" name="num-players" value="3"><span>3</span></label>
+                <label><input type="radio" name="num-players" value="4" checked><span>4</span></label>
+                <label><input type="radio" name="num-players" value="5"><span>5</span></label>
+                <label><input type="radio" name="num-players" value="6"><span>6</span></label>
+              </div>
+            </fieldset>
+
+            <fieldset class="segmented-field">
+              <legend>Starting bankroll</legend>
+              <div class="segmented segmented-compact">
+                <label><input type="radio" name="starting-bankroll" value="100"><span>$100</span></label>
+                <label><input type="radio" name="starting-bankroll" value="500"><span>$500</span></label>
+                <label><input type="radio" name="starting-bankroll" value="1000" checked><span>$1,000</span></label>
+                <label><input type="radio" name="starting-bankroll" value="5000"><span>$5,000</span></label>
+              </div>
+            </fieldset>
+
+            <details class="settings-group" id="table-rules-group">
+              <summary><span>Table rules</span><small>Bet limits, decks, side bets, house rules</small></summary>
+              <div class="settings-body">
+                <div class="option-grid">
+                  <div class="option-row">
+                    <label for="min-bet-input">Table minimum ($)</label>
+                    <input type="number" id="min-bet-input" value="5" min="5" step="5" inputmode="numeric" aria-describedby="bet-limit-help bet-limit-error">
+                  </div>
+                  <div class="option-row">
+                    <label for="max-bet-input">Table maximum ($)</label>
+                    <input type="number" id="max-bet-input" value="500" min="5" step="5" inputmode="numeric" aria-describedby="bet-limit-help bet-limit-error">
+                  </div>
+                </div>
+                <p id="bet-limit-help" class="option-hint">Whole dollars in steps of $5. The maximum can be higher than your bankroll.</p>
+                <p id="bet-limit-error" class="form-error" role="alert"></p>
+
+                <div class="option-grid">
+                  <div class="option-row">
+                    <label for="num-decks">Decks in the shoe</label>
+                    <select id="num-decks">
+                      <option value="1">1 deck</option>
+                      <option value="2">2 decks</option>
+                      <option value="4">4 decks</option>
+                      <option value="6" selected>6 decks</option>
+                      <option value="8">8 decks</option>
+                    </select>
+                  </div>
+                  <div class="option-row">
+                    <label for="variant-select">Dealer's starting cards</label>
+                    <select id="variant-select">
+                      <option value="american" selected>American (2 cards, one face down)</option>
+                      <option value="european">European (1 card)</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div class="option-checks">
+                  <label class="check-row"><input type="checkbox" id="hit-soft-17"><span>Dealer hits soft 17</span></label>
+                  <label class="check-row"><input type="checkbox" id="allow-early-surrender"><span>Early surrender <small>before the dealer checks for blackjack</small></span></label>
+                  <label class="check-row"><input type="checkbox" id="allow-late-surrender"><span>Late surrender <small>after the dealer checks for blackjack</small></span></label>
+                  <label class="check-row"><input type="checkbox" id="resplit-aces" checked><span>Re-split aces allowed</span></label>
+                </div>
+
+                <div class="option-row option-row-wide">
+                  <label for="side-bet-preset">Side bets offered</label>
+                  <select id="side-bet-preset" aria-describedby="side-bet-config-summary">
+                    <option value="none" selected>No side bets</option>
+                    <option value="popular">Popular (Perfect Pairs, 21+3)</option>
+                    <option value="all">All four</option>
+                    <option value="custom">Let me choose</option>
+                  </select>
+                </div>
+                <div id="side-bet-config-chooser" class="side-bet-config-chooser hidden" role="group" aria-label="Choose side bets">
+                  <label class="config-side-bet"><input type="checkbox" data-config-side-bet="perfectPairs"><span><strong>Perfect Pairs</strong><small>Your first two cards are a pair · $5–$50 · up to 30:1</small></span></label>
+                  <label class="config-side-bet"><input type="checkbox" data-config-side-bet="twentyOnePlus3"><span><strong>21+3</strong><small>Your two cards plus the dealer's up card make a poker hand · $5–$50 · up to 100:1</small></span></label>
+                  <label class="config-side-bet"><input type="checkbox" data-config-side-bet="luckyLadies"><span><strong>Lucky Ladies</strong><small>Your first two cards total 20 · $5–$25 · up to 1,000:1</small></span></label>
+                  <label class="config-side-bet"><input type="checkbox" data-config-side-bet="busterBlackjack"><span><strong>Buster Blackjack</strong><small>The dealer busts · $5–$50, up to your main bet · up to 250:1</small></span></label>
+                </div>
+                <p id="side-bet-config-summary" class="side-bet-config-summary" role="status">No side bets.</p>
+              </div>
+            </details>
+
+            <details class="settings-group">
+              <summary><span>Comfort</span><small>Motion and AI speed</small></summary>
+              <div class="settings-body">
+                <div class="option-grid">
+                  <div class="option-row">
+                    <label for="motion-effects">Motion effects</label>
+                    <select id="motion-effects">
+                      <option value="full">Full</option>
+                      <option value="reduced">Reduced</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </div>
+                  <div class="option-row">
+                    <label for="ai-pacing">AI player speed</label>
+                    <select id="ai-pacing">
+                      <option value="fast">Fast</option>
+                      <option value="standard" selected>Standard</option>
+                      <option value="relaxed">Relaxed</option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <details class="settings-group">
+              <summary><span>Practice tools</span><small>Auto-betting, card counting, fixed shuffle</small></summary>
+              <div class="settings-body">
+                <div class="option-grid">
+                  <div class="option-row">
+                    <label for="strategy-select">Betting</label>
+                    <select id="strategy-select">
+                      <option value="manual" selected>I'll choose my bets</option>
+                      <option value="flat">Flat ($10)</option>
+                      <option value="martingale">Martingale</option>
+                      <option value="progressive">Progressive</option>
+                      <option value="percentage">2% of bankroll</option>
+                      <option value="dalembert">D'Alembert</option>
+                      <option value="fibonacci">Fibonacci</option>
+                      <option value="labouchere">Labouchere</option>
+                    </select>
+                  </div>
+                  <div class="option-row">
+                    <label for="seed-input">Shuffle number <small>(optional)</small></label>
+                    <input type="number" id="seed-input" placeholder="Random" min="0" max="999999999" inputmode="numeric">
+                  </div>
+                </div>
+                <div class="option-checks">
+                  <label class="check-row"><input type="checkbox" id="show-card-count"><span>Show the card count</span></label>
+                </div>
+                <div class="option-row option-row-wide" id="counting-system-row" style="display: none;">
+                  <label for="counting-system">Counting system</label>
+                  <select id="counting-system">
+                    <option value="hilo" selected>Hi-Lo</option>
+                    <option value="ko">KO</option>
+                    <option value="redseven">Red Seven</option>
+                    <option value="wonghalves">Wong Halves</option>
+                  </select>
+                </div>
+              </div>
+            </details>
+            <p id="start-error" class="form-error" role="alert"></p>
           </div>
         </div>
-        <button id="start-game" class="btn-primary">Start Game</button>
-        <button id="show-rules" class="btn-secondary">View Rules</button>
+        <div class="modal-actions">
+          <button id="show-rules" class="btn-quiet" type="button">How to play</button>
+          <button id="start-game" class="btn-primary btn-start" type="button">Deal me in</button>
+        </div>
       </div>
     </div>
 
-    <!-- Rules modal -->
+    <!-- Rules -->
     <div id="rules-modal" class="modal hidden" role="dialog" aria-labelledby="rules-title" aria-modal="true">
       <div class="modal-content rules-content">
-        <h2 id="rules-title">Blackjack Rules</h2>
-        <div id="rules-text">
-          <h3>Objective</h3>
-          <p>Get closer to 21 than the dealer without going over (busting).</p>
+        <div class="modal-scroll">
+          <h2 id="rules-title">How to play</h2>
+          <div id="rules-text">
+            <h3>The goal</h3>
+            <p>Get closer to 21 than the dealer without going over. Going over is called a bust, and you lose right away.</p>
 
-          <h3>Card Values</h3>
-          <ul>
-            <li><strong>Number cards (2-10):</strong> Face value</li>
-            <li><strong>Face cards (J, Q, K):</strong> 10 points</li>
-            <li><strong>Aces:</strong> 1 or 11 points (whichever is better)</li>
-          </ul>
+            <h3>Card values</h3>
+            <ul>
+              <li><strong>2 to 10:</strong> the number on the card</li>
+              <li><strong>Jack, Queen, King:</strong> 10</li>
+              <li><strong>Ace:</strong> 1 or 11, whichever helps you. A hand counting an ace as 11 is called "soft".</li>
+            </ul>
 
-          <h3>Gameplay</h3>
-          <ul>
-            <li><strong>Hit:</strong> Take another card</li>
-            <li><strong>Stand:</strong> Keep your current hand</li>
-            <li><strong>Double Down:</strong> Double your bet and take exactly one more card</li>
-            <li><strong>Split:</strong> Split a pair into two hands (requires matching bet)</li>
-            <li><strong>Insurance:</strong> Side bet when dealer shows an Ace (pays 2:1 if dealer has blackjack)</li>
-          </ul>
+            <h3>Your choices</h3>
+            <ul>
+              <li><strong>Hit:</strong> take another card.</li>
+              <li><strong>Stand:</strong> keep your hand and end your turn.</li>
+              <li><strong>Double:</strong> double your bet, take exactly one more card, then stand.</li>
+              <li><strong>Split:</strong> split a pair into two hands. The second hand needs a matching bet.</li>
+              <li><strong>Surrender:</strong> give up the hand and get half your bet back (only if the table allows it).</li>
+              <li><strong>Insurance:</strong> offered when the dealer shows an ace. It costs half your bet and pays 2 to 1 if the dealer has blackjack.</li>
+            </ul>
 
-          <h3>Winning</h3>
-          <ul>
-            <li><strong>Blackjack (A + 10-value card):</strong> Pays 3:2</li>
-            <li><strong>Regular win:</strong> Pays 1:1</li>
-            <li><strong>Push (tie):</strong> Bet returned</li>
-          </ul>
+            <h3>Payouts</h3>
+            <ul>
+              <li><strong>Blackjack (ace + a 10-value card):</strong> pays 3 to 2</li>
+              <li><strong>Regular win:</strong> pays 1 to 1</li>
+              <li><strong>Push (tie):</strong> your bet comes back</li>
+            </ul>
 
-          <h3>Dealer Rules</h3>
-          <p>Dealer must hit on 16 or less, stand on 17 or more.</p>
+            <h3>The dealer</h3>
+            <p>The dealer must hit on 16 or less and stand on 17 or more. Some tables make the dealer hit a soft 17.</p>
 
-          <h3>Side Bets</h3>
-          <p><strong>Perfect Pairs</strong> - Bet on your first 2 cards being a pair:</p>
-          <ul>
-            <li><strong>Mixed Pair</strong> (different colors): 5:1</li>
-            <li><strong>Colored Pair</strong> (same color): 10:1</li>
-            <li><strong>Perfect Pair</strong> (same suit): 30:1</li>
-          </ul>
-          <p><strong>21+3</strong> - Bet on your 2 cards + dealer's up card forming a poker hand:</p>
-          <ul>
-            <li><strong>Flush</strong>: 5:1</li>
-            <li><strong>Straight</strong>: 10:1</li>
-            <li><strong>Three of a Kind</strong>: 30:1</li>
-            <li><strong>Straight Flush</strong>: 40:1</li>
-            <li><strong>Suited Three of a Kind</strong>: 100:1</li>
-          </ul>
-          <p><strong>Lucky Ladies</strong> - Bet on your first 2 cards totaling 20:</p>
-          <ul>
-            <li><strong>Any 20</strong>: 4:1</li>
-            <li><strong>Suited 20</strong>: 9:1</li>
-            <li><strong>Matched 20</strong> (same rank &amp; suit): 19:1</li>
-            <li><strong>Queen of Hearts Pair</strong>: 125:1</li>
-            <li><strong>Q&#9829; Pair + Dealer BJ</strong>: 1000:1</li>
-          </ul>
-          <p><strong>Buster Blackjack</strong> - Bet on dealer busting:</p>
-          <ul>
-            <li><strong>3-card bust</strong>: 2:1</li>
-            <li><strong>4-card bust</strong>: 4:1</li>
-            <li><strong>5-card bust</strong>: 12:1</li>
-            <li><strong>6-card bust</strong>: 50:1</li>
-            <li><strong>7-card bust</strong>: 100:1</li>
-            <li><strong>8+ card bust</strong>: 250:1</li>
-          </ul>
+            <h3>Keyboard</h3>
+            <ul class="kbd-list">
+              <li><kbd>H</kbd> Hit · <kbd>S</kbd> Stand · <kbd>D</kbd> Double · <kbd>P</kbd> Split · <kbd>R</kbd> Surrender</li>
+              <li><kbd>Y</kbd> / <kbd>N</kbd> answer insurance and early surrender</li>
+              <li><kbd>Enter</kbd> deal · <kbd>N</kbd> next hand · <kbd>Esc</kbd> close a window</li>
+            </ul>
+
+            <h3>Side bets</h3>
+            <p><strong>Perfect Pairs:</strong> your first two cards are a pair.</p>
+            <ul>
+              <li><strong>Mixed pair</strong> (different colors): 5:1</li>
+              <li><strong>Colored pair</strong> (same color): 10:1</li>
+              <li><strong>Perfect pair</strong> (same suit): 30:1</li>
+            </ul>
+            <p><strong>21+3:</strong> your two cards plus the dealer's up card make a poker hand.</p>
+            <ul>
+              <li><strong>Flush</strong>: 5:1</li>
+              <li><strong>Straight</strong>: 10:1</li>
+              <li><strong>Three of a kind</strong>: 30:1</li>
+              <li><strong>Straight flush</strong>: 40:1</li>
+              <li><strong>Suited three of a kind</strong>: 100:1</li>
+            </ul>
+            <p><strong>Lucky Ladies:</strong> your first two cards total 20.</p>
+            <ul>
+              <li><strong>Any 20</strong>: 4:1</li>
+              <li><strong>Suited 20</strong>: 9:1</li>
+              <li><strong>Matched 20</strong> (same rank and suit): 19:1</li>
+              <li><strong>Queen of hearts pair</strong>: 125:1</li>
+              <li><strong>Q&#9829; pair + dealer blackjack</strong>: 1000:1</li>
+            </ul>
+            <p><strong>Buster Blackjack:</strong> the dealer busts.</p>
+            <ul>
+              <li><strong>3-card bust</strong>: 2:1</li>
+              <li><strong>4-card bust</strong>: 4:1</li>
+              <li><strong>5-card bust</strong>: 12:1</li>
+              <li><strong>6-card bust</strong>: 50:1</li>
+              <li><strong>7-card bust</strong>: 100:1</li>
+              <li><strong>8+ card bust</strong>: 250:1</li>
+            </ul>
+          </div>
         </div>
-        <button id="close-rules" class="btn-primary">Close</button>
+        <div class="modal-actions">
+          <button id="close-rules" class="btn-primary" type="button">Got it</button>
+        </div>
       </div>
     </div>
 
-    <!-- Game over modal -->
+    <!-- Game over -->
     <div id="game-over-modal" class="modal hidden" role="dialog" aria-labelledby="game-over-title" aria-modal="true">
-      <div class="modal-content">
-        <h2 id="game-over-title">Game Over</h2>
-        <p id="game-over-message">You've run out of chips!</p>
-        <p id="final-stats"></p>
-        <button id="restart-game" class="btn-primary">Play Again</button>
+      <div class="modal-content gameover-content">
+        <div class="modal-scroll">
+          <h2 id="game-over-title">Out of chips</h2>
+          <p id="game-over-message">You've run out of chips!</p>
+          <div id="final-stats"></div>
+        </div>
+        <div class="modal-actions">
+          <button id="restart-game" class="btn-primary" type="button">Play again</button>
+        </div>
       </div>
     </div>
 
-    <!-- Card preview tooltip -->
-    <div id="card-preview" class="card-preview hidden">
-      <div id="preview-card" class="preview-card-slot"></div>
-      <div id="preview-info" class="preview-info">
-        <div id="preview-name" class="preview-name"></div>
-        <div id="preview-value" class="preview-value"></div>
-      </div>
-    </div>
-
-    <!-- Stats modal -->
+    <!-- Stats -->
     <div id="stats-modal" class="modal hidden" role="dialog" aria-labelledby="stats-title" aria-modal="true">
       <div class="modal-content stats-content">
-        <h2 id="stats-title">Session Statistics</h2>
-
-        <div class="stats-grid">
-          <div class="stats-section">
-            <h3>Hands</h3>
-            <div class="stat-row">
-              <span class="stat-label">Played:</span>
-              <span id="stat-hands-played" class="stat-value">0</span>
+        <div class="modal-scroll">
+          <h2 id="stats-title">This session</h2>
+          <div class="stats-grid">
+            <div class="stats-section">
+              <h3>Hands</h3>
+              <div class="stat-row"><span class="stat-label">Played</span><span id="stat-hands-played" class="stat-value">0</span></div>
+              <div class="stat-row"><span class="stat-label">Won</span><span id="stat-hands-won" class="stat-value win">0</span></div>
+              <div class="stat-row"><span class="stat-label">Lost</span><span id="stat-hands-lost" class="stat-value lose">0</span></div>
+              <div class="stat-row"><span class="stat-label">Pushed</span><span id="stat-pushes" class="stat-value">0</span></div>
+              <div class="stat-row highlight"><span class="stat-label">Win rate</span><span id="stat-win-rate" class="stat-value">0%</span></div>
             </div>
-            <div class="stat-row">
-              <span class="stat-label">Won:</span>
-              <span id="stat-hands-won" class="stat-value win">0</span>
+            <div class="stats-section">
+              <h3>Special plays</h3>
+              <div class="stat-row"><span class="stat-label">Blackjacks</span><span id="stat-blackjacks" class="stat-value">0</span></div>
+              <div class="stat-row"><span class="stat-label">Doubles</span><span id="stat-doubles" class="stat-value">0</span></div>
+              <div class="stat-row"><span class="stat-label">Splits</span><span id="stat-splits" class="stat-value">0</span></div>
+              <div class="stat-row"><span class="stat-label">Insurance</span><span id="stat-insurances" class="stat-value">0</span></div>
+              <div class="stat-row"><span class="stat-label">Side bets won</span><span id="stat-side-bets" class="stat-value">0</span></div>
             </div>
-            <div class="stat-row">
-              <span class="stat-label">Lost:</span>
-              <span id="stat-hands-lost" class="stat-value lose">0</span>
+            <div class="stats-section">
+              <h3>Money</h3>
+              <div class="stat-row"><span class="stat-label">Total wagered</span><span id="stat-total-wagered" class="stat-value">$0</span></div>
+              <div class="stat-row"><span class="stat-label">Total won</span><span id="stat-total-won" class="stat-value win">$0</span></div>
+              <div class="stat-row"><span class="stat-label">Total lost</span><span id="stat-total-lost" class="stat-value lose">$0</span></div>
+              <div class="stat-row highlight"><span class="stat-label">Net</span><span id="stat-net-profit" class="stat-value">$0</span></div>
             </div>
-            <div class="stat-row">
-              <span class="stat-label">Pushed:</span>
-              <span id="stat-pushes" class="stat-value">0</span>
-            </div>
-            <div class="stat-row highlight">
-              <span class="stat-label">Win Rate:</span>
-              <span id="stat-win-rate" class="stat-value">0%</span>
-            </div>
-          </div>
-
-          <div class="stats-section">
-            <h3>Special Plays</h3>
-            <div class="stat-row">
-              <span class="stat-label">Blackjacks:</span>
-              <span id="stat-blackjacks" class="stat-value">0</span>
-            </div>
-            <div class="stat-row">
-              <span class="stat-label">Doubles:</span>
-              <span id="stat-doubles" class="stat-value">0</span>
-            </div>
-            <div class="stat-row">
-              <span class="stat-label">Splits:</span>
-              <span id="stat-splits" class="stat-value">0</span>
-            </div>
-            <div class="stat-row">
-              <span class="stat-label">Insurances:</span>
-              <span id="stat-insurances" class="stat-value">0</span>
-            </div>
-            <div class="stat-row">
-              <span class="stat-label">Side Bets Won:</span>
-              <span id="stat-side-bets" class="stat-value">0</span>
-            </div>
-          </div>
-
-          <div class="stats-section">
-            <h3>Money</h3>
-            <div class="stat-row">
-              <span class="stat-label">Total Wagered:</span>
-              <span id="stat-total-wagered" class="stat-value">$0</span>
-            </div>
-            <div class="stat-row">
-              <span class="stat-label">Total Won:</span>
-              <span id="stat-total-won" class="stat-value win">$0</span>
-            </div>
-            <div class="stat-row">
-              <span class="stat-label">Total Lost:</span>
-              <span id="stat-total-lost" class="stat-value lose">$0</span>
-            </div>
-            <div class="stat-row highlight">
-              <span class="stat-label">Net Profit:</span>
-              <span id="stat-net-profit" class="stat-value">$0</span>
-            </div>
-          </div>
-
-          <div class="stats-section">
-            <h3>Records</h3>
-            <div class="stat-row">
-              <span class="stat-label">Biggest Win:</span>
-              <span id="stat-biggest-win" class="stat-value win">$0</span>
-            </div>
-            <div class="stat-row">
-              <span class="stat-label">Biggest Loss:</span>
-              <span id="stat-biggest-loss" class="stat-value lose">$0</span>
-            </div>
-            <div class="stat-row">
-              <span class="stat-label">Peak Bankroll:</span>
-              <span id="stat-max-bankroll" class="stat-value">$0</span>
-            </div>
-            <div class="stat-row">
-              <span class="stat-label">Lowest Bankroll:</span>
-              <span id="stat-min-bankroll" class="stat-value">$0</span>
+            <div class="stats-section">
+              <h3>Records</h3>
+              <div class="stat-row"><span class="stat-label">Biggest win</span><span id="stat-biggest-win" class="stat-value win">$0</span></div>
+              <div class="stat-row"><span class="stat-label">Biggest loss</span><span id="stat-biggest-loss" class="stat-value lose">$0</span></div>
+              <div class="stat-row"><span class="stat-label">Peak bankroll</span><span id="stat-max-bankroll" class="stat-value">$0</span></div>
+              <div class="stat-row"><span class="stat-label">Lowest bankroll</span><span id="stat-min-bankroll" class="stat-value">$0</span></div>
             </div>
           </div>
         </div>
-
-        <button id="close-stats" class="btn-primary">Close</button>
+        <div class="modal-actions">
+          <button id="close-stats" class="btn-primary" type="button">Close</button>
+        </div>
       </div>
     </div>
   </div>

@@ -83,6 +83,8 @@ class GameState {
   animateDealing = false;
   animateDealerFlip = false;
   lastHitCardId = null;
+  // Bankroll before the current round's wagers, used to report the net result
+  roundStartBankroll = null;
 }
 
 // Multiplayer state
@@ -96,6 +98,7 @@ class MultiplayerGameState {
   aiTurnDelay = 800;              // ms between AI decisions
   aiPacing = 'standard';           // fast | standard | relaxed
   isAnimating = false;            // Prevent actions during animations
+  roundStartBankroll = null;      // Human bankroll before the round's wagers
 }
 
 // Game mode: 'single' or 'multiplayer'
@@ -115,6 +118,60 @@ function applyMotionMode(mode) {
 }
 
 applyMotionMode(motionMode);
+
+// ============================================================================
+// Display helpers
+// ============================================================================
+
+const RANK_NAMES = { A: 'Ace', J: 'Jack', Q: 'Queen', K: 'King' };
+
+function cardName(card) {
+  const rank = card?.meta?.rank;
+  return `${RANK_NAMES[rank] || rank} of ${card?.meta?.suit}`;
+}
+
+/** Best total for a set of cards plus whether an ace is counted as 11. */
+function handTotals(cards = []) {
+  let total = 0;
+  let aces = 0;
+  for (const card of cards) {
+    const rank = card?.meta?.rank;
+    if (rank === 'A') { aces++; total += 1; }
+    else if (rank === 'J' || rank === 'Q' || rank === 'K') total += 10;
+    else total += Number(rank) || 0;
+  }
+  const soft = aces > 0 && total + 10 <= 21;
+  return { value: soft ? total + 10 : total, soft };
+}
+
+function describeTotal(cards) {
+  const { value, soft } = handTotals(cards);
+  return soft ? `soft ${value}` : String(value);
+}
+
+function formatMoney(amount) {
+  const abs = Math.abs(Number(amount) || 0);
+  const hasCents = Math.round(abs * 100) % 100 !== 0;
+  return `$${abs.toLocaleString('en-US', {
+    minimumFractionDigits: hasCents ? 2 : 0,
+    maximumFractionDigits: 2
+  })}`;
+}
+
+function formatSigned(amount) {
+  if (amount > 0) return `+${formatMoney(amount)}`;
+  if (amount < 0) return `\u2212${formatMoney(amount)}`;
+  return formatMoney(0);
+}
+
+/** Ends text with a period unless it already ends with punctuation. */
+function sentence(text) {
+  return /[.!?…]$/.test(text) ? text : `${text}.`;
+}
+
+function motionAllowed() {
+  return motionMode === 'full';
+}
 
 // ============================================================================
 // Betting Strategies
@@ -621,7 +678,15 @@ function resetSideBetStacks() {
 const elements = {
   // Header
   bankrollDisplay: document.getElementById('bankroll-display'),
+  bankrollDelta: document.getElementById('bankroll-delta'),
   betDisplay: document.getElementById('bet-display'),
+  rulesBtn: document.getElementById('rules-btn'),
+
+  // Table
+  gameArea: document.getElementById('game-area'),
+  actionArea: document.getElementById('action-area'),
+  feltLine1: document.getElementById('felt-line-1'),
+  feltLine2: document.getElementById('felt-line-2'),
 
   // Dealer
   dealerHand: document.getElementById('dealer-hand'),
@@ -680,7 +745,8 @@ const elements = {
   gameOverModal: document.getElementById('game-over-modal'),
 
   // Start screen
-  startingBankroll: document.getElementById('starting-bankroll'),
+  startError: document.getElementById('start-error'),
+  tableRulesGroup: document.getElementById('table-rules-group'),
   minBetInput: document.getElementById('min-bet-input'),
   maxBetInput: document.getElementById('max-bet-input'),
   betLimitError: document.getElementById('bet-limit-error'),
@@ -769,18 +835,135 @@ const elements = {
   countingSystemSelect: document.getElementById('counting-system'),
 
   // Multiplayer elements
-  gameModeSelect: document.getElementById('game-mode'),
+  gameModeRadios: document.querySelectorAll('input[name="game-mode"]'),
   multiplayerOptions: document.getElementById('multiplayer-options'),
-  numPlayersSelect: document.getElementById('num-players'),
   phaseBanner: document.getElementById('phase-banner'),
   phaseText: document.getElementById('phase-text'),
   seatsContainer: document.getElementById('seats-container'),
   playerSeats: document.querySelectorAll('.player-seat'),
-  mobileCarousel: document.getElementById('mobile-carousel'),
-  carouselTrack: document.getElementById('carousel-track'),
-  carouselDots: document.getElementById('carousel-dots'),
   playerSection: document.getElementById('player-section'),
 };
+
+function getRadioValue(name, fallback) {
+  const checked = document.querySelector(`input[name="${name}"]:checked`);
+  return checked ? checked.value : fallback;
+}
+
+function isAnyModalOpen() {
+  return [elements.startScreen, elements.rulesModal, elements.statsModal, elements.gameOverModal]
+    .some(modal => modal && !modal.classList.contains('hidden'));
+}
+
+/**
+ * Keeps keyboard focus on a usable control as the dock swaps between betting,
+ * playing, and result controls. Focus is only moved when it would otherwise be
+ * lost (on the page body, or on a control that just disappeared or was disabled).
+ */
+function focusPrimaryAction() {
+  requestAnimationFrame(() => {
+    if (isAnyModalOpen()) return;
+    const active = document.activeElement;
+    const activeUsable = active && active !== document.body &&
+      active.getClientRects().length > 0 && !active.disabled;
+    if (activeUsable) return;
+    const group = [...elements.actionArea.querySelectorAll('.action-controls')]
+      .find(g => !g.classList.contains('hidden'));
+    if (!group) return;
+    const target = group.querySelector('[data-primary]:not(:disabled)') ||
+      [...group.querySelectorAll('button:not(:disabled)')].find(b => b.getClientRects().length > 0);
+    if (target) target.focus({ preventScroll: true });
+  });
+}
+
+// ---- Bankroll display (counts toward the new value) ----
+let displayedBankroll = null;
+let bankrollAnimation = null;
+
+function displayBankroll(value) {
+  const target = Number(value) || 0;
+  const el = elements.bankrollDisplay;
+  if (displayedBankroll === null || !motionAllowed() || Math.abs(target - displayedBankroll) < 1) {
+    if (bankrollAnimation) cancelAnimationFrame(bankrollAnimation);
+    bankrollAnimation = null;
+    displayedBankroll = target;
+    el.textContent = formatMoney(target);
+    el.classList.remove('counting');
+    return;
+  }
+  if (bankrollAnimation && el.dataset.target === String(target)) return;
+  if (bankrollAnimation) cancelAnimationFrame(bankrollAnimation);
+  const from = displayedBankroll;
+  const start = performance.now();
+  const duration = Math.min(900, 350 + Math.abs(target - from) * 2);
+  el.dataset.target = String(target);
+  el.classList.add('counting');
+  const step = (now) => {
+    const t = Math.min(1, (now - start) / duration);
+    const eased = 1 - Math.pow(1 - t, 3);
+    const current = from + (target - from) * eased;
+    displayedBankroll = t < 1 ? current : target;
+    el.textContent = formatMoney(t < 1 ? Math.round(current) : target);
+    if (t < 1) {
+      bankrollAnimation = requestAnimationFrame(step);
+    } else {
+      bankrollAnimation = null;
+      el.classList.remove('counting');
+    }
+  };
+  bankrollAnimation = requestAnimationFrame(step);
+}
+
+function flashBankrollDelta(net) {
+  const el = elements.bankrollDelta;
+  if (!el) return;
+  el.textContent = net === 0 ? 'Even' : formatSigned(net);
+  el.className = `bankroll-delta ${net > 0 ? 'win' : net < 0 ? 'lose' : 'push'}`;
+  void el.offsetWidth; // restart the animation
+  el.classList.add('show');
+}
+
+/** Prints the table rules on the felt for the current game settings. */
+function updateFeltPrint() {
+  if (!elements.feltLine1 || !elements.feltLine2) return;
+  elements.feltLine1.textContent = 'BLACKJACK PAYS 3 TO 2';
+  const dealerRule = state.dealerHitsSoft17 ? 'Dealer hits soft 17' : 'Dealer stands on all 17s';
+  const insurance = state.variant === 'american' ? ' \u00b7 Insurance pays 2 to 1' : '';
+  elements.feltLine2.textContent = `${dealerRule}${insurance}`;
+}
+
+function setOutcome(target, outcome) {
+  if (!target) return;
+  target.classList.remove('outcome-win', 'outcome-lose', 'outcome-push', 'outcome-blackjack');
+  if (outcome) target.classList.add(`outcome-${outcome}`);
+}
+
+/** Fills the result plaque with a title, the net amount, and an optional detail. */
+function setResultBanner(kind, title, net = null, detail = '') {
+  const banner = elements.resultBanner;
+  banner.replaceChildren();
+  const titleEl = document.createElement('span');
+  titleEl.className = 'result-title';
+  titleEl.textContent = title;
+  banner.appendChild(titleEl);
+  if (net !== null) {
+    const amountEl = document.createElement('span');
+    amountEl.className = 'result-amount';
+    amountEl.textContent = net === 0 ? 'Bet returned' : formatSigned(net);
+    banner.appendChild(amountEl);
+  }
+  if (detail) {
+    const detailEl = document.createElement('span');
+    detailEl.className = 'result-detail';
+    detailEl.textContent = detail;
+    banner.appendChild(detailEl);
+  }
+  banner.className = `result-banner ${kind}`;
+}
+
+function setPlainBanner(kind, text) {
+  elements.resultBanner.textContent = text;
+  elements.resultBanner.className = `result-banner ${kind}`;
+}
 
 const modalState = new Map();
 const focusableSelector = 'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -868,16 +1051,36 @@ function createCardElement(card, options = {}) {
   if (options.animate) {
     div.classList.add(options.animate);
   }
+  if (options.order !== undefined) div.style.setProperty('--deal-order', String(options.order));
+  if (options.drawIndex !== undefined) div.style.setProperty('--draw-i', String(options.drawIndex));
+  if (options.zIndex !== undefined) div.style.zIndex = String(options.zIndex);
 
   // Accessibility
   div.setAttribute('role', 'listitem');
-  if (!options.faceDown) {
-    div.setAttribute('aria-label', `${card.label} of ${card.meta.suit}`);
-  } else {
-    div.setAttribute('aria-label', 'Face down card');
-  }
+  div.setAttribute('aria-label', options.faceDown ? 'Face-down card' : cardName(card));
 
   return div;
+}
+
+/**
+ * Renders cards into a container, animating only the cards that are new since
+ * the last render. Used by multiplayer seats and the multiplayer dealer.
+ */
+function renderCardsInto(container, cards, { mini = false } = {}) {
+  const previous = Number(container.dataset.cardCount || 0);
+  const animateNew = cards.length > previous;
+  container.replaceChildren();
+  cards.forEach((card, i) => {
+    const options = {};
+    if (animateNew && i >= previous) {
+      options.animate = 'card-in';
+      options.order = i - previous;
+    }
+    const cardEl = createCardElement(card, options);
+    if (mini) cardEl.classList.add('mini-card');
+    container.appendChild(cardEl);
+  });
+  container.dataset.cardCount = String(cards.length);
 }
 
 // ============================================================================
@@ -912,8 +1115,11 @@ function render() {
   const gameState = state.isSplit ? state.game.getSplitGameState() : state.game.getGameState();
 
   // Update header
-  elements.bankrollDisplay.textContent = `$${gameState.bankroll}`;
-  elements.betDisplay.textContent = `Bet: $${state.currentBet}`;
+  displayBankroll(gameState.bankroll);
+  const shownBet = state.phase === 'betting' || !gameState.currentBet
+    ? state.currentBet
+    : gameState.currentBet;
+  elements.betDisplay.textContent = formatMoney(shownBet);
 
   // Update deck count label in dealer area
   if (elements.deckCountLabel) {
@@ -924,6 +1130,7 @@ function render() {
   updateCardCountDisplay(gameState);
 
   // Render hands
+  elements.playerSection.classList.toggle('is-split', state.isSplit);
   if (state.isSplit) {
     renderSplitHands(gameState);
   } else {
@@ -940,6 +1147,8 @@ function render() {
 
   // Update hand values
   updateHandValues(gameState);
+
+  focusPrimaryAction();
 }
 
 function renderPlayerHand(gameState) {
@@ -951,12 +1160,13 @@ function renderPlayerHand(gameState) {
     const card = cards[i];
     const options = {};
 
-    // Add deal animation if this is a fresh deal
+    // Add deal animation if this is a fresh deal (player, dealer, player, dealer)
     if (state.animateDealing) {
       options.animate = 'deal-animation';
+      options.order = i * 2;
     }
     // Add hit animation for the last card if it was just hit
-    else if (state.lastHitCardId && card.id === state.lastHitCardId) {
+    else if (state.lastHitCardId && card.id === state.lastHitCardId && i === cards.length - 1) {
       options.animate = 'hit-animation';
     }
 
@@ -989,13 +1199,20 @@ function renderSplitHands(gameState) {
     const value = document.createElement('span');
     value.className = 'hand-value';
     if (hand.busted) {
-      value.textContent = 'BUST';
+      value.textContent = 'Bust';
       value.classList.add('busted');
     } else if (hand.blackjack) {
       value.textContent = '21';
       value.classList.add('blackjack');
     } else {
-      value.textContent = hand.value;
+      const totals = handTotals(hand.cards);
+      value.textContent = totals.soft ? `Soft ${hand.value}` : hand.value;
+    }
+    if (hand.active) {
+      const tag = document.createElement('span');
+      tag.className = 'turn-tag';
+      tag.textContent = ' · your turn';
+      label.appendChild(tag);
     }
 
     header.appendChild(label);
@@ -1003,16 +1220,24 @@ function renderSplitHands(gameState) {
 
     const cardsDiv = document.createElement('div');
     cardsDiv.className = 'split-hand-cards';
+    cardsDiv.setAttribute('role', 'list');
+    cardsDiv.setAttribute('aria-label', `Hand ${i + 1} cards`);
 
-    for (const card of hand.cards) {
-      const cardEl = createCardElement(card);
-      cardsDiv.appendChild(cardEl);
-    }
+    const previousCount = state.splitCardCounts?.[i] ?? hand.cards.length;
+    hand.cards.forEach((card, ci) => {
+      const options = {};
+      if (ci >= previousCount) {
+        options.animate = 'hit-animation';
+        options.order = ci - previousCount;
+      }
+      cardsDiv.appendChild(createCardElement(card, options));
+    });
 
     handDiv.appendChild(header);
     handDiv.appendChild(cardsDiv);
     elements.splitHands.appendChild(handDiv);
   }
+  state.splitCardCounts = gameState.splitHands.map(hand => hand.cards.length);
 }
 
 function renderDealerHand(gameState) {
@@ -1021,18 +1246,25 @@ function renderDealerHand(gameState) {
   const dealerCards = gameState.dealerHand.cards;
   const showAll = gameState.gameOver || state.phase === 'result';
 
+  const isAmerican = state.game.variant === 'american';
+  const initialDealerCards = isAmerican ? 2 : 1;
   for (let i = 0; i < dealerCards.length; i++) {
     const card = dealerCards[i];
-    const isFaceDown = !showAll && i === 0 && state.game.variant === 'american' && !card.faceUp;
-    const options = { faceDown: isFaceDown };
+    const isFaceDown = !showAll && i === 0 && isAmerican && !card.faceUp;
+    // Later cards overlap earlier ones from the left; keep earlier cards on top.
+    const options = { faceDown: isFaceDown, zIndex: dealerCards.length - i };
 
     // Add deal animation if this is a fresh deal
     if (state.animateDealing) {
       options.animate = 'deal-animation';
+      options.order = i * 2 + 1;
     }
-    // Add flip animation for the hole card when it's being revealed
-    else if (state.animateDealerFlip && i === 0 && !isFaceDown) {
+    // Reveal: flip the hole card, then slide in each card the dealer draws
+    else if (state.animateDealerFlip && i === 0 && isAmerican && !isFaceDown) {
       options.animate = 'flip-animation';
+    } else if (state.animateDealerFlip && i >= initialDealerCards) {
+      options.animate = 'dealer-draw';
+      options.drawIndex = i - initialDealerCards;
     }
 
     const cardEl = createCardElement(card, options);
@@ -1046,16 +1278,20 @@ function updateHandValues(gameState) {
     elements.playerValue.textContent = '';
   } else {
     const pv = gameState.playerHand;
-    if (pv.busted) {
-      elements.playerValue.textContent = 'BUST';
+    if (pv.cards.length === 0) {
+      elements.playerValue.textContent = '';
+      elements.playerValue.classList.remove('busted', 'blackjack');
+    } else if (pv.busted) {
+      elements.playerValue.textContent = `Bust · ${pv.value}`;
       elements.playerValue.classList.add('busted');
       elements.playerValue.classList.remove('blackjack');
     } else if (pv.blackjack) {
-      elements.playerValue.textContent = 'BLACKJACK!';
+      elements.playerValue.textContent = 'Blackjack';
       elements.playerValue.classList.add('blackjack');
       elements.playerValue.classList.remove('busted');
     } else {
-      elements.playerValue.textContent = pv.value;
+      const totals = handTotals(pv.cards);
+      elements.playerValue.textContent = totals.soft ? `Soft ${pv.value}` : pv.value;
       elements.playerValue.classList.remove('busted', 'blackjack');
     }
   }
@@ -1064,21 +1300,30 @@ function updateHandValues(gameState) {
   const dv = gameState.dealerHand;
   const showAll = gameState.gameOver || state.phase === 'result';
 
-  if (showAll) {
+  elements.dealerValue.classList.remove('busted', 'blackjack');
+  if (dv.cards.length === 0) {
+    elements.dealerValue.textContent = '';
+  } else if (showAll) {
     if (dv.busted) {
-      elements.dealerValue.textContent = 'BUST';
+      elements.dealerValue.textContent = `Bust · ${dv.value}`;
       elements.dealerValue.classList.add('busted');
     } else if (dv.blackjack) {
-      elements.dealerValue.textContent = 'BLACKJACK!';
+      elements.dealerValue.textContent = 'Blackjack';
       elements.dealerValue.classList.add('blackjack');
     } else {
-      elements.dealerValue.textContent = dv.value;
-      elements.dealerValue.classList.remove('busted', 'blackjack');
+      const totals = handTotals(dv.cards);
+      elements.dealerValue.textContent = totals.soft ? `Soft ${dv.value}` : dv.value;
     }
   } else {
-    elements.dealerValue.textContent = dv.visibleValue || '?';
-    elements.dealerValue.classList.remove('busted', 'blackjack');
+    elements.dealerValue.textContent = dealerShowsText(dv.visibleCards, dv.visibleValue);
   }
+}
+
+/** "Shows 10", or "Shows A" when the dealer's only visible card is an ace. */
+function dealerShowsText(visibleCards = [], visibleValue) {
+  if (!visibleValue) return '';
+  if (visibleCards.length === 1 && visibleCards[0]?.meta?.rank === 'A') return 'Shows A';
+  return `Shows ${visibleValue}`;
 }
 
 function updateControls(gameState) {
@@ -1110,7 +1355,7 @@ function updateControls(gameState) {
 }
 
 function updateBettingControls() {
-  elements.betAmount.textContent = `$${state.currentBet}`;
+  elements.betAmount.textContent = formatMoney(state.currentBet);
   updateWagerUI();
 
   const bankroll = state.game ? state.game.bankroll : state.initialBankroll;
@@ -1119,7 +1364,7 @@ function updateBettingControls() {
   // Chip placement is a manual wager control. Automated strategies continue
   // to own the numeric wager and simply explain why the rack is unavailable.
   if (isAutoStrategy) {
-    elements.wagerHelp.textContent = 'Automated strategy sets this wager; chip placement is unavailable.';
+    elements.wagerHelp.textContent = 'Auto-betting sets your bet. Chips are turned off.';
   }
 
   // A round requires the table minimum and must fit within available funds.
@@ -1142,18 +1387,25 @@ function getSideBetTotal() {
 function updateWagerUI() {
   if (!elements.wagerStack) return;
 
-  elements.betAmount.textContent = `$${state.currentBet}`;
+  elements.betAmount.textContent = formatMoney(state.currentBet);
+  if (gameMode === 'single' || mpState.phase === 'betting') {
+    elements.betDisplay.textContent = formatMoney(state.currentBet);
+  }
   elements.wagerStack.replaceChildren();
   if (state.betChips.length > 0) {
-    state.betChips.forEach((value, index) => {
+    // Show the most recent chips; the total is printed beside the stack.
+    state.betChips.slice(-12).forEach((value) => {
       const chip = document.createElement('span');
       chip.className = 'stack-chip';
+      chip.dataset.value = String(value);
       chip.textContent = `$${value.toLocaleString()}`;
-      chip.setAttribute('aria-label', `Chip ${index + 1}: ${value.toLocaleString()} dollars`);
       elements.wagerStack.appendChild(chip);
     });
+    elements.wagerStack.setAttribute('aria-label',
+      `${state.betChips.length} chip${state.betChips.length === 1 ? '' : 's'} in your bet`);
   } else {
-    elements.wagerStack.textContent = 'No chips placed';
+    elements.wagerStack.textContent = state.bettingStrategy === 'manual' ? 'No chips yet' : 'Auto bet';
+    elements.wagerStack.setAttribute('aria-label', 'No chips in your bet');
   }
 
   const isAutoStrategy = state.bettingStrategy !== 'manual';
@@ -1179,8 +1431,10 @@ function updateWagerUI() {
   });
   elements.undoChip.disabled = isAutoStrategy || state.betChips.length === 0;
   elements.clearBet.disabled = isAutoStrategy || state.betChips.length === 0;
-  elements.mainBetTarget.setAttribute('aria-pressed', String(state.selectedBetTarget === 'main'));
-  elements.mainBetTarget.classList.toggle('selected-target', state.selectedBetTarget === 'main');
+  const mainSelected = state.selectedBetTarget === 'main';
+  elements.mainBetTarget.setAttribute('aria-pressed', String(mainSelected));
+  elements.mainBetTarget.classList.toggle('selected-target', mainSelected);
+  elements.mainBetTarget.textContent = mainSelected ? 'Adding here' : 'Add chips here';
   elements.mainBetTarget.disabled = isAutoStrategy;
 }
 
@@ -1205,6 +1459,7 @@ function updatePlayingControls(gameState) {
 
   // Hide surrender if not allowed, update styling based on surrender type
   const surrenderAllowed = state.allowEarlySurrender || state.allowLateSurrender;
+  elements.surrenderBtn.classList.remove('hidden');
   elements.surrenderBtn.style.display = surrenderAllowed ? '' : 'none';
 
   // Update surrender button styling and badge based on type available
@@ -1226,6 +1481,31 @@ function updatePlayingControls(gameState) {
     // No surrender available, clear badge
     if (surrenderBadge) surrenderBadge.textContent = '';
   }
+
+  explainDisabledActions();
+}
+
+const DISABLED_ACTION_REASONS = {
+  hit: 'Not available right now',
+  stand: 'Not available right now',
+  double: 'Only on your first two cards, with enough bankroll to match your bet',
+  split: 'Only with a pair, and enough bankroll to match your bet',
+  surrender: 'Only on your first two cards, before you take any other action'
+};
+
+/** Gives disabled action buttons a short reason (tooltip + description). */
+function explainDisabledActions() {
+  for (const [action, reason] of Object.entries(DISABLED_ACTION_REASONS)) {
+    const button = elements[`${action}Btn`];
+    if (!button) continue;
+    if (button.disabled) {
+      button.title = reason;
+      button.setAttribute('aria-description', reason);
+    } else {
+      button.removeAttribute('title');
+      button.removeAttribute('aria-description');
+    }
+  }
 }
 
 function updateSideBetUI() {
@@ -1233,11 +1513,11 @@ function updateSideBetUI() {
   const sideBetRuntimeVisible = offeredIds.length > 0 &&
     (gameMode === 'single' || mpState.phase === 'betting');
   elements.sideBetsWrapper.classList.toggle('hidden', !sideBetRuntimeVisible);
-  elements.sideBetsWrapper.setAttribute('aria-hidden', String(!sideBetRuntimeVisible));
+  elements.sideBetsToggle.classList.toggle('hidden', !sideBetRuntimeVisible);
   if (elements.sideBetsOfferSummary) {
     elements.sideBetsOfferSummary.textContent = offeredIds.length > 0
-      ? `Configured offers: ${offeredIds.map((id) => SIDE_BET_CONFIG[id].label).join(', ')}. Place a main bet before adding side chips.`
-      : 'No side bets configured for this table.';
+      ? 'Pick a side bet with "Add chips here", then tap chips below. You need a main bet first.'
+      : 'No side bets at this table.';
   }
   document.querySelectorAll('.side-bet').forEach((container) => {
     const target = container.querySelector('.side-bet-target');
@@ -1265,11 +1545,11 @@ function updateSideBetUI() {
     if (stack.length === 0) {
       stackEl.textContent = 'No chips placed';
     } else {
-      stack.forEach((chip, index) => {
+      stack.forEach((chip) => {
         const chipEl = document.createElement('span');
         chipEl.className = 'side-stack-chip';
+        chipEl.dataset.value = String(chip);
         chipEl.textContent = `$${chip.toLocaleString()}`;
-        chipEl.setAttribute('aria-label', `Chip ${index + 1}: ${chip.toLocaleString()} dollars`);
         stackEl.appendChild(chipEl);
       });
     }
@@ -1279,6 +1559,7 @@ function updateSideBetUI() {
   elements.sideBetTargets.forEach((target) => {
     const key = target.dataset.betKey;
     target.setAttribute('aria-pressed', String(state.selectedBetTarget === key));
+    target.textContent = state.selectedBetTarget === key ? 'Adding here' : 'Add chips here';
     const config = SIDE_BET_CONFIG[key];
     if (!config) return;
     const current = state[config.amountProperty];
@@ -1377,30 +1658,34 @@ function hideStatsModal() {
 // ============================================================================
 
 /**
- * Triggers a screen-shake animation on #app for high-impact moments
- * (bust, loss, blackjack). intensity: 'normal' | 'hard'
+ * Briefly emphasizes the result plaque. The board itself never shakes.
  */
-function triggerScreenShake(intensity = 'normal') {
-  // Keep result feedback anchored to the result banner instead of moving the
-  // entire game board. The class is intentionally static in CSS.
+function triggerScreenShake() {
   elements.resultBanner.classList.add('settled-emphasis');
   setTimeout(() => elements.resultBanner.classList.remove('settled-emphasis'), 900);
 }
 
 /**
- * Shows a floating popup (e.g. "+$30" or "BLACKJACK!") that rises and fades.
- * type: 'win' | 'blackjack' | 'lose'
+ * Shows a floating amount (e.g. "+$30") that rises from a hand and fades.
+ * type: 'win' | 'blackjack' | 'lose' | 'push'
  */
-function showFloatingPopup(text, type = 'win') {
-  const app = document.getElementById('app');
-  if (!app) return;
+function showFloatingPopup(text, type = 'win', anchor = elements.playerSection) {
+  if (!anchor || motionMode === 'off') return;
   const popup = document.createElement('div');
   popup.className = `floating-popup ${type}`;
+  popup.setAttribute('aria-hidden', 'true');
   popup.textContent = text;
-  app.appendChild(popup);
-  // Remove after the float-up animation completes
-  setTimeout(() => popup.remove(), 1700);
+  anchor.appendChild(popup);
+  setTimeout(() => popup.remove(), 1800);
 }
+
+const RESULT_COPY = {
+  'agent-blackjack': { kind: 'blackjack', title: 'Blackjack!' },
+  agent: { kind: 'win', title: 'You win' },
+  dealer: { kind: 'lose', title: 'Dealer wins' },
+  push: { kind: 'push', title: 'Push' },
+  surrender: { kind: 'surrender', title: 'Surrendered' }
+};
 
 function showResult(result) {
   state.phase = 'result';
@@ -1408,8 +1693,24 @@ function showResult(result) {
   // Track last result for betting strategies
   state.lastResult = result;
 
-  let message = '';
-  let bannerClass = '';
+  // Settle the dealer-dependent side bets first so the net includes them.
+  const dealerSideBetResults = state.game.resolveDealerDependentSideBets();
+  if (dealerSideBetResults) {
+    recordSideBetWins(dealerSideBetResults);
+    displaySideBetResults(state.game.sideBetResults);
+  }
+
+  const bankroll = state.game.bankroll;
+  const net = state.roundStartBankroll === null ? 0 : bankroll - state.roundStartBankroll;
+  const fullState = state.game.getGameState();
+  const dealerCards = fullState.dealerHand.cards;
+  const dealerBusted = handTotals(dealerCards).value > 21;
+  const dealerText = dealerBusted ? 'Dealer busts' : `Dealer ${handTotals(dealerCards).value}`;
+
+  let kind = '';
+  let title = '';
+  let detail = '';
+  let playerBusted = false;
 
   if (state.isSplit) {
     // Show split results
@@ -1430,20 +1731,25 @@ function showResult(result) {
     // Record split results in stats
     stats.recordSplitResults(splitState.results, state.game.splitBets, state.game.bankroll);
 
+    const parts = [];
+    if (wins) parts.push(`${wins} won`);
+    if (losses) parts.push(`${losses} lost`);
+    if (pushes) parts.push(`${pushes} pushed`);
+    detail = `${parts.join(' · ')} · ${dealerText}`;
     if (wins > losses) {
-      message = `Won ${wins} hand${wins > 1 ? 's' : ''}!`;
-      bannerClass = 'win';
+      kind = 'win';
+      title = `Won ${wins} of ${splitState.results.length}`;
     } else if (losses > wins) {
-      message = `Lost ${losses} hand${losses > 1 ? 's' : ''}`;
-      bannerClass = 'lose';
+      kind = 'lose';
+      title = `Lost ${losses} of ${splitState.results.length}`;
     } else {
-      message = 'Push';
-      bannerClass = 'push';
+      kind = 'push';
+      title = 'Split even';
     }
   } else {
     // The engine updates its settled wager when a hand is doubled. Read that
     // value instead of the UI bet, which remains the next-hand bet amount.
-    const settledBet = state.game.getGameState().currentBet;
+    const settledBet = fullState.currentBet;
 
     // Calculate payout for stats
     let payout = 0;
@@ -1460,62 +1766,41 @@ function showResult(result) {
     // Record hand result
     stats.recordHandResult(result, settledBet, payout, state.game.bankroll);
 
-    switch (result) {
-      case 'agent-blackjack':
-        message = 'BLACKJACK!';
-        bannerClass = 'blackjack';
-        break;
-      case 'agent':
-        message = 'You Win!';
-        bannerClass = 'win';
-        break;
-      case 'dealer':
-        message = 'Dealer Wins';
-        bannerClass = 'lose';
-        break;
-      case 'push':
-        message = 'Push';
-        bannerClass = 'push';
-        break;
-      case 'surrender':
-        message = 'Surrendered';
-        bannerClass = 'surrender';
-        break;
+    const copy = RESULT_COPY[result] || { kind: 'push', title: 'Hand over' };
+    kind = copy.kind;
+    title = copy.title;
+    playerBusted = fullState.playerHand.busted;
+    const playerTotal = fullState.playerHand.value;
+
+    if (result === 'dealer' && playerBusted) {
+      title = 'Bust';
+      detail = `You went over with ${playerTotal}`;
+    } else if (result === 'agent' && dealerBusted) {
+      detail = `Dealer busts · you had ${playerTotal}`;
+    } else if (result === 'agent-blackjack') {
+      detail = 'Pays 3 to 2';
+    } else if (result === 'surrender') {
+      detail = 'Half your bet returned';
+    } else if (result === 'dealer' && fullState.dealerHand.blackjack) {
+      detail = 'Dealer has blackjack';
+    } else {
+      detail = `You ${playerTotal} · ${dealerText}`;
     }
   }
 
-  elements.resultBanner.textContent = message;
-  elements.resultBanner.className = `result-banner ${bannerClass}`;
+  if (state.roundSideBets > 0) detail = `${detail ? `${detail} · ` : ''}includes side bets`;
+  setResultBanner(kind, title, net, detail);
   elements.resultBanner.classList.remove('hidden');
+  setOutcome(elements.playerSection, kind === 'surrender' ? 'lose' : kind);
+  triggerScreenShake();
 
-  // High-impact animation hooks (Balatro-style screen shake + floating popup)
-  const busted = (() => {
-    const gs = state.isSplit ? state.game.getSplitGameState() : state.game.getGameState();
-    return !state.isSplit && gs.playerHand.busted;
-  })();
-
-  switch (bannerClass) {
-    case 'blackjack':
-      triggerScreenShake('hard');
-      showFloatingPopup('BLACKJACK!', 'blackjack');
-      break;
-    case 'win':
-      triggerScreenShake('normal');
-      // Net win = currentBet (1:1). For split, just show WIN!
-      if (state.isSplit) {
-        showFloatingPopup('WIN!', 'win');
-      } else {
-        const settledBet = state.game.getGameState().currentBet;
-        showFloatingPopup(`+$${settledBet}`, 'win');
-      }
-      break;
-    case 'lose':
-      triggerScreenShake(busted ? 'hard' : 'normal');
-      break;
+  if (net !== 0 || kind === 'push') {
+    showFloatingPopup(net === 0 ? 'Push' : formatSigned(net), kind === 'surrender' ? 'lose' : kind);
   }
+  flashBankrollDelta(net);
 
   // Play result sound
-  switch (bannerClass) {
+  switch (kind) {
     case 'blackjack':
       sounds.blackjack();
       break;
@@ -1523,33 +1808,21 @@ function showResult(result) {
       sounds.win();
       break;
     case 'lose':
-      // Check if player busted for different sound
-      const gameState = state.isSplit ? state.game.getSplitGameState() : state.game.getGameState();
-      if (!state.isSplit && gameState.playerHand.busted) {
+      if (playerBusted) {
         sounds.bust();
       } else {
         sounds.lose();
       }
       break;
     case 'push':
+    case 'surrender':
       sounds.push();
       break;
-    case 'surrender':
-      sounds.push(); // Neutral sound for surrender
-      break;
   }
 
-  // Resolve dealer-dependent side bets (Lucky Ladies, Buster Blackjack)
-  const dealerSideBetResults = state.game.resolveDealerDependentSideBets();
-  if (dealerSideBetResults) {
-    recordSideBetWins(dealerSideBetResults);
-    // Update display with all side bet results (including newly resolved ones)
-    displaySideBetResults(state.game.sideBetResults);
-  }
-
-  // Update message with payout info
-  const bankroll = state.game.bankroll;
-  elements.message.textContent = `Bankroll: $${bankroll}`;
+  // One polite announcement covers the outcome, the reason, and the bankroll.
+  const netText = net === 0 ? 'Your bet comes back.' : `${net > 0 ? 'You win' : 'You lose'} ${formatMoney(net)}.`;
+  elements.message.textContent = `${sentence(title)} ${detail ? sentence(detail) + ' ' : ''}${netText} Bankroll ${formatMoney(bankroll)}.`;
   elements.message.classList.add('important');
 
   render();
@@ -1561,22 +1834,30 @@ function showResult(result) {
 }
 
 function showGameOver() {
-  elements.gameOverMessage.textContent = "You've run out of chips!";
+  elements.gameOverMessage.textContent = 'Thanks for playing. Start a new table to keep going.';
 
   // Show summary stats
   const netProfit = stats.getNetProfit();
   const profitText = netProfit >= 0 ? `+$${netProfit.toFixed(0)}` : `-$${Math.abs(netProfit).toFixed(0)}`;
 
-  elements.finalStats.innerHTML = `
-    <div style="text-align: left; margin: 15px 0;">
-      <div>Hands Played: ${stats.handsPlayed}</div>
-      <div>Won: ${stats.handsWon} | Lost: ${stats.handsLost} | Push: ${stats.handsPushed}</div>
-      <div>Win Rate: ${stats.getWinRate()}%</div>
-      <div>Blackjacks: ${stats.blackjacks}</div>
-      <div style="margin-top: 10px;">Total Wagered: $${stats.totalWagered.toFixed(0)}</div>
-      <div>Net Result: ${profitText}</div>
-    </div>
-  `;
+  const rows = [
+    ['Hands played', stats.handsPlayed],
+    ['Won · lost · pushed', `${stats.handsWon} · ${stats.handsLost} · ${stats.handsPushed}`],
+    ['Win rate', `${stats.getWinRate()}%`],
+    ['Blackjacks', stats.blackjacks],
+    ['Total wagered', formatMoney(stats.totalWagered)],
+    ['Net result', profitText]
+  ];
+  const list = document.createElement('dl');
+  list.className = 'final-stats';
+  for (const [label, value] of rows) {
+    const dt = document.createElement('dt');
+    dt.textContent = label;
+    const dd = document.createElement('dd');
+    dd.textContent = String(value);
+    list.append(dt, dd);
+  }
+  elements.finalStats.replaceChildren(list);
   openModal(elements.gameOverModal);
 }
 
@@ -1596,6 +1877,9 @@ function initGame() {
     variant: state.variant,
     seed: state.seed,
     dealerHitsSoft17: state.dealerHitsSoft17,
+    // The single-player engine has one surrender switch (offered on the first
+    // two cards); either house-rule checkbox turns it on.
+    allowSurrender: state.allowEarlySurrender || state.allowLateSurrender,
     allowEarlySurrender: state.allowEarlySurrender,
     allowLateSurrender: state.allowLateSurrender,
     resplitAces: state.resplitAces,
@@ -1630,17 +1914,21 @@ function initGame() {
 
   // Update bet limits display
   if (elements.betLimits) {
-    elements.betLimits.textContent = `($${state.minBet} - $${state.maxBet})`;
+    elements.betLimits.textContent = `Table ${formatMoney(state.minBet)}–${formatMoney(state.maxBet)}`;
   }
 
   elements.resultBanner.classList.add('hidden');
+  setOutcome(elements.playerSection, null);
+  state.roundStartBankroll = null;
 
   // Show strategy info if not manual
   if (state.bettingStrategy !== 'manual') {
     const strategy = BettingStrategies[state.bettingStrategy];
-    elements.message.textContent = `Strategy: ${strategy.name} - ${strategy.description}`;
+    elements.message.textContent = `Auto-betting with ${strategy.name}: ${strategy.description.toLowerCase()}.`;
+    elements.wagerHelp.textContent = 'Auto-betting sets your bet. Chips are turned off.';
   } else {
-    elements.message.textContent = 'Place your bet and click Deal!';
+    elements.message.textContent = 'Place your bet, then press Deal.';
+    elements.wagerHelp.textContent = 'Tap a chip to add it to your bet.';
   }
   elements.message.classList.remove('important');
 
@@ -1648,13 +1936,25 @@ function initGame() {
 }
 
 function deal() {
+  if (state.phase !== 'betting') return;
+
   // Calculate total bets
   const totalBet = state.currentBet + getSideBetTotal();
 
-  if (state.currentBet < state.minBet || totalBet > state.game.bankroll) {
-    elements.message.textContent = 'Insufficient funds!';
+  if (state.currentBet < state.minBet) {
+    elements.message.textContent = `Your bet must be at least ${formatMoney(state.minBet)}.`;
     return;
   }
+  if (totalBet > state.game.bankroll) {
+    elements.message.textContent = `Not enough chips: your bets total ${formatMoney(totalBet)} and your bankroll is ${formatMoney(state.game.bankroll)}.`;
+    return;
+  }
+
+  // Remember the bankroll before any wagers so the result can show the net.
+  state.roundStartBankroll = state.game.bankroll;
+  state.roundSideBets = getSideBetTotal();
+  setOutcome(elements.playerSection, null);
+  elements.message.classList.remove('important');
 
   // Play chip sound for bet placement
   sounds.chipClick();
@@ -1662,11 +1962,10 @@ function deal() {
   // Check if we need to burn a card first
   if (state.game.shouldBurnCard()) {
     state.phase = 'burning';
-    elements.message.textContent = 'Burning card...';
+    elements.message.textContent = 'Burning the top card…';
 
     // Show burn banner
-    elements.resultBanner.textContent = 'BURN CARD';
-    elements.resultBanner.className = 'result-banner burn';
+    setPlainBanner('burn', 'Burn card');
     elements.resultBanner.classList.remove('hidden');
 
     // Play burn sound and perform burn
@@ -1720,26 +2019,43 @@ function performDeal() {
 
   // Check for insurance opportunity
   const gameState = state.game.getGameState();
+  const summary = playerSummary(gameState);
   if (gameState.canInsurance) {
     state.phase = 'insurance';
-    elements.message.textContent = 'Dealer shows an Ace. Insurance?';
+    elements.message.textContent = `${summary} Take insurance?`;
   } else {
     state.phase = 'playing';
-    elements.message.textContent = 'Your turn. Hit, Stand, Double, or Split?';
+    elements.message.textContent = `${summary} Hit or stand?`;
   }
 
-  // Check for immediate blackjack
+  // Check for immediate blackjack: let the cards land before the result.
   if (gameState.gameOver) {
-    showResult(gameState.result);
+    state.phase = 'playing';
+    render();
+    state.animateDealing = false;
+    setTimeout(() => showResult(gameState.result), motionAllowed() ? 900 : 150);
     return;
   }
 
   render();
+  // The deal classes are applied; later renders shouldn't replay them.
+  state.animateDealing = false;
+}
 
-  // Clear animation flag after animations complete
-  setTimeout(() => {
-    state.animateDealing = false;
-  }, 600);
+/** "You have soft 17 (Ace, 6). Dealer shows 10." */
+function playerSummary(gameState) {
+  const cards = gameState.playerHand.cards;
+  const names = cards.map(card => RANK_NAMES[card.meta.rank] || card.meta.rank).join(', ');
+  const up = gameState.dealerHand.visibleCards?.[gameState.dealerHand.visibleCards.length - 1];
+  const dealer = up ? ` Dealer shows ${RANK_NAMES[up.meta.rank] || up.meta.rank}.` : '';
+  return `You have ${describeTotal(cards)} (${names}).${dealer}`;
+}
+
+/** Time to wait before the result so the dealer's drawn cards can land. */
+function dealerRevealDelay() {
+  if (!motionAllowed()) return motionMode === 'off' ? 100 : 400;
+  const drawn = Math.max(0, state.game.dealerHand.length - (state.game.variant === 'american' ? 2 : 1));
+  return 550 + drawn * 420;
 }
 
 function recordSideBetWins(results, ids = null) {
@@ -1870,21 +2186,34 @@ function hit() {
     const gameState = state.isSplit ? state.game.getSplitGameState() : state.game.getGameState();
 
     // Get the ID of the last card dealt for animation
+    let drawn = null;
     if (!state.isSplit && gameState.playerHand.cards.length > 0) {
-      state.lastHitCardId = gameState.playerHand.cards[gameState.playerHand.cards.length - 1].id;
+      drawn = gameState.playerHand.cards[gameState.playerHand.cards.length - 1];
+      state.lastHitCardId = drawn.id;
+    } else if (state.isSplit) {
+      const prev = state.splitCardCounts || [];
+      const hand = gameState.splitHands.find((h, k) => h.cards.length > (prev[k] ?? h.cards.length));
+      if (hand) drawn = hand.cards[hand.cards.length - 1];
+    }
+    if (drawn) {
+      const total = state.isSplit ? '' : ` You have ${describeTotal(gameState.playerHand.cards)}.`;
+      elements.message.textContent = `You drew the ${cardName(drawn)}.${total}`;
     }
 
     // Play card deal sound
     sounds.cardDeal();
 
     if (gameState.gameOver) {
-      showResult(gameState.result);
+      // Let the card land (and any dealer cards play out) before the result.
+      const busted = !state.isSplit && gameState.playerHand.busted;
+      if (!busted) state.animateDealerFlip = true;
+      render();
+      state.lastHitCardId = null;
+      state.animateDealerFlip = false;
+      setTimeout(() => showResult(gameState.result), busted ? (motionAllowed() ? 520 : 120) : dealerRevealDelay());
     } else {
       render();
-      // Clear hit animation flag after animation completes
-      setTimeout(() => {
-        state.lastHitCardId = null;
-      }, 400);
+      state.lastHitCardId = null;
     }
   } catch (e) {
     elements.message.textContent = e.message;
@@ -1908,16 +2237,16 @@ function stand() {
     if (gameState.gameOver) {
       state.animateDealerFlip = true;
       sounds.cardFlip();
+      elements.message.textContent = 'You stand. Dealer plays…';
 
-      // Render first to show the flip animation
+      // Render first to show the flip and the dealer's draws
       render();
+      state.animateDealerFlip = false;
 
-      // Show result after flip animation
-      setTimeout(() => {
-        state.animateDealerFlip = false;
-        showResult(gameState.result);
-      }, 500);
+      // Show result after the dealer's cards land
+      setTimeout(() => showResult(gameState.result), dealerRevealDelay());
     } else {
+      if (state.isSplit) elements.message.textContent = 'Next hand.';
       render();
     }
   } catch (e) {
@@ -1957,20 +2286,17 @@ function double() {
       // Trigger dealer flip animation when revealing hole card
       state.animateDealerFlip = true;
       sounds.cardFlip();
+      elements.message.textContent = 'Doubled. Dealer plays…';
 
       // Render first to show animations
       render();
+      state.animateDealerFlip = false;
+      state.lastHitCardId = null;
 
-      setTimeout(() => {
-        state.animateDealerFlip = false;
-        state.lastHitCardId = null;
-        showResult(gameState.result);
-      }, 500);
+      setTimeout(() => showResult(gameState.result), dealerRevealDelay());
     } else {
       render();
-      setTimeout(() => {
-        state.lastHitCardId = null;
-      }, 400);
+      state.lastHitCardId = null;
     }
   } catch (e) {
     elements.message.textContent = e.message;
@@ -1990,9 +2316,12 @@ function split() {
       // Re-split
       const splitState = state.game.getSplitGameState();
       state.game.reSplit(splitState.currentHand);
+      state.splitCardCounts = null;
     } else {
       state.game.split();
       state.isSplit = true;
+      // Each new hand starts with one card; animate the card it receives.
+      state.splitCardCounts = [1, 1];
     }
 
     // Play card sounds for split
@@ -2003,15 +2332,17 @@ function split() {
     const splitState = state.game.getSplitGameState();
     if (splitState.gameOver) {
       // Ace split auto-resolved - show results after brief delay for card animation
-      elements.message.textContent = 'Split aces - one card each...';
+      elements.message.textContent = 'Split aces get one card each. Dealer plays…';
+      state.animateDealerFlip = true;
       render();
+      state.animateDealerFlip = false;
       setTimeout(() => {
         showResult(splitState.results[0]?.result || 'push');
-      }, 600);
+      }, dealerRevealDelay() + 300);
       return;
     }
 
-    elements.message.textContent = 'Playing split hands...';
+    elements.message.textContent = 'Hands split. Play the highlighted hand first.';
     render();
   } catch (e) {
     elements.message.textContent = e.message;
@@ -2062,26 +2393,25 @@ function takeInsurance(take) {
       sounds.cardFlip();
 
       if (take) {
-        elements.message.textContent = 'Dealer has Blackjack! Insurance pays 2:1.';
+        elements.message.textContent = 'Dealer has blackjack. Your insurance pays 2 to 1.';
       } else {
-        elements.message.textContent = 'Dealer has Blackjack!';
+        elements.message.textContent = 'Dealer has blackjack.';
       }
 
       // Render first to show flip animation
       render();
+      state.animateDealerFlip = false;
 
-      setTimeout(() => {
-        state.animateDealerFlip = false;
-        showResult(result.result);
-      }, 500);
+      setTimeout(() => showResult(result.result), motionAllowed() ? 650 : 200);
       return;
     }
 
     // Dealer doesn't have blackjack - continue playing
+    const summary = playerSummary(state.game.getGameState());
     if (take) {
-      elements.message.textContent = 'No dealer Blackjack. Insurance lost. Your turn.';
+      elements.message.textContent = `No dealer blackjack, so the insurance is lost. ${summary} Hit or stand?`;
     } else {
-      elements.message.textContent = 'No dealer Blackjack. Your turn.';
+      elements.message.textContent = `No dealer blackjack. ${summary} Hit or stand?`;
     }
 
     state.phase = 'playing';
@@ -2092,17 +2422,20 @@ function takeInsurance(take) {
 }
 
 function newHand() {
+  if (state.phase !== 'result') return;
   state.isSplit = false;
+  state.splitCardCounts = null;
   elements.sidebetResults.classList.add('hidden');
   elements.message.classList.remove('important');
+  setOutcome(elements.playerSection, null);
 
   // Check if we need to reshuffle (cut card was reached)
   if (state.game.shouldReshuffle()) {
+    state.phase = 'shuffling';
     // Show shuffling banner
-    elements.resultBanner.textContent = 'SHUFFLING...';
-    elements.resultBanner.className = 'result-banner shuffle';
+    setPlainBanner('shuffle', 'Shuffling');
     elements.resultBanner.classList.remove('hidden');
-    elements.message.textContent = 'Cut card reached. Reshuffling the shoe...';
+    elements.message.textContent = 'The cut card came out. Shuffling the shoe…';
 
     // Play shuffle sound
     sounds.shuffle();
@@ -2127,9 +2460,11 @@ function proceedToNewHand() {
   if (state.bettingStrategy !== 'manual') {
     state.currentBet = BettingStrategies[state.bettingStrategy].getNextBet(state, stats);
     const strategy = BettingStrategies[state.bettingStrategy];
-    elements.message.textContent = `${strategy.name}: Next bet $${state.currentBet}`;
+    elements.message.textContent = `${strategy.name} sets your next bet at ${formatMoney(state.currentBet)}. Press Deal when ready.`;
   } else {
-    elements.message.textContent = 'Place your bet and click Deal!';
+    elements.message.textContent = state.currentBet >= state.minBet
+      ? `Same bet again (${formatMoney(state.currentBet)})? Change your chips or press Deal.`
+      : 'Place your bet, then press Deal.';
     // Adjust bet if needed for manual mode
     if (state.currentBet > state.game.bankroll) {
       state.betChips = state.game.bankroll >= state.minBet
@@ -2149,14 +2484,16 @@ function addWagerChip(denomination) {
   const nextBet = state.currentBet + denomination;
   if (!WAGER_DENOMINATIONS.includes(denomination) ||
       nextBet > state.maxBet || nextBet > available) {
-    elements.wagerHelp.textContent = 'That chip is unavailable: it would exceed the table limit or available bankroll.';
+    elements.wagerHelp.textContent = nextBet > state.maxBet
+      ? `That chip would go over the table maximum of ${formatMoney(state.maxBet)}.`
+      : 'That chip would go over your bankroll.';
     return;
   }
 
   state.betChips.push(denomination);
   state.currentBet = nextBet;
   sounds.chipClick();
-  elements.wagerHelp.textContent = `$${denomination.toLocaleString()} chip added. Current wager: $${nextBet.toLocaleString()}.`;
+  elements.wagerHelp.textContent = `Added ${formatMoney(denomination)}. Your bet is ${formatMoney(nextBet)}.`;
   updateWagerUI();
   if (gameMode === 'multiplayer') renderMultiplayer();
   else render();
@@ -2172,14 +2509,13 @@ function selectDenomination(denomination) {
   elements.wagerChips.forEach((chip) => {
     chip.setAttribute('aria-pressed', String(Number(chip.dataset.denomination) === denomination));
   });
-  elements.wagerHelp.textContent = `Selected $${denomination.toLocaleString()} chip. Next chip goes to ${selectedTargetLabel()}.`;
   placeSelectedChip();
 }
 
 function selectBetTarget(target) {
   if (target !== 'main' && !SIDE_BET_CONFIG[target]) return;
   state.selectedBetTarget = target;
-  elements.wagerHelp.textContent = `Selected ${selectedTargetLabel()}. Next $${state.selectedDenomination.toLocaleString()} chip will be placed here.`;
+  elements.wagerHelp.textContent = `Chips now go on ${selectedTargetLabel()}.`;
   updateWagerUI();
   updateSideBetUI();
 }
@@ -2206,7 +2542,7 @@ function placeSelectedChip() {
   const combined = state.currentBet + getSideBetTotal();
   const available = getBettingBankroll();
   if (current + state.selectedDenomination > max) {
-    elements.wagerHelp.textContent = `${selectedTargetLabel()} accepts up to $${max.toLocaleString()}. Choose a smaller chip or clear one first.`;
+    elements.wagerHelp.textContent = `${selectedTargetLabel()} takes up to ${formatMoney(max)}. Pick a smaller chip or clear it first.`;
     return;
   }
   if (combined + state.selectedDenomination > available) {
@@ -2215,7 +2551,7 @@ function placeSelectedChip() {
   }
 
   stack.push(state.selectedDenomination);
-  elements.wagerHelp.textContent = `$${state.selectedDenomination.toLocaleString()} chip placed on ${selectedTargetLabel()}. Total: $${(current + state.selectedDenomination).toLocaleString()}.`;
+  elements.wagerHelp.textContent = `Added ${formatMoney(state.selectedDenomination)} to ${selectedTargetLabel()}. It now has ${formatMoney(current + state.selectedDenomination)}.`;
   updateSideBetUI();
   updateSideBetsCount();
   render();
@@ -2244,7 +2580,7 @@ function undoLastWagerChip() {
     return;
   }
   state.currentBet = nextBet;
-  elements.wagerHelp.textContent = `$${removed.toLocaleString()} chip removed. Last placed chip is removed first.`;
+  elements.wagerHelp.textContent = `Removed ${formatMoney(removed)}. Your bet is ${formatMoney(nextBet)}.`;
   updateWagerUI();
   if (gameMode === 'multiplayer') renderMultiplayer();
   else render();
@@ -2259,7 +2595,7 @@ function clearWager() {
   }
   state.betChips = [];
   state.currentBet = 0;
-  elements.wagerHelp.textContent = `Bet cleared. Add chips totaling at least $${state.minBet}.`;
+  elements.wagerHelp.textContent = `Bet cleared. Add at least ${formatMoney(state.minBet)} in chips.`;
   updateWagerUI();
   if (gameMode === 'multiplayer') renderMultiplayer();
   else render();
@@ -2269,8 +2605,8 @@ function undoSideBetChip(key) {
   const stack = state.sideBetChips[key];
   if (!stack || stack.length === 0) return;
   const removed = stack.pop();
-  elements.wagerHelp.textContent = `$${removed.toLocaleString()} chip removed from ${selectedTargetLabel(key)}. Last placed chip is removed first.`;
   selectBetTarget(key);
+  elements.wagerHelp.textContent = `Removed ${formatMoney(removed)} from ${selectedTargetLabel(key)}.`;
   updateSideBetUI();
   updateSideBetsCount();
   render();
@@ -2280,8 +2616,8 @@ function clearSideBet(key) {
   const stack = state.sideBetChips[key];
   if (!stack || stack.length === 0) return;
   state.sideBetChips[key] = [];
-  elements.wagerHelp.textContent = `${selectedTargetLabel(key)} cleared.`;
   selectBetTarget(key);
+  elements.wagerHelp.textContent = `${selectedTargetLabel(key)} cleared.`;
   updateSideBetUI();
   updateSideBetsCount();
   render();
@@ -2317,10 +2653,16 @@ function initMultiplayerGame() {
   });
 
   if (elements.betLimits) {
-    elements.betLimits.textContent = `($${state.minBet} - $${state.maxBet})`;
+    elements.betLimits.textContent = `Table ${formatMoney(state.minBet)}–${formatMoney(state.maxBet)}`;
   }
 
   mpState.humanPlayerIndex = mpState.game.humanPlayerIndex;
+  mpState.roundStartBankroll = null;
+  elements.resultBanner.classList.add('hidden');
+  elements.message.classList.remove('important');
+  elements.wagerHelp.textContent = state.bettingStrategy === 'manual'
+    ? 'Tap a chip to add it to your bet.'
+    : 'Auto-betting sets your bet. Chips are turned off.';
 
   // Create AI agents for non-human players
   mpState.aiAgents = [];
@@ -2342,7 +2684,7 @@ function initMultiplayerGame() {
 
   // Start betting phase
   mpState.phase = 'betting';
-  showPhaseBanner('Place Your Bets');
+  showPhaseBanner('Place your bets', `You're in seat ${mpState.humanPlayerIndex + 1}. Place your bet, then press Deal.`);
 
   // Auto-bet for AI players
   autoPlaceAIBets();
@@ -2355,10 +2697,13 @@ function switchToMultiplayerUI() {
   elements.playerSection.classList.add('hidden');
   elements.splitHandsContainer.classList.add('hidden');
 
-  // Show multiplayer seats (desktop) and carousel (mobile)
-  // CSS media queries will control which one is actually visible
+  // Show the seats (a row on desktop, a compact grid on phones)
   elements.seatsContainer.classList.remove('hidden');
-  elements.mobileCarousel.classList.remove('hidden');
+  document.body.classList.add('is-mp');
+  elements.playerSeats.forEach((seat) => {
+    setOutcome(seat, null);
+    seat.querySelectorAll('.seat-hand').forEach((hand) => { hand.dataset.cardCount = '0'; });
+  });
 
   // Hide unused seats
   const numPlayers = mpState.numPlayers;
@@ -2370,8 +2715,7 @@ function switchToMultiplayerUI() {
     }
   });
 
-  // Update header to show "Multiplayer"
-  elements.betDisplay.textContent = 'Multiplayer';
+  elements.betDisplay.textContent = formatMoney(state.currentBet);
 }
 
 function switchToSinglePlayerUI() {
@@ -2380,17 +2724,18 @@ function switchToSinglePlayerUI() {
 
   // Hide multiplayer elements
   elements.seatsContainer.classList.add('hidden');
-  elements.mobileCarousel.classList.add('hidden');
   elements.phaseBanner.classList.add('hidden');
-  if (elements.sideBetsWrapper) {
-    elements.sideBetsWrapper.classList.remove('hidden');
-    elements.sideBetsWrapper.setAttribute('aria-hidden', 'false');
-  }
+  document.body.classList.remove('is-mp');
 }
 
-function showPhaseBanner(text) {
+/** Shows the phase pill on the felt and announces it on the status line. */
+function showPhaseBanner(text, message = text) {
   elements.phaseText.textContent = text;
   elements.phaseBanner.classList.remove('hidden');
+  if (message) {
+    elements.message.textContent = message;
+    elements.message.classList.remove('important');
+  }
 }
 
 function hidePhaseBanner() {
@@ -2425,7 +2770,10 @@ function renderMultiplayer() {
 
   // Update bankroll display for human player
   const human = gameState.players[mpState.humanPlayerIndex];
-  elements.bankrollDisplay.textContent = `$${human.bankroll}`;
+  displayBankroll(human.bankroll);
+  if (mpState.phase !== 'betting' && human.currentBet > 0) {
+    elements.betDisplay.textContent = formatMoney(human.currentBet);
+  }
 
   // Update deck count
   if (elements.deckCountLabel) {
@@ -2438,10 +2786,7 @@ function renderMultiplayer() {
   // Update controls
   updateMultiplayerControls();
 
-  // Update mobile carousel if visible
-  if (window.innerWidth <= 768) {
-    renderMobileCarousel(gameState);
-  }
+  focusPrimaryAction();
 }
 
 function renderPlayerSeat(index, player, gameState) {
@@ -2468,16 +2813,16 @@ function renderPlayerSeat(index, player, gameState) {
   // Update bankroll and bet
   const bankrollEl = seat.querySelector('.seat-bankroll');
   const betEl = seat.querySelector('.seat-bet');
-  if (bankrollEl) bankrollEl.textContent = `$${player.bankroll}`;
+  if (bankrollEl) bankrollEl.textContent = formatMoney(player.bankroll);
   if (betEl) {
-    let betText = player.currentBet > 0 ? `Bet: $${player.currentBet}` : 'No bet';
+    let betText = player.currentBet > 0 ? `Bet ${formatMoney(player.currentBet)}` : 'No bet yet';
     if (player.insuranceBet > 0) {
-      betText += ` (Ins: $${player.insuranceBet})`;
+      betText += ` · ins ${formatMoney(player.insuranceBet)}`;
     }
     // Show side bets if any
     const sideBetTotal = Object.values(player.sideBets || {}).reduce((sum, b) => sum + b, 0);
     if (sideBetTotal > 0) {
-      betText += ` +$${sideBetTotal} sides`;
+      betText += ` · sides ${formatMoney(sideBetTotal)}`;
     }
     betEl.textContent = betText;
   }
@@ -2530,9 +2875,9 @@ function renderPlayerSeat(index, player, gameState) {
   const valueEl = seat.querySelector('.seat-value');
 
   if (handEl) {
-    handEl.innerHTML = '';
-
     if (player.splitHands && player.splitHands.length > 0) {
+      handEl.replaceChildren();
+      handEl.dataset.cardCount = '0';
       // Render split hands
       player.splitHands.forEach((splitHand, idx) => {
         const splitDiv = document.createElement('div');
@@ -2557,7 +2902,7 @@ function renderPlayerSeat(index, player, gameState) {
         // Value for this split hand
         const valSpan = document.createElement('span');
         valSpan.className = 'seat-split-value';
-        valSpan.textContent = splitHand.value;
+        valSpan.textContent = splitHand.busted ? `Bust ${splitHand.value}` : splitHand.value;
         if (splitHand.busted) valSpan.classList.add('busted');
         if (splitHand.blackjack) valSpan.classList.add('blackjack');
         splitDiv.appendChild(valSpan);
@@ -2571,21 +2916,22 @@ function renderPlayerSeat(index, player, gameState) {
         valueEl.classList.remove('blackjack', 'busted');
       }
     } else if (player.hand.cards.length > 0) {
-      // Render regular hand
-      player.hand.cards.forEach(card => {
-        const cardEl = createCardElement(card);
-        cardEl.classList.add('mini-card');
-        handEl.appendChild(cardEl);
-      });
+      // Render regular hand (new cards slide in)
+      renderCardsInto(handEl, player.hand.cards, { mini: true });
 
       // Update value
       if (valueEl) {
-        valueEl.textContent = player.hand.value;
+        const totals = handTotals(player.hand.cards);
+        // Bust and blackjack are spelled out in the seat status; keep the badge short.
+        valueEl.textContent = player.hand.blackjack ? '21'
+          : totals.soft && !player.hand.busted ? `Soft ${player.hand.value}` : player.hand.value;
         valueEl.classList.toggle('blackjack', player.hand.blackjack);
         valueEl.classList.toggle('busted', player.hand.busted);
       }
     } else {
       // No cards
+      handEl.replaceChildren();
+      handEl.dataset.cardCount = '0';
       if (valueEl) {
         valueEl.textContent = '';
         valueEl.classList.remove('blackjack', 'busted');
@@ -2602,26 +2948,38 @@ function renderPlayerSeat(index, player, gameState) {
     if (mpState.phase === 'results' && player.result) {
       if (typeof player.result === 'string') {
         if (player.result === 'player' || player.result === 'player-blackjack') {
-          statusText = `Won $${player.payout}`;
+          const won = player.currentBet > 0 ? player.payout - player.currentBet : player.payout;
+          statusText = `Won ${formatMoney(won)}`;
           statusClass = 'won';
         } else if (player.result === 'dealer') {
-          statusText = 'Lost';
+          statusText = player.hand.busted ? 'Bust' : 'Lost';
           statusClass = 'lost';
         } else if (player.result === 'push') {
           statusText = 'Push';
           statusClass = 'push';
+        } else if (player.result === 'surrender') {
+          statusText = 'Surrendered';
+          statusClass = 'lost';
         }
+      } else if (Array.isArray(player.result)) {
+        const wins = player.result.filter(r => r === 'player' || r === 'player-blackjack').length;
+        const losses = player.result.filter(r => r === 'dealer').length;
+        statusText = `${wins} won · ${losses} lost`;
+        statusClass = wins > losses ? 'won' : losses > wins ? 'lost' : 'push';
       }
     } else if (player.status === 'busted') {
-      statusText = 'Busted';
+      statusText = 'Bust';
       statusClass = 'lost';
     } else if (player.status === 'blackjack') {
       statusText = 'Blackjack!';
       statusClass = 'won';
     } else if (player.status === 'stood') {
-      statusText = 'Stand';
+      statusText = 'Stands';
+    } else if (player.status === 'surrendered') {
+      statusText = 'Surrendered';
+      statusClass = 'lost';
     } else if (isActive) {
-      statusText = 'Playing...';
+      statusText = isHuman ? 'Your turn' : 'Thinking…';
     }
 
     statusEl.textContent = statusText;
@@ -2630,28 +2988,41 @@ function renderPlayerSeat(index, player, gameState) {
 }
 
 function renderDealerHandMP(dealer) {
-  elements.dealerHand.innerHTML = '';
+  const container = elements.dealerHand;
+  const hiddenCount = dealer.cards.length - dealer.visibleCards.length;
+  const total = dealer.cards.length;
+  const previous = Number(container.dataset.cardCount || 0);
+  const wasHidden = container.dataset.hidden === 'true';
+  container.replaceChildren();
 
-  dealer.visibleCards.forEach((card, i) => {
-    const cardEl = createCardElement(card);
-    elements.dealerHand.appendChild(cardEl);
+  // [face-down hole card?, ...visible cards]; earlier cards stay on top.
+  const items = [];
+  for (let i = 0; i < hiddenCount; i++) items.push({ faceDown: true, card: { id: `hidden-${i}` } });
+  dealer.visibleCards.forEach(card => items.push({ faceDown: false, card }));
+  items.forEach((item, i) => {
+    const options = { faceDown: item.faceDown, zIndex: items.length - i };
+    if (total > previous && i >= previous) {
+      options.animate = 'card-in';
+      options.order = i - previous;
+    } else if (wasHidden && hiddenCount === 0 && i === 0) {
+      options.animate = 'flip-animation';
+    }
+    container.appendChild(createCardElement(item.card, options));
   });
-
-  // Show hidden card indicator if needed
-  if (dealer.cards.length > dealer.visibleCards.length) {
-    const hiddenEl = document.createElement('div');
-    hiddenEl.className = 'card card-back';
-    elements.dealerHand.insertBefore(hiddenEl, elements.dealerHand.firstChild);
-  }
+  container.dataset.cardCount = String(total);
+  container.dataset.hidden = String(hiddenCount > 0);
 
   // Update dealer value
-  if (dealer.value !== null) {
-    elements.dealerValue.textContent = dealer.value;
-    elements.dealerValue.classList.toggle('busted', dealer.busted);
-    elements.dealerValue.classList.toggle('blackjack', dealer.blackjack);
+  elements.dealerValue.classList.remove('busted', 'blackjack');
+  if (dealer.value !== null && total > 0) {
+    const totals = handTotals(dealer.cards);
+    elements.dealerValue.textContent = dealer.blackjack ? 'Blackjack'
+      : dealer.busted ? `Bust · ${dealer.value}`
+      : totals.soft ? `Soft ${dealer.value}` : dealer.value;
+    elements.dealerValue.classList.toggle('busted', Boolean(dealer.busted));
+    elements.dealerValue.classList.toggle('blackjack', Boolean(dealer.blackjack));
   } else if (dealer.visibleValue) {
-    elements.dealerValue.textContent = dealer.visibleValue;
-    elements.dealerValue.classList.remove('busted', 'blackjack');
+    elements.dealerValue.textContent = dealerShowsText(dealer.visibleCards, dealer.visibleValue);
   } else {
     elements.dealerValue.textContent = '';
   }
@@ -2668,7 +3039,6 @@ function updateMultiplayerControls() {
   }
   if (elements.sideBetsWrapper) {
     elements.sideBetsWrapper.classList.add('hidden');
-    elements.sideBetsWrapper.setAttribute('aria-hidden', 'true');
   }
 
   if (mpState.phase === 'betting') {
@@ -2679,14 +3049,13 @@ function updateMultiplayerControls() {
 
     // Update bet amount display
     const human = gameState.players[mpState.humanPlayerIndex];
-    elements.betAmount.textContent = `$${state.currentBet}`;
+    elements.betAmount.textContent = formatMoney(state.currentBet);
     updateWagerUI();
     updateSideBetUI();
 
     // Enable deal button if human has placed bet
     elements.dealBtn.disabled = state.currentBet < state.minBet ||
       state.currentBet + getSideBetTotal() > human.bankroll;
-    elements.dealBtn.textContent = 'Place Bet & Deal';
 
   } else if (mpState.phase === 'early-surrender') {
     // Early surrender phase - show early surrender controls for human
@@ -2728,9 +3097,11 @@ function updateMultiplayerControls() {
     } else {
       elements.surrenderBtn.classList.add('hidden');
     }
+    elements.surrenderBtn.style.display = '';
+    explainDisabledActions();
 
-  } else if (mpState.phase === 'player-turns') {
-    // AI is playing - disable all controls
+  } else if (mpState.phase === 'player-turns' || mpState.phase === 'dealer' || mpState.phase === 'dealing') {
+    // AI or dealer is playing - disable all controls
     elements.bettingControls.classList.add('hidden');
     elements.playingControls.classList.remove('hidden');
     elements.resultControls.classList.add('hidden');
@@ -2739,6 +3110,8 @@ function updateMultiplayerControls() {
     elements.standBtn.disabled = true;
     elements.doubleBtn.disabled = true;
     elements.splitBtn.disabled = true;
+    elements.surrenderBtn.classList.add('hidden');
+    explainDisabledActions();
 
   } else if (mpState.phase === 'results') {
     // Show result controls
@@ -2748,143 +3121,25 @@ function updateMultiplayerControls() {
   }
 }
 
-function renderMobileCarousel(gameState) {
-  if (!elements.carouselTrack || !elements.carouselDots) return;
-
-  // Clear existing
-  elements.carouselTrack.innerHTML = '';
-  elements.carouselDots.innerHTML = '';
-
-  gameState.players.forEach((player, i) => {
-    const isHuman = i === mpState.humanPlayerIndex;
-    const isActive = (i === gameState.activePlayerIndex && mpState.phase === 'player-turns') ||
-                     (i === gameState.insurancePlayerIndex && mpState.phase === 'insurance');
-
-    // Build bet text with insurance and side bet info
-    let betText = player.currentBet > 0 ? `Bet: $${player.currentBet}` : 'No bet';
-    if (player.insuranceBet > 0) {
-      betText += ` (Ins: $${player.insuranceBet})`;
-    }
-    const sideBetTotal = Object.values(player.sideBets || {}).reduce((sum, b) => sum + b, 0);
-    if (sideBetTotal > 0) {
-      betText += ` +$${sideBetTotal} sides`;
-    }
-
-    // Build side bet results HTML
-    let sideBetsHtml = '';
-    if (player.sideBetResults) {
-      const results = player.sideBetResults;
-      const items = [];
-      if (results.perfectPairs?.won) {
-        items.push(`<span class="sidebet-win">PP: +$${Math.floor(results.perfectPairs.payout)}</span>`);
-      } else if (player.sideBets?.perfectPairs > 0 && results.perfectPairs) {
-        items.push(`<span class="sidebet-lose">PP: Lost</span>`);
-      }
-      if (results.twentyOnePlus3?.won) {
-        items.push(`<span class="sidebet-win">21+3: +$${Math.floor(results.twentyOnePlus3.payout)}</span>`);
-      } else if (player.sideBets?.twentyOnePlus3 > 0 && results.twentyOnePlus3) {
-        items.push(`<span class="sidebet-lose">21+3: Lost</span>`);
-      }
-      if (results.luckyLadies?.won) {
-        items.push(`<span class="sidebet-win">LL: +$${Math.floor(results.luckyLadies.payout)}</span>`);
-      } else if (player.sideBets?.luckyLadies > 0 && results.luckyLadies) {
-        items.push(`<span class="sidebet-lose">LL: Lost</span>`);
-      }
-      if (results.busterBlackjack?.won) {
-        items.push(`<span class="sidebet-win">BB: +$${Math.floor(results.busterBlackjack.payout)}</span>`);
-      } else if (player.sideBets?.busterBlackjack > 0 && results.busterBlackjack) {
-        items.push(`<span class="sidebet-lose">BB: Lost</span>`);
-      }
-      if (items.length > 0) {
-        sideBetsHtml = items.join(' ');
-      }
-    }
-
-    // Create carousel card
-    const card = document.createElement('div');
-    card.className = 'carousel-card';
-    if (isHuman) card.classList.add('human');
-    if (isActive) card.classList.add('active');
-
-    // Determine if we show split hands or regular hand
-    const hasSplitHands = player.splitHands && player.splitHands.length > 0;
-    const valueDisplay = hasSplitHands ? '' : (player.hand.value || '');
-    const valueClasses = hasSplitHands ? '' : `${player.hand.blackjack ? 'blackjack' : ''} ${player.hand.busted ? 'busted' : ''}`;
-
-    card.innerHTML = `
-      <div class="seat-header">
-        <span class="seat-name">${player.name}</span>
-        <span class="seat-badge ${isHuman ? 'you' : ''}">${isHuman ? 'YOU' : 'AI'}</span>
-      </div>
-      <div class="seat-bankroll">$${player.bankroll}</div>
-      <div class="seat-bet">${betText}</div>
-      <div class="seat-hand"></div>
-      <div class="seat-value ${valueClasses}">${valueDisplay}</div>
-      <div class="seat-sidebets">${sideBetsHtml}</div>
-    `;
-
-    // Add cards to hand - handle split hands
-    const handEl = card.querySelector('.seat-hand');
-    if (hasSplitHands) {
-      player.splitHands.forEach((splitHand, idx) => {
-        const splitDiv = document.createElement('div');
-        splitDiv.className = 'seat-split-hand';
-        if (splitHand.active) splitDiv.classList.add('active');
-        if (splitHand.busted) splitDiv.classList.add('busted');
-
-        const cardsDiv = document.createElement('div');
-        cardsDiv.className = 'seat-split-cards';
-        splitHand.cards.forEach(cardData => {
-          const cardEl = createCardElement(cardData);
-          cardEl.classList.add('mini-card');
-          cardsDiv.appendChild(cardEl);
-        });
-        splitDiv.appendChild(cardsDiv);
-
-        const valSpan = document.createElement('span');
-        valSpan.className = 'seat-split-value';
-        valSpan.textContent = splitHand.value;
-        if (splitHand.busted) valSpan.classList.add('busted');
-        if (splitHand.blackjack) valSpan.classList.add('blackjack');
-        splitDiv.appendChild(valSpan);
-
-        handEl.appendChild(splitDiv);
-      });
-    } else {
-      player.hand.cards.forEach(cardData => {
-        const cardEl = createCardElement(cardData);
-        handEl.appendChild(cardEl);
-      });
-    }
-
-    elements.carouselTrack.appendChild(card);
-
-    // Create dot
-    const dot = document.createElement('div');
-    dot.className = 'carousel-dot';
-    if (isHuman) dot.classList.add('human');
-    if (isActive) dot.classList.add('active');
-    dot.addEventListener('click', () => scrollToCarouselCard(i));
-    elements.carouselDots.appendChild(dot);
-  });
-
-  // Scroll to active player
-  if (gameState.activePlayerIndex >= 0) {
-    scrollToCarouselCard(gameState.activePlayerIndex);
-  }
-}
-
-function scrollToCarouselCard(index) {
-  const cards = elements.carouselTrack.querySelectorAll('.carousel-card');
-  if (cards[index]) {
-    cards[index].scrollIntoView({ behavior: 'smooth', inline: 'center' });
-  }
+/** "You have 15 (10, 5). Dealer shows 9." for the human seat. */
+function humanSummary() {
+  const gameState = mpState.game.getGameState();
+  const human = gameState.players[mpState.humanPlayerIndex];
+  const cards = human.splitHands?.length
+    ? (human.splitHands.find(h => h.active) || human.splitHands[0]).cards
+    : human.hand.cards;
+  const names = cards.map(card => RANK_NAMES[card.meta.rank] || card.meta.rank).join(', ');
+  const up = mpState.game.getDealerUpCard();
+  const dealer = up ? ` Dealer shows ${RANK_NAMES[up.meta.rank] || up.meta.rank}.` : '';
+  return `You have ${describeTotal(cards)} (${names}).${dealer}`;
 }
 
 // Multiplayer game flow
 async function startMultiplayerRound() {
   mpState.phase = 'betting';
-  showPhaseBanner('Place Your Bets');
+  showPhaseBanner('Place your bets', state.currentBet >= state.minBet
+    ? `Same bet again (${formatMoney(state.currentBet)})? Change your chips or press Deal.`
+    : 'Place your bet, then press Deal.');
 
   // Auto-bet for AI
   autoPlaceAIBets();
@@ -2893,15 +3148,19 @@ async function startMultiplayerRound() {
 }
 
 async function multiplayerDeal() {
-  if (!mpState.game) return;
+  if (!mpState.game || mpState.phase !== 'betting') return;
 
   // Place human bet
   const human = mpState.game.players[mpState.humanPlayerIndex];
   const totalBet = state.currentBet + getSideBetTotal();
   if (state.currentBet < state.minBet || state.currentBet > state.maxBet || totalBet > human.bankroll) {
-    elements.message.textContent = `Place a wager between $${state.minBet} and $${state.maxBet} within your available bankroll.`;
+    elements.message.textContent = `Bet between ${formatMoney(state.minBet)} and ${formatMoney(state.maxBet)}, within your bankroll.`;
     return;
   }
+  mpState.phase = 'dealing';
+  mpState.roundStartBankroll = human.bankroll + (human.currentBet || 0);
+  mpState.roundSideBets = getSideBetTotal();
+  elements.message.classList.remove('important');
   if (human.currentBet === 0) {
     mpState.game.setPlayerBet(mpState.humanPlayerIndex, state.currentBet);
   }
@@ -2949,7 +3208,7 @@ async function multiplayerDeal() {
 }
 
 async function handleMultiplayerEarlySurrender() {
-  showPhaseBanner('Early Surrender?');
+  showPhaseBanner('Early surrender', 'Players are deciding on early surrender.');
   renderMultiplayer();
 
   // Process each player's early surrender decision
@@ -2986,7 +3245,7 @@ async function handleMultiplayerEarlySurrender() {
       renderMultiplayer();
     } else {
       // Human turn - show early surrender controls and wait
-      showPhaseBanner('Early Surrender?');
+      showPhaseBanner('Early surrender', `${humanSummary()} Surrender early for half your bet back?`);
       renderMultiplayer();
       return; // Exit and wait for human input
     }
@@ -3015,7 +3274,7 @@ async function finishEarlySurrenderPhase() {
 }
 
 async function handleMultiplayerInsurance() {
-  showPhaseBanner('Insurance?');
+  showPhaseBanner('Insurance', 'The dealer shows an ace. Players are deciding on insurance.');
   renderMultiplayer();
 
   // Process each player's insurance decision
@@ -3034,7 +3293,7 @@ async function handleMultiplayerInsurance() {
       renderMultiplayer();
     } else {
       // Human turn - show insurance controls and wait
-      showPhaseBanner('Insurance?');
+      showPhaseBanner('Insurance', `${humanSummary()} Take insurance?`);
       renderMultiplayer();
       return; // Exit and wait for human input
     }
@@ -3058,8 +3317,9 @@ async function finishInsurancePhase() {
   if (dealerHasBlackjack) {
     // Dealer has blackjack - show result
     sounds.cardFlip();
-    showPhaseBanner('Dealer Blackjack!');
-    mpState.phase = 'results';
+    showPhaseBanner('Dealer blackjack', 'The dealer has blackjack.');
+    // Keep controls locked until the results are shown.
+    mpState.phase = 'dealer';
     renderMultiplayer();
     await delay(getAIPacingDelay(2000));
     showMultiplayerResults();
@@ -3122,14 +3382,14 @@ async function playAllPlayerTurns() {
       continue;
     }
 
-    showPhaseBanner(`${player.name}'s Turn`);
-    renderMultiplayer();
-
     if (player.type === 'ai') {
+      showPhaseBanner(`${player.name}'s turn`, `${player.name} is playing.`);
+      renderMultiplayer();
       await playAITurn(playerIndex);
     } else {
       // Human turn - wait for input
       hidePhaseBanner();
+      elements.message.textContent = `Your turn. ${humanSummary()} Hit or stand?`;
       renderMultiplayer();
       return; // Exit and wait for human action
     }
@@ -3207,7 +3467,7 @@ async function playAITurn(playerIndex) {
 
 async function playDealerTurn() {
   mpState.phase = 'dealer';
-  showPhaseBanner("Dealer's Turn");
+  showPhaseBanner("Dealer's turn", 'The dealer plays.');
   renderMultiplayer();
 
   await delay(getAIPacingDelay(500));
@@ -3240,79 +3500,80 @@ function showMultiplayerResults() {
   const gameState = mpState.game.getGameState();
   const human = gameState.players[mpState.humanPlayerIndex];
 
-  // Show result banner for human
-  let resultText = '';
-  let resultClass = '';
+  // Work out the human's outcome and net for the round
+  const net = mpState.roundStartBankroll === null ? 0 : human.bankroll - mpState.roundStartBankroll;
+  const dealerTotal = handTotals(gameState.dealer.cards).value;
+  const dealerText = dealerTotal > 21 ? 'Dealer busts' : `Dealer ${dealerTotal}`;
+  let kind = '';
+  let title = '';
+  let detail = dealerText;
 
   if (typeof human.result === 'string') {
     if (human.result === 'player-blackjack') {
-      resultText = 'BLACKJACK!';
-      resultClass = 'blackjack';
+      kind = 'blackjack'; title = 'Blackjack!'; detail = 'Pays 3 to 2';
       sounds.blackjack();
     } else if (human.result === 'player') {
-      resultText = 'YOU WIN!';
-      resultClass = 'win';
+      kind = 'win'; title = 'You win';
       sounds.win();
     } else if (human.result === 'dealer') {
-      resultText = 'YOU LOSE';
-      resultClass = 'lose';
-      sounds.lose();
+      kind = 'lose';
+      title = human.hand.busted ? 'Bust' : 'Dealer wins';
+      if (human.hand.busted) detail = `You went over with ${human.hand.value}`;
+      if (human.hand.busted) sounds.bust(); else sounds.lose();
     } else if (human.result === 'push') {
-      resultText = 'PUSH';
-      resultClass = 'push';
+      kind = 'push'; title = 'Push';
+      sounds.push();
     } else if (human.result === 'surrender') {
-      resultText = 'SURRENDERED';
-      resultClass = 'lose';
+      kind = 'surrender'; title = 'Surrendered'; detail = 'Half your bet returned';
+      sounds.push();
     }
+  } else if (Array.isArray(human.result)) {
+    const wins = human.result.filter(r => r === 'player' || r === 'player-blackjack').length;
+    const losses = human.result.filter(r => r === 'dealer').length;
+    kind = wins > losses ? 'win' : losses > wins ? 'lose' : 'push';
+    title = wins > losses ? `Won ${wins} of ${human.result.length}`
+      : losses > wins ? `Lost ${losses} of ${human.result.length}` : 'Split even';
+    if (kind === 'win') sounds.win(); else if (kind === 'lose') sounds.lose(); else sounds.push();
   }
 
-  if (resultText) {
-    elements.resultBanner.textContent = resultText;
-    elements.resultBanner.className = `result-banner ${resultClass}`;
-    elements.resultBanner.classList.remove('hidden');
-  }
-
-  // Calculate side bet winnings
-  let sideBetWinnings = 0;
-  let sideBetMessages = [];
+  // Side bet results for the status line
+  const sideBetMessages = [];
   if (human.sideBetResults) {
     const sbr = human.sideBetResults;
-    if (sbr.perfectPairs?.won) {
-      sideBetWinnings += sbr.perfectPairs.payout;
-      sideBetMessages.push(`PP +$${Math.floor(sbr.perfectPairs.payout)}`);
-    }
-    if (sbr.twentyOnePlus3?.won) {
-      sideBetWinnings += sbr.twentyOnePlus3.payout;
-      sideBetMessages.push(`21+3 +$${Math.floor(sbr.twentyOnePlus3.payout)}`);
-    }
-    if (sbr.luckyLadies?.won) {
-      sideBetWinnings += sbr.luckyLadies.payout;
-      sideBetMessages.push(`LL +$${Math.floor(sbr.luckyLadies.payout)}`);
-    }
-    if (sbr.busterBlackjack?.won) {
-      sideBetWinnings += sbr.busterBlackjack.payout;
-      sideBetMessages.push(`BB +$${Math.floor(sbr.busterBlackjack.payout)}`);
+    const labels = { perfectPairs: 'Perfect Pairs', twentyOnePlus3: '21+3', luckyLadies: 'Lucky Ladies', busterBlackjack: 'Buster' };
+    for (const [key, label] of Object.entries(labels)) {
+      if (sbr[key]?.won) sideBetMessages.push(`${label} paid ${formatMoney(Math.floor(sbr[key].payout))}`);
     }
   }
 
-  // Update message
-  let message = '';
-  if (human.payout > 0 && human.result !== 'surrender') {
-    message = `You won $${human.payout}!`;
-  } else if (human.result === 'push') {
-    message = 'Push - bet returned.';
-  } else if (human.result === 'surrender') {
-    message = `Surrendered - half bet ($${human.payout}) returned.`;
-  } else {
-    message = 'Better luck next time!';
+  const humanSeat = elements.playerSeats[mpState.humanPlayerIndex];
+  if (mpState.roundSideBets > 0) detail = `${detail ? `${detail} · ` : ''}includes side bets`;
+  if (title) {
+    setResultBanner(kind, title, net, detail);
+    elements.resultBanner.classList.remove('hidden');
+    setOutcome(humanSeat, kind === 'surrender' ? 'lose' : kind);
+    if (net !== 0 || kind === 'push') {
+      showFloatingPopup(net === 0 ? 'Push' : formatSigned(net), kind === 'surrender' ? 'lose' : kind, humanSeat);
+    }
+    flashBankrollDelta(net);
   }
+  gameState.players.forEach((player, i) => {
+    if (i === mpState.humanPlayerIndex) return;
+    const r = player.result;
+    const outcome = r === 'player-blackjack' ? 'blackjack' : r === 'player' ? 'win'
+      : r === 'dealer' || r === 'surrender' ? 'lose' : r === 'push' ? 'push' : null;
+    setOutcome(elements.playerSeats[i], outcome);
+  });
 
-  // Add side bet results to message
+  const netText = net === 0 ? 'Your bet comes back.' : `${net > 0 ? 'You win' : 'You lose'} ${formatMoney(net)}.`;
+  let message = `${title ? sentence(title) + ' ' : ''}${detail ? sentence(detail) + ' ' : ''}${netText}`;
   if (sideBetMessages.length > 0) {
-    message += ' Side bets: ' + sideBetMessages.join(', ');
+    message += ` ${sideBetMessages.join(', ')}.`;
   }
+  message += ` Bankroll ${formatMoney(human.bankroll)}.`;
 
   elements.message.textContent = message;
+  elements.message.classList.add('important');
 
   // Record stats for human player
   const humanPlayerData = mpState.game.players[mpState.humanPlayerIndex];
@@ -3355,14 +3616,18 @@ function showMultiplayerResults() {
 }
 
 function multiplayerNewRound() {
+  if (mpState.phase !== 'results') return;
+  mpState.phase = 'shuffling';
   elements.resultBanner.classList.add('hidden');
+  elements.message.classList.remove('important');
+  elements.playerSeats.forEach(seat => setOutcome(seat, null));
   resetSideBetStacks();
 
   // Check for reshuffle
   if (mpState.game.shouldReshuffle()) {
-    elements.resultBanner.textContent = 'SHUFFLING...';
-    elements.resultBanner.className = 'result-banner shuffle';
+    setPlainBanner('shuffle', 'Shuffling');
     elements.resultBanner.classList.remove('hidden');
+    elements.message.textContent = 'The cut card came out. Shuffling the shoe…';
     sounds.shuffle();
 
     setTimeout(() => {
@@ -3388,6 +3653,15 @@ function multiplayerHit() {
   const player = mpState.game.players[mpState.humanPlayerIndex];
   const playerState = mpState.game.getPlayerState(mpState.humanPlayerIndex);
   const didBust = player.status === 'busted' || (player.status === 'done' && playerState.hand.busted);
+  const activeHand = playerState.splitHands?.length
+    ? (playerState.splitHands.find(h => h.active) || playerState.splitHands[playerState.splitHands.length - 1])
+    : playerState.hand;
+  const drawn = activeHand.cards[activeHand.cards.length - 1];
+  if (drawn) {
+    elements.message.textContent = didBust
+      ? `You drew the ${cardName(drawn)} and bust with ${playerState.hand.value}.`
+      : `You drew the ${cardName(drawn)}. You have ${describeTotal(activeHand.cards)}.`;
+  }
 
   sounds.cardDeal();
   renderMultiplayer();
@@ -3485,9 +3759,9 @@ function readTableLimits() {
   let error = '';
 
   if (!validAmount(min) || !validAmount(max)) {
-    error = 'Table limits must be positive whole-dollar amounts in $5 increments.';
+    error = 'Use whole dollars in steps of $5, like 5, 10, or 25.';
   } else if (max < min) {
-    error = 'Table maximum must be at least the table minimum.';
+    error = 'The maximum can\u2019t be lower than the minimum.';
   }
 
   const invalid = Boolean(error);
@@ -3546,16 +3820,19 @@ function setupEventListeners() {
   elements.startGame.addEventListener('click', async () => {
     const tableLimits = readTableLimits();
     if (!tableLimits) {
+      // The limits live in a collapsed group; open it so the error is visible.
+      if (elements.tableRulesGroup) elements.tableRulesGroup.open = true;
       (elements.minBetInput.getAttribute('aria-invalid') === 'true'
         ? elements.minBetInput
         : elements.maxBetInput).focus();
       return;
     }
+    if (elements.startError) elements.startError.textContent = '';
 
     // Unlock audio on first user interaction (Chrome autoplay policy)
     sounds.unlock();
 
-    state.initialBankroll = parseInt(elements.startingBankroll.value);
+    state.initialBankroll = parseInt(getRadioValue('starting-bankroll', '1000'), 10);
     state.minBet = tableLimits.min;
     state.maxBet = tableLimits.max;
     state.tableConfig = buildTableConfig();
@@ -3578,41 +3855,41 @@ function setupEventListeners() {
     state.showCardCount = elements.showCardCountCheck ? elements.showCardCountCheck.checked === true : false;
     state.countingSystem = elements.countingSystemSelect ? elements.countingSystemSelect.value : 'hilo';
 
+    updateFeltPrint();
+    modalState.delete(elements.startScreen);
     elements.startScreen.classList.add('hidden');
+    displayedBankroll = null;
 
     // Check game mode
-    const selectedMode = elements.gameModeSelect ? elements.gameModeSelect.value : 'single';
+    const selectedMode = getRadioValue('game-mode', 'single');
     if (selectedMode === 'multiplayer') {
       // Get number of players
-      mpState.numPlayers = elements.numPlayersSelect ? parseInt(elements.numPlayersSelect.value) : 4;
+      mpState.numPlayers = parseInt(getRadioValue('num-players', '4'), 10);
       gameMode = 'multiplayer';
       try {
         await loadMultiplayerGame();
         initMultiplayerGame();
       } catch {
         elements.startScreen.classList.remove('hidden');
-        elements.message.textContent = 'Multiplayer mode is unavailable in this build.';
+        if (elements.startError) {
+          elements.startError.textContent = 'The full table could not be loaded. Try "Just you and the dealer".';
+        }
+        return;
       }
     } else {
       gameMode = 'single';
       switchToSinglePlayerUI();
       initGame();
     }
-    requestAnimationFrame(() => elements.dealBtn.focus());
+    requestAnimationFrame(() => elements.dealBtn.focus({ preventScroll: true }));
   });
 
   // Game mode toggle - show/hide multiplayer options
-  if (elements.gameModeSelect) {
-    elements.gameModeSelect.addEventListener('change', (e) => {
-      if (elements.multiplayerOptions) {
-        if (e.target.value === 'multiplayer') {
-          elements.multiplayerOptions.classList.remove('hidden');
-        } else {
-          elements.multiplayerOptions.classList.add('hidden');
-        }
-      }
+  elements.gameModeRadios.forEach((radio) => {
+    radio.addEventListener('change', () => {
+      elements.multiplayerOptions?.classList.toggle('hidden', getRadioValue('game-mode', 'single') !== 'multiplayer');
     });
-  }
+  });
 
   // Show/hide counting system selector based on checkbox
   elements.showCardCountCheck.addEventListener('change', (e) => {
@@ -3622,6 +3899,9 @@ function setupEventListeners() {
   });
 
   elements.showRules.addEventListener('click', () => {
+    openModal(elements.rulesModal);
+  });
+  elements.rulesBtn?.addEventListener('click', () => {
     openModal(elements.rulesModal);
   });
 
@@ -3650,7 +3930,8 @@ function setupEventListeners() {
   // Sound toggle
   elements.soundBtn.addEventListener('click', () => {
     const enabled = sounds.toggle();
-    elements.soundBtn.textContent = enabled ? 'Sound: On' : 'Sound: Off';
+    elements.soundBtn.setAttribute('aria-pressed', String(enabled));
+    elements.soundBtn.title = enabled ? 'Sound is on' : 'Sound is off';
     if (enabled) {
       sounds.buttonClick();
     }
@@ -3694,10 +3975,14 @@ function setupEventListeners() {
       wrapper.classList.remove('expanded');
       toggle.classList.remove('expanded');
       toggle.setAttribute('aria-expanded', 'false');
+      elements.bettingControls.classList.remove('side-bets-open');
+      // With the panel closed, chips should go back to the main bet.
+      if (state.selectedBetTarget !== 'main') selectBetTarget('main');
     } else {
       wrapper.classList.add('expanded');
       toggle.classList.add('expanded');
       toggle.setAttribute('aria-expanded', 'true');
+      elements.bettingControls.classList.add('side-bets-open');
     }
   });
 
@@ -3799,12 +4084,15 @@ function setupEventListeners() {
       }
     }
 
-    if (elements.startScreen.classList.contains('hidden') === false) return;
-    if (elements.gameOverModal.classList.contains('hidden') === false) return;
-    if (e.target instanceof HTMLElement &&
-        ['BUTTON', 'INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    if (isAnyModalOpen()) return;
+    // Leave browser shortcuts (Cmd/Ctrl+R, etc.) alone.
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const tag = e.target instanceof HTMLElement ? e.target.tagName : '';
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(tag)) return;
 
     const key = e.key.toLowerCase();
+    // Enter/Space on a focused button or link activates that control instead.
+    if ((key === 'enter' || key === ' ') && ['BUTTON', 'A', 'SUMMARY'].includes(tag)) return;
 
     // Multiplayer keyboard shortcuts
     if (gameMode === 'multiplayer') {
@@ -3830,6 +4118,10 @@ function setupEventListeners() {
           case 'p':
             e.preventDefault();
             if (!elements.splitBtn.disabled) multiplayerSplit();
+            break;
+          case 'r':
+            e.preventDefault();
+            if (!elements.surrenderBtn.disabled && !elements.surrenderBtn.classList.contains('hidden')) multiplayerSurrender();
             break;
         }
       } else if (mpState.phase === 'insurance' && mpState.game && mpState.game.isHumanInsuranceTurn()) {
