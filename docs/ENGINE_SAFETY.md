@@ -151,8 +151,8 @@ and checkpoints.
 
 ## Scope and non-goals
 
-Projection is view-only. It does not authenticate peer-authored state, establish
-consensus, or make a CRDT update trustworthy. It also does not protect raw P2P
+Projection is view-only. It does not authenticate peer-authored state or make
+a CRDT update trustworthy. It also does not protect raw P2P
 CRDT synchronization, and `UniversalRelayServer` remains an opaque relay rather
 than an authoritative projection boundary.
 

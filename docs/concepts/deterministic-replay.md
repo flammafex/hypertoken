@@ -1,7 +1,7 @@
-# Deterministic Replay
+# Replay with seeds
 
-HyperToken records dispatched actions and supports seeded randomness through `mulberry32` and `shuffleArray`. Supplying the same seed to a shuffle with the same input order can reproduce that shuffle.
+To reproduce a game sequence, keep its starting state and the ordered list of moves and payloads. Run those moves again with the same randomness inputs. HyperToken records successful dispatches in the Engine's in-memory history and provides seeded randomness through `mulberry32` and `shuffleArray`. A seeded shuffle reproduces the order only if the input order is also the same.
 
-That is bounded determinism, not a promise that every session is a byte-for-byte replay. Reproduction also depends on the initial document, action order, action payloads, token IDs, generated IDs, timestamps, agent decisions, and the handling of concurrent remote changes. Unseeded randomness and arrival order introduce additional variation.
+If a handler also depends on generated IDs, time, or outside input, record or control those values as well. Include agent decisions in your recording. Remote document changes are not part of the local dispatch log, and network arrival order can change results. Save your own action log if you need to replay it later.
 
-History is checkpoint-based, not a full snapshot for every action. Checkpoints are taken every 50 actions and capped at five. Undo restores the nearest available checkpoint and can therefore move back by up to the checkpoint interval; it is not exact action-by-action reverse execution. Compaction removes older CRDT history entirely, so compacted history cannot be replayed.
+**Undo, saving, and compaction are different from replay.** Local undo uses checkpoints every 50 actions, with at most five retained. It restores an available checkpoint, not the exact state before each move, and is disabled while networking or sync is attached. `persist()` and `resume()` save and restore the game document, not the action log. [`compact()`](../persistence/compaction.md) retains current state while discarding prior Automerge history.

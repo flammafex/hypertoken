@@ -7,7 +7,7 @@ This guide helps you find the right example for your game type.
 | Pattern | Example | Use When |
 |---------|---------|----------|
 | [Two-Player Card Game](#two-player-card-game) | Cuttle, Blackjack | Head-to-head card games |
-| [Multiplayer Networked](#multiplayer-networked) | Cuttle Web, Watershed | Online play |
+| [Multiplayer Networked](#multiplayer-networked) | Cuttle Web | Online play |
 
 ---
 
@@ -59,7 +59,7 @@ class TwoPlayerGame {
 
 ## Multiplayer Networked
 
-**Example:** [Cuttle Web](../examples/cuttle/web/), [Watershed](../examples/watershed/)
+**Example:** [Cuttle Web](examples/cuttle.md)
 
 **Use when:** Building online multiplayer games.
 
@@ -149,7 +149,6 @@ Is it online multiplayer?
 | Beginner | High Card | ~100 | First game |
 | Intermediate | Blackjack | ~800 | Cards + betting |
 | Intermediate | Cuttle | ~1500 | Complex rules |
-| Advanced | Watershed | — | CRDT territory game |
 
 ---
 

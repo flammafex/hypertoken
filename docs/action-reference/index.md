@@ -88,7 +88,7 @@ await engine.dispatch("game:start");
 await engine.dispatch("stack:shuffle", { seed: 42 });
 const card = await engine.dispatch("stack:draw");
 await engine.dispatch("game:setState", {
-  key: "watershed",
+  key: "myGame",
   patches: [{ path: ["turn"], value: 1 }],
 });
 ```

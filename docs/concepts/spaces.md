@@ -1,6 +1,6 @@
 # Spaces
 
-`Space` manages named zones containing placements. A placement associates a token with a zone and spatial or presentation properties such as position and face orientation. It supports operations including create zone, place, move, flip, lock, clear, and zone shuffle.
+Use a `Space` for a board or table divided into named zones. A placement puts a token in a zone with properties such as position and whether it is face up. You can move or flip a piece, lock a zone, or clear it.
 
 Zones and their placements live in the same Chronicle as stacks and game state. Stable placement identities and per-zone rank sidecars let concurrent changes merge without replacing an entire zone list. Locks are state, so a peer must receive the lock change before it can observe that constraint; a CRDT does not provide an external mutex.
 

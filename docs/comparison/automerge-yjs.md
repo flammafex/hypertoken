@@ -1,9 +1,8 @@
 # Automerge and Yjs
 
-Automerge and Yjs are CRDT libraries. HyperToken uses Automerge underneath its
-Chronicle and adds game-oriented conventions: immutable Tokens, Stack/Source,
-Space, Engine dispatch, agents, rules, provenance, persistence, and optional
-network adapters.
+Automerge and Yjs are CRDT libraries. HyperToken uses Automerge for its game
+document and adds game-oriented building blocks: immutable pieces, decks and
+draw pools, board zones, actions, agents, and rules.
 
 Those abstractions are useful only when they match the domain. Use Automerge or
 Yjs directly for a general collaborative document, especially when their data

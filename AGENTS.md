@@ -4,27 +4,26 @@ Guidance for Codex / AI agents working in this repository. Read this before maki
 
 ## Repository at a glance
 
-HyperToken is a distributed game engine where **all state is a CRDT** (Automerge). One architectural decision yields serverless multiplayer, perfect replay, and forkable worlds. Ships with card/strategy game examples.
+HyperToken is a TypeScript toolkit for card and board games that humans, LLMs, and reinforcement-learning agents can play. Write game rules with tokens, stacks (decks or piles), spaces (boards or zones), and actions; add a human UI, MCP tools, or an RL environment. Engine-managed state lives in an Automerge document for saving, branching, and optional sync.
 
-- **Runtime:** Node.js 18+ (server/CLI), browser (examples)
+- **Runtime:** Node.js 18+ (server/CLI), browser (examples); optional Python client for training
 - **Language:** TypeScript (ESM, strict)
 - **License:** Apache 2.0
-- **Branch:** `main` (clean working tree as of last review)
 
 ## Repo layout
 
 ```
-core/          CRDT state primitives (Token, Stack, Space, Source, Chronicle, IChronicle)
+core/          Game pieces and containers, game document (Chronicle), sync manager (ConsensusCore)
 core/browser/  Browser build infrastructure (shims.js, build.js)
 core/storage/  Storage adapters (MemoryAdapter, FilesystemAdapter, IndexedDBAdapter)
 core/StorageAdapter.ts  Storage adapter interface
 engine/        Game coordination (Engine, actions.ts, Action, GameLoop, RuleEngine, Agent, Policy, Script)
 network/       P2P & server (PeerConnection, AuthoritativeServer, HybridPeerManager, MessageCodec, E2EEncryption)
-cli/           CLI entrypoint (index.ts → commands/{relay,mcp}.ts)
-examples/      3 games (blackjack, cuttle, watershed)
-examples/watershed/  Watershed CRDT showcase game (real-time territory game)
-mcp/           MCP server for LLM play (server.ts, games/)
-docs/          Architecture, getting started, testing, extending, etc.
+cli/           CLI entrypoint (index.ts → commands/{relay,mcp,bridge}.ts)
+examples/      Blackjack, Cuttle, Poker, Hanabi, Coup, Liar's Dice, Prisoner's Dilemma
+mcp/           Blackjack and Cuttle MCP adapters (games/)
+ai/            Gym/PettingZoo-style interfaces, ONNX policies, WebSocket bridge, Python package
+docs/          Quick start, examples, AI integration, architecture, testing, and reference
 patterns/      Pattern reference
 benchmark/     Benchmark scripts
 test/          Custom test runner (no Jest/Vitest)
@@ -39,7 +38,7 @@ npm install              # install deps
 npm run build            # clean + shipping tsc build + copy required examples
 npm run test:package     # isolated npm pack/install smoke test
 npm run release:check    # verify + package smoke
-npm run build:browser    # Build any game for browser (shared esbuild config)
+npm run build:browser    # Shared esbuild script; pass --entry and --out for your game
 npm run clean            # rm -rf dist
 
 # Tests (custom runner, no Jest/Vitest)
@@ -50,22 +49,27 @@ npm run test:sync:spike  # Phase 1 CRDT sync spike tests
 npm run test:sync:hardening  # Phase B sync hardening tests
 npm run test:persistence  # Phase C persistence tests
 npm run test:cuttle:sync  # Cuttle CRDT sync tests
-npm run test:cuttle:crypto  # Cuttle encrypted hands tests
+npm run test:cuttle:crypto  # Retained Cuttle crypto helper tests
 npm run test:cuttle:hardening  # Cuttle hardening tests
-npm run test:watershed:rules  # Watershed game rules tests
-npm run test:watershed:sync  # Watershed CRDT sync tests
+npm run test:cuttle:privacy    # Cuttle authoritative room privacy tests
+npm run test:rl                # RL interface tests
+npm run test:rl:bridge         # WebSocket environment bridge tests
+npm run test:pd                # Prisoner's Dilemma tests
 
 # Single test file (custom ESM loader resolves .js → .ts):
 node --loader ./test/ts-esm-loader.js test/testCore.js
 
 # Run games
-npm run blackjack        # Casino with AI & betting
+npm run blackjack        # Terminal Blackjack with betting
 npm run cuttle           # Card combat
-npm run watershed:web   # Build + serve Watershed browser client
+npm run poker            # Heads-up Hold'em against a bot
+npm run prisoners-dilemma # Strategy demo
+npm run pd:tournament     # Strategy tournament
 
 # Infrastructure
 npm run relay            # P2P relay server
 npm run mcp              # LLM MCP server
+npm run bridge           # Local WebSocket bridge for RL environments
 ```
 
 **Lint:** No ESLint/Prettier/Biome configured. Typechecking via `tsc` (strict mode). No dedicated lint script — run `npx tsc --noEmit` to typecheck.
@@ -76,17 +80,17 @@ npm run mcp              # LLM MCP server
 
 - **ESM throughout** — `"type": "module"`; imports use `.js` extensions even for `.ts` files (the test loader at `test/ts-esm-loader.js` resolves them).
 - **Strict TypeScript** — `strict: true`; `allowJs: true` enables file-by-file `.js`→`.ts` migration (codebase is mixed).
-- **Action naming** — `category:verb` across 7 categories: `stack:`, `space:`, `agent:`, `token:`, `batch:`, `source:`, `game:`.
+- **Action naming** — `category:verb` across nine built-in prefixes: `stack:`, `space:`, `agent:`, `token:`, `tokens:`, `source:`, `game:`, `rule:`, `debug:`.
 - **Event naming** — `type:name` (e.g., `state:updated`, `net:ready`, `state:changed`).
 - **Everything extends `Emitter`** (`core/events.ts`) for event-based comms.
 - **Tokens are immutable** — never modified, only created/destroyed. Provenance via `_mergedFrom` / `_splitFrom`.
-- **State mutations go through `engine.dispatch()`** — never direct `session.change()` from caller code. Game-specific state writes use `game:setState` (whole-key `value` or field-level `patches`). Registered action handlers use their frozen `ActionExecutionContext.mutate()` helper for internal registry writes, preserving one outer lifecycle; the examples (watershed/cuttle/blackjack) are fully migrated.
-- **Single-path dispatch** — all actions (`category:verb`) route through `engine.dispatch()` to the TypeScript `ActionRegistry`, which mutates the Automerge Chronicle via `session.change()`. There is no WASM backend; the TS Chronicle path is the only path.
+- **State mutations go through `engine.dispatch()`** — never direct `session.change()` from caller code. Game-specific state writes use `game:setState` (whole-key `value` or field-level `patches`). Registered action handlers use their frozen `ActionExecutionContext.mutate()` helper for internal registry writes, preserving one outer lifecycle; Blackjack and Cuttle are fully migrated.
+- **Single-path dispatch** — all Engine actions (`category:verb`) route through `engine.dispatch()` to the TypeScript `ActionRegistry`, which mutates the game document (`Chronicle`) via `session.change()`.
 - **ActionProfiler is opt-in** — `Engine.dispatch` wraps handlers with the explicitly supplied `EngineOptions.profiler`; pass `globalProfiler` from `benchmark/ActionProfiler.js` when profiling is desired.
 - **StorageAdapter pattern** — use `engine.useStorage(adapter)` + `await engine.persist(name)` / `await engine.resume(name)` for persistence (not the old save-state-plugin monkey-patching).
 - **HistoryManager uses periodic checkpoints** — not per-action snapshots. Checkpoints are taken every 50 actions, capped at 5. This bounds memory to O(checkpoints × docSize) instead of O(actions × docSize). Undo restores to the nearest checkpoint.
 - **Document compaction** — `engine.compact()` discards CRDT history via `A.from(A.toJS(doc))`, keeping only current state. It rejects while a network or sync is attached; explicitly disconnect before compacting at a game-phase boundary. All peers must compact at the same epoch boundary.
-- **Forkable worlds** — `engine.fork()` creates a divergent CRDT branch with a new actor ID. `engine.mergeFrom(fork)` merges changes back via CRDT conflict resolution. Forked engines use the TS path.
+- **Branching (fork/merge)** — `engine.fork()` creates a branch with a new actor ID. `engine.mergeFrom(fork)` merges document changes without checking their combined outcome for game legality. Forked engines use the same dispatch path.
 - **Automerge proxy issue** — `Object.values()` may not work on Automerge proxies; use `JSON.parse(JSON.stringify(state))` before derivation logic. Also, `doc.x = doc.x || {}` throws on existing objects — use `if (!doc.x) doc.x = {};`.
 - **Seeded randomness** — `mulberry32` + `shuffleArray` (`core/random.js`). Tests use fixed seeds for reproducibility.
 - **Apache 2.0 license header** on source files (see `core/index.ts:1-15`).
@@ -132,14 +136,14 @@ A change is complete when **all** of the following hold:
 
 ## Known inconsistencies
 
-- **E2E encryption is implemented but unwired.** `network/E2EEncryption.ts` uses a direct ECDH-derived AES-GCM session key; HKDF is currently unused. It is not imported by any generic sync/peer path (`PeerConnection`, `HybridPeerManager`, `MessageCodec`, `AuthoritativeServer`). `MessageCodec` reserves `FLAG_ENCRYPTED` and throws "Encryption not yet implemented" when set. It is exercised as optional, application-specific encryption by the Cuttle example/tests, not as generic Engine/CRDT sync encryption. This is **intentional**, not a bug — wiring it into the network path is deferred to the phase-3 wallet-to-wallet workstream (see Constraints #1).
+- **E2E encryption is implemented but unwired.** `network/E2EEncryption.ts` uses a direct ECDH-derived AES-GCM session key; HKDF is currently unused. It is not imported by any generic sync/peer path (`PeerConnection`, `HybridPeerManager`, `MessageCodec`, `AuthoritativeServer`). `MessageCodec` reserves `FLAG_ENCRYPTED` and throws "Encryption not yet implemented" when set. Retained Cuttle crypto tests exercise it; active Cuttle multiplayer uses authoritative per-player views. This is **intentional**, not a bug — wiring it into the network path is deferred to the phase-3 wallet-to-wallet workstream (see Constraints #1).
 - **The relay is unauthenticated by design.** `cli/commands/relay.ts` runs `UniversalRelayServer`, which accepts connections and `room:join` with no auth. Peer-identity/TOFU and room-password auth live in separate server classes, not the relay. Relay hardening is deferred to phase-3 alongside E2E wiring.
 
 ## Quick orientation for new sessions
 
-1. Read `CLAUDE.md` (authoritative agent guidance) and `docs/ARCHITECTURE.md` (component overview).
+1. Start with this guide and [the architecture overview](docs/architecture/index.md).
 2. Run `npm run test:quick` to confirm the environment works.
-3. Run `npm run blackjack` to see an end-to-end game.
+3. Follow the [Quick Start](docs/quick-start.md) to play a game. For AI adapters, see [MCP](docs/ai/mcp.md), [RL environments](docs/ai/rl-environments.md), and the [Python bridge](docs/ai/python-bridge.md).
 4. For action questions: `engine/ACTIONS.md` + per-category docs in `engine/actions/`.
 5. For networking questions: `network/` source.
 

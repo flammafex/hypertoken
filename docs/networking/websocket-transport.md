@@ -19,5 +19,5 @@ flags byte followed by the payload; the compressed bit is implemented.
 
 The encrypted bit is reserved. `MessageCodec` throws if it receives that bit;
 general codec/network encryption is not wired. The standalone
-`E2EEncryption` implementation is exercised by the Cuttle example/tests, but
-is not imported into the general peer or server paths.
+`E2EEncryption` implementation is exercised by retained Cuttle crypto tests,
+but is not imported into the active Cuttle multiplayer or general peer paths.

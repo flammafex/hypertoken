@@ -50,7 +50,7 @@ Applications must never trust a `fromPeerId` value supplied in an application
 object. It is transport metadata and is authoritative only when assigned by
 the local transport layer.
 
-`ConsensusCore` owns the post-transport boundary: non-empty bytes, mandatory
+The sync manager (`ConsensusCore`) owns the post-transport boundary: non-empty bytes, mandatory
 frame/rate budgets, Automerge encoding validation, quarantine, and serialized
 per-peer state. It has no generic message subscription and does not trust a
 sender identifier from a payload.
@@ -61,8 +61,5 @@ re-established. A durable identity must be established separately. During key
 exchange, the claimed `peerId` must be bound to—and match—the authoritative
 transport peer ID; a claimed ID alone is insufficient.
 
-The Cuttle encrypted-session refresh uses the same flat application-message
-contract for its readiness control frame: `{ type: "cuttle:state-ready" }`.
-The frame carries no game state or plaintext hand data. A client accepts it
-only when the transport-provided `fromPeerId` equals its current host peer;
-the client then loads the refreshed CRDT snapshot before enabling gameplay.
+Cuttle's active multiplayer clients use an authoritative room server with
+seat-bound commands and per-recipient views, not this peer sync path.

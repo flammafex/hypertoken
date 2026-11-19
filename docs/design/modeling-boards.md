@@ -2,8 +2,8 @@
 
 Use Space zones when board membership, position, face-up state, and named areas
 are canonical. Use a token map when concurrent occupancy must preserve every
-entity, as Watershed does. Keep a derived grid, score, or index out of the
-canonical state unless it has a clear rebuild and conflict policy.
+entity. Keep a derived grid, score, or index out of the canonical state unless
+it has a clear rebuild and conflict policy.
 
 Specify bounds, legal moves, collision behavior, deletion/tombstones, and
 ordering. Concurrent moves can create a contested cell, a multi-value conflict,

@@ -1,7 +1,7 @@
-# Forkable Worlds
+# Branching (fork/merge)
 
-`engine.fork()` creates a divergent Chronicle branch with a new actor identity. The fork starts from the current state and can be used to explore an alternative line of play without writing to the parent. The child Engine uses the same TypeScript dispatch path.
+`engine.fork()` makes a branch of the game document from its current state. The branch has its own Automerge actor ID. Dispatch moves on the branch to preview a turn, compare strategies, or let an AI look ahead without altering the parent game. If you only need the result of the simulation, discard the branch.
 
-`engine.mergeFrom(fork)` merges the forked document back through Automerge conflict resolution. Merge is a state operation, not a textual replay of every action. Applications should still define how game rules interpret concurrent or incompatible outcomes before exposing branch merges to users.
+`engine.mergeFrom(fork)` merges document changes. It does not replay the branch's actions or rerun legality checks. If the parent and the branch both drew the same card, for example, the combined state can contain that card in two hands. For a move that should count in the live game, submit the move to the authoritative game and validate it there, rather than merging a simulation.
 
-Forking is distinct from persistence: a saved document resumes a state, while a fork intentionally creates a new causal branch. It is also distinct from compaction, which discards history while keeping current state.
+A branch is not a [save file](../persistence/save-load.md). Saving restores a position; branching lets separate lines of play evolve from it. [Compaction](../persistence/compaction.md) keeps the current state while discarding older document history.

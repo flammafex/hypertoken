@@ -1,84 +1,49 @@
 # Quick Start
 
-## Prerequisites
+## Play a game
 
-The runtime requires Node.js 18 or newer and Git. Docker users need Docker Engine 20.10 or newer and Docker Compose V2. Check the Node installation before starting:
-
-```bash
-node --version
-npm --version
-```
-
-## Supported repository setup
-
-These are the supported checkout and build commands:
+With Node.js 18 or newer and Git, clone the repository and deal a hand of Blackjack:
 
 ```bash
 git clone https://git.carpocratian.org/sibyl/hypertoken.git
 cd hypertoken
 npm install
 npm run build
+npm run blackjack
 ```
 
-`npm run build` cleans and compiles the TypeScript distribution, then copies the shipped example assets needed by the package.
-
-## Supported example commands
-
-Run these from the repository root. `npm run blackjack` uses the built Blackjack CLI; the other commands use the repository's example scripts and browser tooling.
+Follow the terminal prompts to play. For other terminal examples, run these from the repository root:
 
 ```bash
 npm run blackjack
 npm run cuttle
-npm run watershed:web
+npm run poker
 ```
 
-`npm run watershed:web` builds the browser bundle and starts a Python HTTP server on port 8080. It is a long-running command. `npm run blackjack` is interactive; `npm run cuttle` starts the Cuttle CLI.
+For browser play, follow the [Blackjack](examples/blackjack.md) or [Cuttle](examples/cuttle.md) instructions.
 
-## Supported relay command
-
-The relay is a message-forwarding service used by peer clients:
+## Let an LLM play
 
 ```bash
-npm run relay
+npm run --silent mcp
 ```
 
-The default relay configuration listens on port 3000. The relay is unauthenticated; do not treat it as an authorization boundary.
+This is a stdio server, not an interactive game prompt. Have your MCP client launch it as described in the [MCP guide](ai/mcp.md), then ask the model to start a hand of Blackjack or a game of Cuttle.
 
-## Supported Docker commands
+## Run a training environment
 
-Build the image and run the relay with Docker Compose:
+For local Python training or evaluation, start the WebSocket bridge from the checkout:
 
 ```bash
-docker build -t hypertoken:latest .
-docker compose up relay
+npm run bridge -- --env hanabi --players 3
 ```
 
-The Compose file also defines the optional example profile:
+The [Python bridge guide](ai/python-bridge.md) shows how to connect to the default loopback address (`ws://127.0.0.1:9999`) and step through legal actions. If your policy runs in TypeScript, use an [environment directly](ai/rl-environments.md); there is no need to start the bridge.
 
-```bash
-docker compose --profile examples up
-docker compose up blackjack-server
-docker compose run blackjack-alice
-docker compose run blackjack-bob
-```
+## Build a game
 
-The relay maps port 3000. The example Blackjack server maps port 9090. These commands use the services defined in `docker-compose.yml`; they are not a generic deployment configuration.
+1. Model the pieces with [tokens](concepts/tokens.md), the decks or piles with [stacks](concepts/stacks.md), and the board with [spaces](concepts/spaces.md).
+2. Define the [actions](concepts/actions.md) and [rules](concepts/rules.md) that control legal moves. The [custom game recipe](examples/custom-game.md) shows a minimal turn action.
+3. Add a terminal or browser interface. To let an AI play, add an adapter that exposes an observation and available moves rather than the entire game state.
 
-## Build the documentation locally
-
-Install the documentation dependencies from the repository root, then serve or build the MkDocs site:
-
-```bash
-python3 -m pip install -r requirements-docs.txt
-python3 -m mkdocs serve
-python3 -m mkdocs build --strict
-```
-
-`serve` starts a local development server. `build --strict` writes the static site to `site/` and treats warnings as errors.
-
-## Where to go next
-
-- Read [CRDT State](concepts/crdt-state.md) to understand the document model.
-- Read [Actions](concepts/actions.md) before adding gameplay state changes.
-- Read [System Overview](architecture/system-overview.md) for the integration path.
-- Run `npm run test:quick` for the repository's custom test runner; `npm run test:unit` covers the core, engine, and exporters.
+Run `npm run test:quick` for the core and engine checks, or `npm run test:unit` to include exporters. If you want to set up multiplayer, start with [deployment modes](architecture/deployment-modes.md) to choose between peer sync and an authoritative server.

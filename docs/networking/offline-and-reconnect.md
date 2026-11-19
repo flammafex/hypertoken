@@ -7,8 +7,7 @@ Intentional `disconnect()` clears the connection and does not reconnect.
 
 While disconnected, an application can continue mutating its local Chronicle
 when its game design permits it. On reconnection, Automerge sync messages
-exchange missing changes and merge replicas. Watershed demonstrates this
-relay-assisted offline flow: local placements can merge after reconnect.
+exchange missing changes and merge replicas.
 
 Offline operation is not a server queue, durable identity, or conflict policy
 for arbitrary application messages. Size the message buffer deliberately and

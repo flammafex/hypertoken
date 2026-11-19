@@ -11,9 +11,10 @@ Defaults include `group: null`, `label: null`, `text: ""`, `char: "□"`,
 
 Core fields are `id`, `group`, `label`, `text`, `meta`, `char`, `kind`, and
 `index`. Runtime metadata may include `_rev`, `_tags`, and `_attachments`.
-Merge/split provenance uses `_mergedFrom`, `_mergedInto`, `_splitFrom`,
-`_splitInto`, and related bookkeeping fields.
+The generic merge and split actions return parent IDs in `_mergedFrom` and
+`_splitFrom`, respectively. See [provenance](../concepts/provenance.md) for what
+the caller is responsible for recording.
 
 Do not mutate a token in place. Use the token actions to produce transformed,
 attached, merged, or split values, then place the returned value in a
-Chronicle-backed container.
+game container.

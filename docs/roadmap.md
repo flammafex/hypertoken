@@ -20,9 +20,9 @@ clarify priorities.
 
 Collaborative Canvas, Virtual Tabletop, and Planning Board are recipes, not
 scheduled shipped products. Marketplace, privacy, and fair-shuffle features
-should not be inferred from the current examples. In particular, Cuttle's
-honest-dealer model is not intended to become a fairness guarantee without a
-separate protocol and review.
+should not be inferred from the current examples. Cuttle's authoritative server
+uses a secure source of randomness and redacts private information, but
+players still trust the server to follow its rules.
 
 Changes should preserve the single `engine.dispatch()` mutation path, strict
 TypeScript settings, and the Apache 2.0 licensing model.

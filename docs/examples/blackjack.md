@@ -26,6 +26,9 @@ python3 -m http.server 8000 --directory web
 Open `http://localhost:8000`. The browser client is self-contained and bundled;
 it is not the same CRDT-backed implementation as `game.js`.
 
+For agent play, see the [MCP adapter](../ai/mcp.md) or the [Gym and AEC
+environments](../ai/rl-environments.md).
+
 ## What is implemented
 
 The Node game supports seeded shuffles, betting, double down, split and re-split,

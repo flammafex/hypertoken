@@ -1,11 +1,5 @@
 # Colyseus
 
-Colyseus is a server-oriented multiplayer framework with rooms, schemas, and a
-central authority. HyperToken's peer mode instead synchronizes Automerge state
-through a relay and can continue offline; its authoritative server mode covers
-some of the same room/dispatch use cases.
+[Colyseus](https://colyseus.io/) is a multiplayer framework with state schemas, rooms, and a central server. It can be a better starting point when you mainly need authoritative multiplayer infrastructure.
 
-The trade-off is important: Colyseus gives a clear server boundary for ordering
-and validation, while HyperToken gives CRDT merges, forkable worlds, and replay
-of document state. Select based on trust and latency requirements. HyperToken is
-not a replacement for Colyseus or its production room infrastructure.
+HyperToken starts with card and board game logic, with optional networking. Its authoritative server classes cover some room and dispatch use cases; Cuttle demonstrates per-player state projection. Its relay-assisted peer mode allows offline edits and merges, but cannot enforce a single legal move order or hide information included in a shared document. Choose based on the authority your game needs, not just the way it stores state.

@@ -1,11 +1,10 @@
 # Blockchains
 
-Both CRDT applications and blockchains can preserve history and provenance, but
-they solve different problems. A blockchain provides a consensus/settlement
-network with its own costs, identity, and finality model. HyperToken provides
-application-level CRDT convergence, offline forks, and local replay; it does
-not provide economic finality, token ownership, censorship resistance, or a
-ledger shared beyond its participants.
+A blockchain can provide a shared ledger with an economic settlement and
+finality model. HyperToken tokens are game objects, not assets on a ledger.
+Automerge-backed state can be saved, branched, or synchronized among game
+participants. It does not prove ownership, guarantee finality, or provide a
+public ledger.
 
 Use an external ledger when legal or economic settlement requires it. Use
 HyperToken for game state and simulations where low latency and offline work

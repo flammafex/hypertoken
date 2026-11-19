@@ -1,8 +1,8 @@
 # Persistence Guide
 
-HyperToken supports persisting game state to disk (Node.js) or IndexedDB
-(browser), enabling save/resume across sessions, auto-save, and forkable worlds
-that survive page refreshes or server restarts.
+HyperToken can save the game document to disk (Node.js) or IndexedDB (browser).
+You can resume that state after a page refresh or server restart. The Engine's
+action log is not part of a persisted game document.
 
 ## Quick start
 

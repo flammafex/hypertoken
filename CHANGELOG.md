@@ -10,13 +10,29 @@ available via `git log`.
 
 ## [Unreleased]
 
+### Added
+- Restored the AI interfaces for Gym-style, turn-based AEC, and simultaneous
+  environments, plus ONNX inference, the WebSocket bridge, and its Python client.
+- Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.
+
 ### Changed
+- Reorganized the documentation around building TypeScript card and board games
+  for humans, LLMs over MCP, and reinforcement-learning agents. Document state,
+  sync, and multiplayer are now covered in an advanced section.
 - The package now ships a TypeScript-built ESM runtime with root and documented
   deep `.js` exports, declaration files, a restrictive npm files allowlist, and
   isolated `release:check` package smoke coverage.
 - Token-set loading is available from the public root entrypoint through
   `loadTokenSetJSON(url, fetchImpl?)`; profiling remains explicit through
   `EngineOptions.profiler` rather than automatic global injection.
+
+### Fixed
+- Cuttle's authoritative server sends a projection per recipient, binds seats
+  to live connections, rejects client attempts to run administrative commands,
+  and uses cryptographic randomness for shuffling.
+
+### Removed
+- Retired the Watershed example.
 
 ## [0.4.0] - 2026-08-05
 

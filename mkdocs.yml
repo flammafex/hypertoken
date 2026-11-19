@@ -1,6 +1,6 @@
 site_name: 🧩 HyperToken
 site_url: https://hypertoken.ai
-site_description: CRDT-native state engine for games, simulations, and forkable collaborative applications
+site_description: TypeScript toolkit for card and board games that humans, LLMs, and reinforcement-learning agents can play.
 docs_dir: docs
 site_dir: site
 strict: true
@@ -68,23 +68,73 @@ nav:
   - Quick Start: quick-start.md
   - Concepts:
       - Overview: concepts/index.md
-      - CRDT State: concepts/crdt-state.md
       - Tokens: concepts/tokens.md
-      - Agents: concepts/agents.md
       - Stacks: concepts/stacks.md
       - Spaces: concepts/spaces.md
       - Actions: concepts/actions.md
-      - Provenance: concepts/provenance.md
-      - Deterministic Replay: concepts/deterministic-replay.md
-      - Forkable Worlds: concepts/forkable-worlds.md
+      - Agents and Policies: concepts/agents.md
+      - Rules: concepts/rules.md
+  - Play with AI:
+      - Play over MCP: ai/mcp.md
+      - RL Environments: ai/rl-environments.md
+      - Python Bridge: ai/python-bridge.md
+      - ONNX Export: ai/onnx-export.md
+  - Examples:
+      - Overview: examples/index.md
+      - Blackjack: examples/blackjack.md
+      - Cuttle: examples/cuttle.md
+      - Poker: examples/poker.md
+      - Hanabi: examples/hanabi.md
+      - Coup: examples/coup.md
+      - Liar's Dice: examples/liars-dice.md
+      - Prisoner's Dilemma: examples/prisoners-dilemma.md
+      - Custom Game: examples/custom-game.md
+      - Collaborative Canvas: examples/collaborative-canvas.md
+      - Virtual Tabletop: examples/virtual-tabletop.md
+      - Planning Board: examples/planning-board.md
+  - "Advanced: state, sync & multiplayer":
+      - Game State (Automerge): concepts/crdt-state.md
+      - Replay with Seeds: concepts/deterministic-replay.md
+      - Branching (fork/merge): concepts/forkable-worlds.md
       - Offline-First Sync: concepts/offline-first-sync.md
+      - Provenance: concepts/provenance.md
       - Conflict Modeling: concepts/conflict-modeling.md
+      - Persistence:
+          - Overview: persistence/index.md
+          - IndexedDB: persistence/indexeddb.md
+          - Filesystem: persistence/filesystem.md
+          - Memory: persistence/memory.md
+          - Snapshots: persistence/snapshots.md
+          - Compaction: persistence/compaction.md
+          - Import and Export: persistence/import-export.md
+          - Save and Load: persistence/save-load.md
+      - Networking:
+          - Overview: networking/index.md
+          - Peer Sync: networking/peer-sync.md
+          - Relay Mode: networking/relay-mode.md
+          - Relay Admission (EXPERIMENTAL): networking/relay-admission.md
+          - Authoritative Server: networking/authoritative-server.md
+          - Hybrid Peer Manager: networking/hybrid-peer-manager.md
+          - WebSocket Transport: networking/websocket-transport.md
+          - WebRTC Notes: networking/webrtc-notes.md
+          - Offline and Reconnect: networking/offline-and-reconnect.md
+          - Network Limitations: networking/network-limitations.md
+      - Security:
+          - Overview: security/index.md
+          - Threat Model: security/threat-model.md
+          - Trust Model: security/trust-model.md
+          - Malicious Peers: security/malicious-peers.md
+          - Cheating and Validation: security/cheating-and-validation.md
+          - Privacy Limitations: security/privacy-limitations.md
+          - Denial of Service: security/denial-of-service.md
+          - Audit Status: security/audit-status.md
+          - Checkpoint Attestation (EXPERIMENTAL): security/checkpoint-attestation.md
   - Architecture:
       - Overview: architecture/index.md
       - System Overview: architecture/system-overview.md
       - Engine: architecture/engine.md
-      - Chronicle: architecture/chronicle.md
-      - Consensus Core: architecture/consensus-core.md
+      - Game Document (Chronicle): architecture/chronicle.md
+      - Sync Manager: architecture/consensus-core.md
       - Rule Engine: architecture/rule-engine.md
       - Game Loop: architecture/game-loop.md
       - Storage Adapters: architecture/storage-adapters.md
@@ -102,34 +152,6 @@ nav:
       - Network Actions: action-reference/network-actions.md
       - Persistence Actions: action-reference/persistence-actions.md
       - Custom Actions: action-reference/custom-actions.md
-  - Networking:
-      - Overview: networking/index.md
-      - Peer Sync: networking/peer-sync.md
-      - Relay Mode: networking/relay-mode.md
-      - Relay Admission (EXPERIMENTAL): networking/relay-admission.md
-      - Authoritative Server: networking/authoritative-server.md
-      - Hybrid Peer Manager: networking/hybrid-peer-manager.md
-      - WebSocket Transport: networking/websocket-transport.md
-      - WebRTC Notes: networking/webrtc-notes.md
-      - Offline and Reconnect: networking/offline-and-reconnect.md
-      - Network Limitations: networking/network-limitations.md
-  - Persistence:
-      - Overview: persistence/index.md
-      - IndexedDB: persistence/indexeddb.md
-      - Filesystem: persistence/filesystem.md
-      - Memory: persistence/memory.md
-      - Snapshots: persistence/snapshots.md
-      - Compaction: persistence/compaction.md
-      - Import and Export: persistence/import-export.md
-      - Save and Load: persistence/save-load.md
-  - Examples:
-      - Overview: examples/index.md
-      - Blackjack: examples/blackjack.md
-      - Cuttle: examples/cuttle.md
-      - Collaborative Canvas: examples/collaborative-canvas.md
-      - Virtual Tabletop: examples/virtual-tabletop.md
-      - Planning Board: examples/planning-board.md
-      - Custom Game: examples/custom-game.md
   - Browser:
       - Overview: browser/index.md
       - Browser Builds: browser/browser-builds.md
@@ -158,18 +180,10 @@ nav:
       - Modeling Branching Narratives: design/modeling-branching-narratives.md
       - Modeling Marketplaces: design/modeling-marketplaces.md
       - When Not to Use HyperToken: design/when-not-to-use-hypertoken.md
-  - Security:
-      - Overview: security/index.md
-      - Threat Model: security/threat-model.md
-      - Trust Model: security/trust-model.md
-      - Malicious Peers: security/malicious-peers.md
-      - Cheating and Validation: security/cheating-and-validation.md
-      - Privacy Limitations: security/privacy-limitations.md
-      - Denial of Service: security/denial-of-service.md
-      - Audit Status: security/audit-status.md
-      - Checkpoint Attestation (EXPERIMENTAL): security/checkpoint-attestation.md
   - Comparison:
       - Overview: comparison/index.md
+      - boardgame.io: comparison/boardgame-io.md
+      - OpenSpiel and PettingZoo: comparison/open-spiel-pettingzoo.md
       - Traditional Engines: comparison/traditional-engines.md
       - Server-Authoritative Games: comparison/server-authoritative-games.md
       - Blockchain Games: comparison/blockchains.md

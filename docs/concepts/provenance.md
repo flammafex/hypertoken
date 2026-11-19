@@ -1,14 +1,10 @@
 # Provenance
 
-Token composition is modeled as creation of new immutable values, with ancestry stored on the result and source tokens marked as appropriate. Merge and split metadata includes:
+Provenance means the records you keep about where a piece came from. Generic token actions produce new values and return a reference to their parent tokens:
 
-| Field | Meaning |
+| Action | Parent IDs on the result |
 | --- | --- |
-| `_mergedFrom` | IDs of source tokens used to create a merged token. |
-| `_mergedAt` | Timestamp recorded for the merge. |
-| `_mergedInto` | ID of a token that superseded this token in a merge. |
-| `_splitFrom` | ID of the token from which a split token came. |
-| `_splitInto` | IDs of resulting split tokens. |
-| `_splitIndex` and `_splitAt` | Position and timestamp for a split result. |
+| `token:merge` | The new token's `_mergedFrom` lists its source token IDs. |
+| `token:split` | Each result's `_splitFrom` names the source token ID. |
 
-These fields describe lineage; they do not by themselves enforce ownership, scarcity, or legality. A game that needs those guarantees must validate the operation through actions and policies. Provenance remains useful for audit views, replay inspection, and deriving relationships between immutable values.
+These actions do not update the original tokens, place the results, or write a complete ancestry record. If your game needs timestamps, links in both directions, or an audit log, record those explicitly. Parent IDs alone do not enforce ownership, scarcity, or legality.

@@ -1,10 +1,10 @@
-# CRDT State
+# Game state (Automerge)
 
 ## One document per game
 
-`Chronicle` wraps an Automerge document containing the HyperToken state. `Stack`, `Space`, and `Source` do not own independent stores: they read and write portions of the same session. Game-specific state also belongs in that document and is written through `game:setState`.
+The Engine's game document (`Chronicle`) wraps an Automerge document. A deck or pile (`Stack`), board and its zones (`Space`), and shoe or draw pool that combines stacks (`Source`) read and write parts of that same document. Write custom game state through `game:setState`.
 
-Automerge records causality and merges updates from replicas. A remote sync update is a document change, not an instruction to execute a command a second time. The result is observable through `state:changed` on the Chronicle and `state:updated` on the Engine.
+Automerge tracks which changes depend on which earlier changes. It is a conflict-free replicated data type (CRDT): peers can apply each other's changes and converge on the same document. A sync update carries document changes, not commands to run a second time. The game document emits `state:changed` and the Engine emits `state:updated`.
 
 ## Mutation boundary
 
@@ -12,4 +12,11 @@ Application code should call the asynchronous `engine.dispatch(type, payload)` A
 
 ## What convergence does not provide
 
-Convergence is a replication property, not a game referee. Concurrent replicas may converge on a state that violates a game's rules, gives an untrusted peer too much authority, or is strategically unfair. Use rule checks, policies, server trust boundaries, and game-specific validation where required.
+**CRDT merge guarantees convergence, not legality.** For example, two peers or forks can each draw the same top card and place it in a different hand. Merging those changes can leave the card in both hands even though each draw was locally legal. Use an [authoritative server](../networking/authoritative-server.md) to validate moves in one order and send per-player views when the game has hidden information. Use peer sync only when the game can handle the results of concurrent changes.
+
+## Related features
+
+- [Save and resume](../persistence/index.md) the game document; the action log is separate.
+- [Replay with seeds](deterministic-replay.md) to reproduce a controlled sequence of moves.
+- [Branching](forkable-worlds.md) for what-if analysis or AI lookahead.
+- [Offline-first sync](offline-first-sync.md) and [conflict modeling](conflict-modeling.md) for games that allow concurrent edits.

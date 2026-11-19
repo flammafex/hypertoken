@@ -1,18 +1,19 @@
 # Examples
 
-HyperToken ships three runnable examples. They are demonstrations, not a claim
-that every game should use the same state model:
+Pick a game to play in the terminal or browser, hand to an LLM, or use for agent training. Not every example offers every play mode.
 
-| Example | Best introduction | Important boundary |
+| Example | Human play or demo | AI interface |
 | --- | --- | --- |
-| [Blackjack](blackjack.md) | Engine-backed cards, zones, betting, and agents | The browser implementation is a separate bundled game engine. |
-| [Cuttle](cuttle.md) | Standalone rules, hidden information, and layered networking | The serverless demo uses a trusted dealer; it is not a fair-shuffle protocol. |
-| [Watershed](watershed.md) | Concurrent CRDT writes with no turns or secrets | Its board is derived from token records, not stored as a canonical grid. |
+| [Blackjack](blackjack.md) | Terminal and browser | MCP, Gym, AEC |
+| [Cuttle](cuttle.md) | Terminal and browser; authoritative multiplayer with per-player views | MCP (classic), AEC |
+| [Poker](poker.md) | Heads-up Texas Hold’em against a bot in the terminal | AEC |
+| [Hanabi](hanabi.md) | — | AEC for cooperative card play |
+| [Coup](coup.md) | — | AEC for bluffing and challenges |
+| [Liar’s Dice](liars-dice.md) | — | AEC for bidding on hidden dice |
+| [Prisoner’s Dilemma](prisoners-dilemma.md) | Demo and strategy tournament | Parallel environment in TypeScript |
 
-[Collaborative Canvas](collaborative-canvas.md), [Virtual Tabletop](virtual-tabletop.md),
-and [Planning Board](planning-board.md) are design blueprints and recipes only.
-They are not shipped examples. [Custom Game](custom-game.md) shows the smallest
-source-backed extension pattern.
+[MCP](../ai/mcp.md) exposes moves as tools. AEC (agent-environment cycle) is the turn-based [RL interface](../ai/rl-environments.md); all six AEC environments can also run through the [Python bridge](../ai/python-bridge.md).
 
-All three runnable examples use Node.js 18+ and the repository's npm scripts.
-Start with `npm install`, then `npm run build` when a compiled CLI is required.
+## Build your own
+
+[Custom Game](custom-game.md) shows how to add a move. [Collaborative Canvas](collaborative-canvas.md), [Virtual Tabletop](virtual-tabletop.md), and [Planning Board](planning-board.md) are design recipes, not shipped games.

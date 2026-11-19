@@ -19,5 +19,5 @@ const values = Object.values(plain.tokens);
 ```
 
 If a build fails, first run the exact entry/output command again and check the
-entry imports and installed dependencies. The WASM is expected to be in the
+entry imports and installed dependencies. Automerge's WASM is expected to be in the
 bundle; a missing separate `.wasm` request is normal for this build path.

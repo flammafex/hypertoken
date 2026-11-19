@@ -6,8 +6,8 @@ transport is not an ActionRegistry category and does not define invented
 
 ## Engine integration
 
-`engine.connect(url)` wires a `PeerConnection` to the shared Chronicle through
-`ConsensusCore`; with `useWebRTC: true`, it uses `HybridPeerManager`. The
+`engine.connect(url)` wires a `PeerConnection` to the game document through
+the sync manager (`ConsensusCore`); with `useWebRTC: true`, it uses `HybridPeerManager`. The
 transport exchanges Automerge sync messages, not game command histories.
 Use `engine.disconnect()` before `compact()`, `resume()`, or other operations
 that require a detached document.

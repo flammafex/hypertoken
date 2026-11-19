@@ -1,10 +1,12 @@
 # 🧩 HyperToken
 
-HyperToken is a **CRDT-native state engine for games, simulations, and forkable collaborative applications**. It models application state with Automerge and provides domain primitives, action dispatch, persistence, synchronization, and branching workflows.
+HyperToken is a **TypeScript toolkit for card and board games that humans, LLMs, and reinforcement-learning agents can all play**. Define your rules once with tokens, stacks (decks or piles), spaces (boards or zones), and actions. Then write a terminal or browser UI, expose moves to a language model over MCP, or wrap the game for training with Gym- and PettingZoo-style interfaces and a Python bridge.
 
-HyperToken is a logic and state layer, not a graphics engine: pair it with a renderer or UI for visual applications. It is also not a blockchain. CRDT replication helps distributed replicas converge; it does not provide a permissionless ledger, economic settlement, identity, or blockchain-style trust guarantees.
+Stacks and cards are a nod to HyperCard, the original inspiration. You write games in TypeScript or JavaScript; HyperToken does not include a visual editor or renderer.
 
 ## Quick start
+
+From a checkout with Node.js 18 or newer:
 
 ```bash
 npm install
@@ -12,25 +14,54 @@ npm run build
 npm run blackjack
 ```
 
-## Capabilities and limitations
+### A 30-second example
 
-HyperToken provides:
+After building, save this as `draw.mjs` at the repository root and run `node draw.mjs`. It shuffles two cards with a fixed seed and deals one onto the table.
 
-- Automerge-backed state with immutable tokens, stacks, spaces, agents, and game-specific data.
-- Action-based state mutation, rules, persistence adapters, peer synchronization, and relay or authoritative deployment modes.
-- Fork and merge workflows for exploring divergent state, plus browser and Node.js examples.
+```js
+import { Chronicle, Engine, Stack, Token } from "./dist/core/index.js";
 
-CRDT convergence is not correctness. A converged state can still be illegal, unfair, or produced by an untrusted client; application rules, validation, identity, and deployment trust remain separate concerns. The default relay is unauthenticated, and generic network encryption is implemented but not wired into the general peer/sync path. Compaction discards pre-epoch history: disconnect networking and sync, then coordinate the same compaction boundary across all peers.
+const session = new Chronicle();
+const deck = new Stack(session, [
+  new Token({ id: "ace-spades", label: "Ace of spades" }),
+  new Token({ id: "king-hearts", label: "King of hearts" }),
+]);
+const engine = new Engine({ stack: deck });
+
+await engine.dispatch("space:createZone", { name: "table" });
+await engine.dispatch("stack:shuffle", { seed: 42 });
+const [card] = await engine.dispatch("stack:draw", { count: 1 });
+await engine.dispatch("space:place", { zone: "table", card });
+console.log(`Dealt: ${card.label}`);
+```
+
+See the [custom game recipe](docs/examples/custom-game.md) for adding your own moves and rules.
+
+## Three ways to play
+
+1. **Human:** Play Blackjack, Cuttle, or Poker in a terminal. Blackjack and Cuttle also have browser examples.
+2. **LLM:** Run `npm run mcp` as a local stdio server. An [MCP client](docs/ai/mcp.md) can play Blackjack or Cuttle by calling tools for moves and reading text descriptions of the game.
+3. **RL:** Train on [Gym- and PettingZoo-style environments](docs/ai/rl-environments.md) in TypeScript, or start `npm run bridge -- --env hanabi` and connect from [Python](docs/ai/python-bridge.md). A trained policy can be [exported to ONNX](docs/ai/onnx-export.md) for inference in TypeScript.
+
+| Example | What you can try |
+| --- | --- |
+| [Blackjack](docs/examples/blackjack.md) | `npm run blackjack`, browser, MCP, Gym, or AEC |
+| [Cuttle](docs/examples/cuttle.md) | `npm run cuttle`, browser, authoritative multiplayer, MCP, or AEC |
+| [Poker](docs/examples/poker.md) | `npm run poker` for heads-up Hold’em, or AEC |
+| [Hanabi](docs/examples/hanabi.md) | Cooperative card play in AEC |
+| [Coup](docs/examples/coup.md) | Bluffing and challenges in AEC |
+| [Liar’s Dice](docs/examples/liars-dice.md) | Bids about hidden dice in AEC |
+| [Prisoner’s Dilemma](docs/examples/prisoners-dilemma.md) | `npm run prisoners-dilemma`, `npm run pd:tournament`, or simultaneous RL in TypeScript |
+
+## Advanced: state, sync & multiplayer
+
+Engine-backed games keep their state in an [Automerge document](docs/concepts/crdt-state.md). This supports [save and resume](docs/persistence/index.md), [branching](docs/concepts/forkable-worlds.md) for what-if analysis or AI lookahead, and optional [relay-assisted peer sync](docs/networking/peer-sync.md). You can [replay a recorded action sequence](docs/concepts/deterministic-replay.md) with the same initial state, seeds, and other inputs. Resuming restores state, not the action log.
+
+CRDT merge makes replicas converge; it does not make the result legal. For competitive moves or hidden information, use an [authoritative server](docs/networking/authoritative-server.md) that validates moves and sends each player only what they can see.
 
 ## Documentation
 
-- [Documentation home](docs/index.md)
-- [Quick start](docs/quick-start.md)
-- [Concepts](docs/concepts/index.md)
-- [Architecture](docs/architecture/index.md)
-- [Action reference](docs/action-reference/index.md)
-- [Examples](docs/examples/index.md)
-- [Security](docs/security/index.md)
+[Home](docs/index.md) · [Quick start](docs/quick-start.md) · [Concepts](docs/concepts/index.md) · [Examples](docs/examples/index.md) · [Architecture](docs/architecture/index.md) · [Action reference](docs/action-reference/index.md) · [Security](docs/security/index.md)
 
 ### Build the documentation locally
 
@@ -67,29 +98,4 @@ HyperToken is licensed under the [Apache License 2.0](docs/license.md). Copyrigh
 
 **Created by Marcellina II (she/her)**
 
-Inspired by Martin Kleppmann's work on CRDTs, Rich Hickey's philosophy on state and time, and the legacy of HyperCard.
-
----
-
-## 🜍 Proemium to the Art of Tokens
-
-*The All is number, and from number flow the forms of things.*  
-*For as the Monad abides in simplicity, so does it unfold the Dyad,*  
-*and from their tension spring the harmonies that sustain the world.*
-
-*Among the arts that imitate the order of the heavens,*  
-*there now arises one most subtle and most just—the Art of Tokens.*
-
-*In this art, every being is rendered as a form in relation,*  
-*every action as a motion among forms,*  
-*and the laws that bind them are set forth as measure and correspondence.*
-
-*Let none deem this art a toy of artifice.*  
-*It is the discipline by which the mind rehearses creation,*  
-*a mirror held to the pattern of the world-soul.*
-
-*So may this art be given freely,*  
-*that all who love Wisdom may join the music of the spheres through understanding,*  
-*and that the harmony of minds may become the harmony of worlds.*
-
-*For when reason is made common, the gods are near.*
+Also inspired by Martin Kleppmann’s work on CRDTs and Rich Hickey’s philosophy on state and time.

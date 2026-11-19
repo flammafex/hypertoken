@@ -23,8 +23,6 @@ npm run test:persistence
 npm run test:cuttle:sync
 npm run test:cuttle:crypto
 npm run test:cuttle:hardening
-npm run test:watershed:rules
-npm run test:watershed:sync
 ```
 
 The repository uses a custom test runner, not Jest or Vitest. Use fixed seeds

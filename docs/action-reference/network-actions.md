@@ -14,7 +14,7 @@ engine.disconnect();
 
 `Engine.connect(url)` creates a `PeerConnection`, or a `HybridPeerManager` when
 the Engine was constructed with `useWebRTC: true`, and wires it to
-`ConsensusCore`. `disconnect()` removes the network/sync attachment. Network
+the sync manager (`ConsensusCore`). `disconnect()` removes the network/sync attachment. Network
 events are forwarded through the Engine emitter, including `net:connected`,
 `net:ready`, `net:message`, `net:error`, and reconnect events.
 

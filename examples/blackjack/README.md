@@ -2,7 +2,7 @@
 
 # HyperToken Blackjack
 
-A complete **casino-grade** Blackjack implementation using the HyperToken engine, featuring:
+Blackjack examples for terminal and browser play, agent strategies, and reinforcement learning:
 - Token-based card representation
 - Rule engine for game logic
 - Deterministic simulation with seedable RNG
@@ -16,6 +16,13 @@ A complete **casino-grade** Blackjack implementation using the HyperToken engine
 - **👥 Multi-agent support (2-6 agents at one space)**
 
 ## Quick Start
+
+For reinforcement learning, `BlackjackAEC.ts` exposes a five-action turn-based
+environment, and `BlackjackEnv.ts` exposes a separate six-action Gym-style
+environment (including surrender). Both reset to a fresh shoe and bankroll.
+The Python bridge uses `BlackjackAEC`: from the repository root, run
+`npm run bridge -- --env blackjack --agents 1` for single-agent training. See
+the [RL environments guide](../../docs/ai/rl-environments.md).
 
 **Note**: Run examples from the `examples/blackjack` directory with the TypeScript loader:
 
@@ -536,7 +543,7 @@ This example provides **three complementary implementations**:
 - **Complexity**: Low - direct approach with minimal abstractions
 
 ### 2. Advanced Multi-Agent (`multiagent-game.js`)
-- **Purpose**: Production-ready multi-player games
+- **Purpose**: Demonstrate multi-agent play and network sync
 - **Features**: 2-6 agents, networking, CRDT state sync
 - **Best for**: Multiplayer games, networked play, complex scenarios
 - **Complexity**: Higher - uses full Engine/Agent/CRDT architecture
@@ -565,4 +572,4 @@ Same as HyperToken (Apache 2.0)
 
 ---
 
-**HyperToken Blackjack** - A complete **casino-grade** blackjack simulation with all major casino features: Double Down, Split, Insurance, Re-Split, Early & Late Surrender, Side Bets (Perfect Pairs, 21+3, Lucky Ladies, Buster Blackjack), and European variant. Includes a full browser-based Web UI with PWA support, AI agents, advanced betting strategies, and multiagent architecture. A comprehensive example of building complex card games with HyperToken.
+HyperToken Blackjack is a game example, not a regulated gambling system.

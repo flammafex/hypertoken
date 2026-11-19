@@ -13,8 +13,8 @@ object. Store comments, selections, and presence separately from durable art.
 Invariants should be explicit: IDs are unique, coordinates are bounded, deleted
 objects have tombstones, and derived indexes can be rebuilt. Concurrent moves
 need a declared policy (for example, preserve both versions and show a
-conflict, or use a deterministic register); do not quietly call last-write-wins
-"consensus".
+conflict, or use a deterministic register). If you pick one value
+automatically, explain which edit can be lost.
 
 ## Authority and fit
 

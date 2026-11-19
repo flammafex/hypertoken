@@ -1,10 +1,8 @@
 # Design guidance
 
-HyperToken is a CRDT-native state engine.
-
-Design the state and conflict semantics before choosing containers. Every game
-should name its entities, invariants, visibility rules, authority model, and
-acceptable result when two peers act concurrently.
+Start with the pieces, legal moves, and what each player can see. If you plan
+to share state across peers, also decide who can make changes and what should
+happen when two players act concurrently.
 
 Use immutable tokens for identifiable entities, `Stack`/`Source` for ordered
 collections, `Space` for zones and placements, and `game:setState` for

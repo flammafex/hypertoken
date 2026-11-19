@@ -1,18 +1,18 @@
 # System Overview
 
-The runtime has one state document per game. Domain facades and game-specific state share that document; the network carries Automerge synchronization data between replicas.
+Each Engine has one game document. Containers and game-specific state share that document; optional peer sync carries Automerge changes between replicas.
 
 ```mermaid
 flowchart TB
-  Examples[examples / CLI / MCP] --> Engine[engine/Engine.ts]
+  Examples[examples / CLI / MCP / RL adapters] --> Engine[engine/Engine.ts]
   Engine --> Actions[engine/actions.ts\nTypeScript ActionRegistry]
   Actions --> Chronicle[core/Chronicle.ts\nAutomerge document]
   Chronicle --> Containers[Token / Stack / Space / Source]
   Chronicle --> History[HistoryManager checkpoints]
-  Chronicle --> Consensus[ConsensusCore]
-  Consensus --> Network[network transports and servers]
+  Chronicle --> Sync[sync manager]
+  Sync --> Network[network transports and servers]
   Chronicle --> Storage[StorageAdapter implementations]
   Browser[core/browser] --> Examples
 ```
 
-The central invariant is the single action path: application code calls `engine.dispatch()`, registry handlers mutate the Chronicle, and events notify dependent systems. There is no active alternative WASM action backend.
+For Engine-managed state, application code calls `engine.dispatch()`, TypeScript registry handlers update the game document, and events notify observers. Some examples, such as Cuttle, also use standalone rules behind their adapters.

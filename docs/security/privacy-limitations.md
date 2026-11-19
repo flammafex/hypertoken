@@ -10,8 +10,8 @@ critical but currently unwired from the general sync/peer path; the
 `MessageCodec` encrypted flag is reserved and throws when used. Do not document
 generic HyperToken multiplayer as encrypted by default.
 
-Cuttle is the honest-dealer exception used for demonstration: it encrypts hands
-at the example layer and uses commitments to detect post-deal substitution, but
-it does not prove a fair shuffle. The dealer can bias the shuffle, and key
-authentication remains a separate concern. Do not use this design as a complete
-privacy or fairness protocol.
+[Cuttle multiplayer](../examples/cuttle.md) trusts an authoritative server to
+keep deck order and private hands out of other players' views. Seats are bound
+to live connections and spectators receive a public view. This is a trust
+boundary, not a proof that the server behaved fairly or a substitute for TLS.
+Moves can still reveal information that the rules make visible.

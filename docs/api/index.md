@@ -1,6 +1,6 @@
 # API overview
 
-HyperToken exposes a CRDT-native core plus the Engine facade. The public package
+HyperToken exposes game pieces, containers, and the Engine. The public package
 entrypoint is `core/index.ts` (published as `dist/core/index.js`).
 
 The root export surface currently includes:
@@ -14,8 +14,8 @@ their documented deep module paths.
 
 The most common path is:
 
-1. Create a `Chronicle`.
-2. Attach `Stack`, `Space`, and/or `Source` facades to that same session.
+1. Create the game document (`Chronicle`).
+2. Attach a deck (`Stack`), board (`Space`), or combined draw pool (`Source`) to that same document.
 3. Construct an `Engine` with those components.
 4. Mutate through `await engine.dispatch(type, payload)`.
 5. Observe `state:changed` on the Chronicle or `state:updated` on the Engine.

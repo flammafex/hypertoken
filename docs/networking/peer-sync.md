@@ -1,6 +1,7 @@
 # Peer sync
 
-`ConsensusCore` connects a Chronicle to the core-owned `SyncTransport` port.
+The sync manager (`ConsensusCore`) connects a game document to the core-owned
+`SyncTransport` port.
 On a local state change it calls `generateSyncMessage()` and sends raw
 Automerge bytes. The transport owns the versioned V1 wire envelope and
 normalizes its payload to `Uint8Array`; the core never parses JSON, base64,
@@ -9,7 +10,7 @@ MessagePack, or sender IDs.
 The relay-assisted path is therefore not server-authoritative:
 
 ```text
-Engine → Chronicle → ConsensusCore → transport → peer Chronicle
+Engine → game document → sync manager → transport → peer game document
 ```
 
 Every active peer is scheduled for valid local or inbound changes. Sync state

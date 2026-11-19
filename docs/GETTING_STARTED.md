@@ -90,7 +90,6 @@ Read the [Architecture Guide](./ARCHITECTURE.md) to learn how HyperToken's compo
 |---------|---------|-------------------|
 | Blackjack | `npm run blackjack` | Card games, betting, AI opponents |
 | Cuttle | `npm run cuttle` | Combat mechanics, special abilities |
-| Watershed | `npm run watershed:web` | CRDT territory game in browser |
 
 ### Build Something
 
