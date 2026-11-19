@@ -5,7 +5,7 @@
  * Interactive command-line client for playing network Cuttle.
  *
  * Usage:
- *   node --loader ../../test/ts-esm-loader.js network-client.js [server-url]
+ *   node --loader ../../test/ts-esm-loader.js network-client.js [server-url] [room-code]
  *
  * Examples:
  *   node --loader ../../test/ts-esm-loader.js network-client.js
@@ -16,6 +16,7 @@ import WebSocket from "ws";
 import readline from "readline";
 
 const SERVER_URL = process.argv[2] || "ws://localhost:8080";
+const JOIN_CODE = process.argv[3];
 
 console.log("╔══════════════════════════════════════════════════════╗");
 console.log("║         ⚔️  CUTTLE MULTIPLAYER CLIENT ⚔️              ║");
@@ -26,7 +27,7 @@ let socket = null;
 let gameState = null;
 let validActions = [];
 let myPlayerIndex = null;
-let clientId = null;
+let roomCode = null;
 let connected = false;
 let numPlayers = 2;
 
@@ -50,11 +51,9 @@ function connect() {
 
   socket.on("open", () => {
     connected = true;
-    clientId = `player-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
     console.log("✓ Connected to server!\n");
 
-    // Request initial state
-    send({ cmd: "describe" });
+    send(JOIN_CODE ? { cmd: "room:join", roomCode: JOIN_CODE } : { cmd: "room:create" });
   });
 
   socket.on("message", (data) => {
@@ -80,49 +79,24 @@ function send(msg) {
 }
 
 function handleMessage(msg) {
-  if (msg.cmd === "describe") {
+  if (msg.cmd === "room:created" || msg.cmd === "room:joined") {
+    roomCode = msg.roomCode;
+  } else if (msg.cmd !== "state" || msg.roomCode !== roomCode) {
+    if (msg.cmd === "error" || msg.cmd === "room:error") {
+      console.log(`\n❌ Error: ${msg.message}\n`);
+      if (msg.cmd === "room:error") socket.close();
+      else showPrompt();
+    }
+    return;
+  }
+  if (msg.state?._gameState) {
     gameState = msg.state._gameState;
     validActions = msg.state.validActions || {};
-
-    if (gameState) {
-      numPlayers = gameState.numPlayers || 2;
-
-      // Determine which player we are
-      if (myPlayerIndex === null) {
-        for (let i = 0; i < numPlayers; i++) {
-          if (gameState.players[i] === clientId) {
-            myPlayerIndex = i;
-            break;
-          }
-        }
-      }
-    }
-
+    myPlayerIndex = msg.state.playerIndex >= 0 ? msg.state.playerIndex : null;
+    numPlayers = gameState.numPlayers || 2;
     updateDisplay();
-
-    // Auto-register if not registered yet
-    if (myPlayerIndex === null && gameState) {
-      const hasEmptySlot = Object.values(gameState.players).some((p) => p === null);
-      if (hasEmptySlot) {
-        register();
-      } else {
-        console.log("⚠️  Game is full. Spectator mode.\n");
-      }
-    }
-
-    showPrompt();
-  } else if (msg.cmd === "error") {
-    console.log(`\n❌ Error: ${msg.message}\n`);
     showPrompt();
   }
-}
-
-function register() {
-  send({
-    cmd: "dispatch",
-    type: "cuttle:register",
-    payload: { clientId },
-  });
 }
 
 function makeMove(action) {
@@ -139,14 +113,14 @@ function makeMove(action) {
   send({
     cmd: "dispatch",
     type: "cuttle:action",
-    payload: { action, clientId },
+    payload: { action },
   });
 }
 
 function resetGame() {
   send({
     cmd: "dispatch",
-    type: "cuttle:reset",
+    type: "cuttle:ready",
     payload: {},
   });
 }
@@ -160,6 +134,7 @@ function updateDisplay() {
     console.log("║              ⚔️  CUTTLE MULTIPLAYER ⚔️                ║");
   }
   console.log("╚══════════════════════════════════════════════════════╝\n");
+  if (roomCode) console.log(`Room: ${roomCode}\n`);
 
   if (!gameState) {
     console.log("Waiting for game state...\n");
@@ -203,7 +178,7 @@ function updateDisplay() {
 
     console.log(`\n👤 OPPONENT (Player ${i})${turnMarker}${skipMarker}:`);
     console.log(`   Points: ${getPoints(game, i)}/${getPointGoal(game, i)}`);
-    console.log(`   Hand: ${player.hand.length} cards`);
+    console.log(`   Hand: ${player.hand.includes(null) ? `${player.hand.length} cards` : player.hand.map(cardToDisplay).join(" ")}`);
 
     const pointDisplay = player.pointCards
       .filter((pc) => pc.controller === i)
@@ -396,7 +371,7 @@ function handleInput(input) {
   if (cmd === "help") {
     console.log("\nCommands:");
     console.log("  1-N     - Make a move (enter the action number)");
-    console.log("  reset   - Reset the game");
+    console.log("  reset   - Ready for a rematch after the game ends");
     console.log("  rules   - Show game rules");
     console.log("  quit    - Exit the game");
     console.log("");

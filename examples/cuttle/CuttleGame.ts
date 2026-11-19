@@ -127,6 +127,8 @@ export interface CuttleConfig {
   seed?: number | null;
   handLimit?: number;
   variant?: CuttleVariant;
+  /** Optional random index source for unseeded shuffles. */
+  randomIndex?: (upperExclusive: number) => number;
 }
 
 // ============================================================================
@@ -201,10 +203,10 @@ class SeededRandom {
     return this.seed / 0x7fffffff;
   }
 
-  shuffle<T>(array: T[]): T[] {
+  shuffle<T>(array: T[], randomIndex?: (upperExclusive: number) => number): T[] {
     const result = [...array];
     for (let i = result.length - 1; i > 0; i--) {
-      const j = Math.floor(this.next() * (i + 1));
+      const j = randomIndex ? randomIndex(i + 1) : Math.floor(this.next() * (i + 1));
       [result[i], result[j]] = [result[j], result[i]];
     }
     return result;
@@ -216,7 +218,8 @@ class SeededRandom {
 // ============================================================================
 
 export class CuttleGame {
-  private config: Required<CuttleConfig>;
+  private config: Required<Omit<CuttleConfig, "randomIndex">>;
+  private readonly randomIndex?: CuttleConfig["randomIndex"];
   private rng: SeededRandom;
   private state: CuttleGameState;
 
@@ -233,8 +236,9 @@ export class CuttleGame {
       variant,
     };
 
+    this.randomIndex = config.randomIndex;
     this.rng = new SeededRandom(this.config.seed ?? undefined);
-    this.state = this.createInitialState();
+    this.state = this.createInitialState(this.config.seed === null ? this.randomIndex : undefined);
   }
 
   get variant(): CuttleVariant {
@@ -249,10 +253,10 @@ export class CuttleGame {
     } else {
       this.rng = new SeededRandom();
     }
-    this.state = this.createInitialState();
+    this.state = this.createInitialState(seed === undefined && this.config.seed === null ? this.randomIndex : undefined);
   }
 
-  private createInitialState(): CuttleGameState {
+  private createInitialState(randomIndex?: CuttleConfig["randomIndex"]): CuttleGameState {
     // Create and shuffle deck
     const deck: Card[] = [];
     let id = 0;
@@ -269,7 +273,7 @@ export class CuttleGame {
       deck.push({ rank: "A", suit: "spades", id: id++, isJoker: true });
     }
 
-    const shuffledDeck = this.rng.shuffle(deck);
+    const shuffledDeck = this.rng.shuffle(deck, randomIndex);
 
     // Setup players based on variant
     const numPlayers =

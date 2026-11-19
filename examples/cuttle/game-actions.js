@@ -8,6 +8,7 @@
  * multiple concurrent games in different rooms.
  */
 
+import { randomInt } from "node:crypto";
 import { ActionRegistry } from "../../engine/actions.js";
 import { CuttleGame } from "./CuttleGame.js";
 
@@ -45,6 +46,30 @@ async function withGameStateRollback(game, operation) {
   }
 }
 
+// Rule-engine messages are for trusted logs. The browser chronicle has a
+// separate, public description that never names privately revealed cards.
+function describePublicAction(playerIndex, action, game, message) {
+  const verb = action.split(":")[0];
+  if (verb === "peek") return `Player ${playerIndex} looks through their Glasses`;
+  if (verb === "pass") {
+    if (game.phase === "resolve_seven_choose") {
+      return `Player ${game.currentPlayer} looks at two cards from the deck and chooses one to play`;
+    }
+    if (game.phase === "resolve_seven") {
+      return `Player ${game.currentPlayer} draws a card to play`;
+    }
+    if (game.phase === "royal_response") return "Waiting for a Royal response";
+    return message;
+  }
+  // These actions describe publicly played or discarded cards, or counts.
+  if ([
+    "draw", "point", "oneoff", "permanent", "scuttle", "counter", "choose",
+    "discard", "five_discard", "scrap_seven", "seven_point", "seven_oneoff",
+    "seven_permanent", "seven_scuttle", "joker", "seven_joker", "nine_response",
+  ].includes(verb)) return message;
+  return `Player ${playerIndex} acts`;
+}
+
 // Extend ActionRegistry with Cuttle actions
 Object.assign(ActionRegistry, {
   /**
@@ -53,7 +78,7 @@ Object.assign(ActionRegistry, {
   "cuttle:init": async (engine, { seed, variant } = {}, context) => {
     // Use passed value, or fall back to default setting
     const v = variant || defaultVariant;
-    const gameInstance = new CuttleGame({ seed, variant: v });
+    const gameInstance = new CuttleGame({ seed, variant: v, randomIndex: randomInt });
     const previousGame = engine._cuttleGame;
 
     // Store game instance on engine for per-room isolation
@@ -120,7 +145,7 @@ Object.assign(ActionRegistry, {
     }
 
     // Find first available slot (in join order: 0, 1, 2)
-    const slotOrder = numPlayers === 3 ? [0, 1, 2] : [0, 1];
+    const slotOrder = Array.from({ length: numPlayers }, (_, slot) => slot);
     let assigned = false;
 
     for (const slot of slotOrder) {
@@ -226,18 +251,20 @@ Object.assign(ActionRegistry, {
 
       // Commit updated game state + action history via dispatch
       // (single atomic patches write; gameInstance state advances in memory)
+      const game = gameInstance.getState();
       const history = JSON.parse(JSON.stringify(state.history || []));
       history.push({
         playerIndex,
         action,
         message: actionResult.message,
+        publicMessage: describePublicAction(playerIndex, action, game, actionResult.message),
         timestamp: Date.now(),
       });
 
       await context.mutate("game:setState", {
         key: "gameState",
         patches: [
-          { path: ["game"], value: gameInstance.getState() },
+          { path: ["game"], value: game },
           { path: ["history"], value: history },
         ],
       });
@@ -462,8 +489,7 @@ export function getPlayerObservation(engine, clientId) {
   }
 
   if (playerIndex === -1) {
-    // Spectator sees player 0's view
-    return gameInstance.getObservation(0);
+    return null;
   }
 
   return gameInstance.getObservation(playerIndex);

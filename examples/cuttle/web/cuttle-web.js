@@ -44,7 +44,6 @@ class GameState {
     // Multiplayer state
     this.isMultiplayer = false;
     this.socket = null;
-    this.clientId = null;
     this.serverState = null;
     this.serverValidActions = {};
     this.numPlayers = 2;
@@ -262,15 +261,6 @@ function connectToServer(url) {
     state.socket.close();
   }
 
-  // Use sessionStorage to persist clientId across page refreshes
-  // This allows reconnection after accidental refresh
-  let storedId = sessionStorage.getItem('cuttle-clientId');
-  if (!storedId) {
-    storedId = `player-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
-    sessionStorage.setItem('cuttle-clientId', storedId);
-  }
-  state.clientId = storedId;
-
   showLobbyState('connecting');
 
   try {
@@ -290,7 +280,7 @@ function connectToServer(url) {
   });
 
   state.socket.addEventListener('close', () => {
-    if (state.isMultiplayer && state.serverState?.gameStarted) {
+    if (state.isMultiplayer && state.serverState?._gameState?.gameStarted) {
       showMessage('Disconnected from server!');
     }
   });
@@ -328,7 +318,7 @@ function handleServerMessage(msg) {
 
     case 'room:created':
       state.roomCode = msg.roomCode;
-      state.playerIndex = 0; // Creator is always player 0
+      state.playerIndex = msg.state?.playerIndex ?? -1;
       if (msg.state) {
         state.serverState = msg.state;
         state.serverValidActions = msg.state.validActions || {};
@@ -345,7 +335,7 @@ function handleServerMessage(msg) {
 
     case 'room:joined':
       state.roomCode = msg.roomCode;
-      state.playerIndex = msg.playerIndex;
+      state.playerIndex = msg.state?.playerIndex ?? msg.playerIndex;
       if (msg.state) {
         state.serverState = msg.state;
         state.serverValidActions = msg.state.validActions || {};
@@ -361,6 +351,9 @@ function handleServerMessage(msg) {
 
     case 'room:left':
       state.roomCode = null;
+      state.playerIndex = -1;
+      state.serverState = null;
+      state.serverValidActions = {};
       showLobbyState('room-select');
       // Clear room from URL
       const cleanUrl = new URL(window.location);
@@ -378,22 +371,12 @@ function handleServerMessage(msg) {
 
     case 'state':
       // Game state update
+      if (!msg.state?._gameState || msg.roomCode !== state.roomCode) break;
       state.serverState = msg.state;
       state.serverValidActions = msg.state.validActions || {};
-
-      // Find which player we are
-      if (state.serverState._gameState) {
-        const players = state.serverState._gameState.players;
-        state.numPlayers = state.serverState._gameState.numPlayers || 2;
-        state.variant = state.serverState._gameState.variant || 'classic';
-
-        for (let i = 0; i < state.numPlayers; i++) {
-          if (players[i] === state.clientId) {
-            state.playerIndex = i;
-            break;
-          }
-        }
-      }
+      state.playerIndex = msg.state.playerIndex;
+      state.numPlayers = state.serverState._gameState.numPlayers || 2;
+      state.variant = state.serverState._gameState.variant || 'classic';
 
       // Check if game just started
       const lobbyVisible = elements.multiplayerLobby && !elements.multiplayerLobby.classList.contains('hidden');
@@ -447,11 +430,10 @@ function updateLobbyPlayers() {
     const div = document.createElement('div');
     div.className = 'lobby-player ' + (players[i] ? 'connected' : 'waiting');
 
-    if (players[i] === state.clientId) {
+    if (i === state.playerIndex) {
       div.textContent = `Player ${i + 1} (You)`;
     } else if (players[i]) {
       div.textContent = `Player ${i + 1} ✓`;
-      connectedCount++;
     } else {
       div.textContent = `Player ${i + 1} ...`;
     }
@@ -509,8 +491,7 @@ function createRoom(variant) {
   const selectedVariant = variant || elements.variantSelect?.value || 'classic';
   sendToServer({
     cmd: 'room:create',
-    variant: selectedVariant,
-    clientId: state.clientId
+    variant: selectedVariant
   });
 }
 
@@ -518,8 +499,7 @@ function joinRoom(roomCode) {
   const code = roomCode.toUpperCase().trim();
   sendToServer({
     cmd: 'room:join',
-    roomCode: code,
-    clientId: state.clientId
+    roomCode: code
   });
 }
 
@@ -729,11 +709,10 @@ function renderMultiplayer() {
   if (!state.serverState?._gameState?.game) return;
 
   const gameData = state.serverState._gameState.game;
-  if (!gameData.players || !gameData.players[state.playerIndex]) return;
-
   const obs = createObservationFromServerState(gameData, state.playerIndex);
+  const myActions = state.serverValidActions[state.playerIndex] || [];
 
-  // Update deck/scrap info
+  // The server sends a count-only deck as an array of nulls.
   elements.deckInfo.textContent = `Deck: ${gameData.deck.length}`;
   elements.deckCount.textContent = gameData.deck.length;
 
@@ -784,26 +763,36 @@ function renderMultiplayer() {
   elements.yourPermanents.innerHTML = '';
   elements.yourPermanents.appendChild(permsFragment);
 
-  elements.yourPointsDisplay.textContent = `${obs.myPoints}/${obs.myGoal}`;
+  elements.yourPointsDisplay.textContent = state.playerIndex < 0 ? 'Spectating' : `${obs.myPoints}/${obs.myGoal}`;
 
   // Update opponents
   elements.opponentsContainer.innerHTML = '';
   for (const opp of obs.opponents) {
     const section = document.createElement('section');
     section.className = 'player-area';
-    section.id = `opponent-${opp.index}`;
+    section.id = `opponent-${opp.playerIndex}`;
 
-    const isTurn = gameData.currentPlayer === opp.index;
+    const isTurn = gameData.currentPlayer === opp.playerIndex;
 
     // Header
     const header = document.createElement('div');
     header.className = 'player-header';
     header.innerHTML = `
-      <span class="player-name">👤 Foe ${opp.index}</span>
+      <span class="player-name">👤 ${getPlayerName(opp.playerIndex)}</span>
       <span class="player-points">${opp.points}/${opp.goal}</span>
       ${isTurn ? '<span class="turn-indicator">THEIR TURN</span>' : ''}
     `;
     section.appendChild(header);
+
+    const peekAction = `peek:${opp.playerIndex}`;
+    if (myActions.includes(peekAction)) {
+      const peekButton = document.createElement('button');
+      peekButton.type = 'button';
+      peekButton.textContent = 'Peek';
+      peekButton.setAttribute('aria-label', `Peek at Player ${opp.playerIndex}`);
+      peekButton.addEventListener('click', () => executeMultiplayerAction(peekAction));
+      header.appendChild(peekButton);
+    }
 
     // Hand row - show actual cards if we have Glasses (8 permanent), otherwise face-down
     const handRow = document.createElement('div');
@@ -851,7 +840,7 @@ function renderMultiplayer() {
   }
 
   // Update partner if team variant
-  if (state.variant === 'team' && state.numPlayers === 4) {
+  if (state.variant === 'team' && state.numPlayers === 4 && state.playerIndex >= 0) {
     const partnerIdx = (state.playerIndex + 2) % 4;
     renderPartnerMultiplayer(gameData, partnerIdx);
   } else {
@@ -859,7 +848,6 @@ function renderMultiplayer() {
   }
 
   // Update turn indicator based on phase
-  const myActions = state.serverValidActions[state.playerIndex] || [];
   const phase = gameData.phase;
   const hasActions = myActions.length > 0;
 
@@ -962,22 +950,13 @@ function renderMultiplayer() {
   syncChronicleFromServer();
 
   // Check for game end
-  checkMultiplayerGameEnd(gameData);
+  if (state.playerIndex >= 0) checkMultiplayerGameEnd(gameData);
 }
 
 function createObservationFromServerState(gameData, pIdx) {
   const myPlayer = gameData.players[pIdx];
-  const myHand = myPlayer.hand;
+  const myHand = myPlayer?.hand || [];
   const variant = gameData.variant || state.variant;
-
-  // Check if we have glasses (8 permanent)
-  const weHaveGlasses = myPlayer.permanents.some(p => p.type === 'eight');
-  const glassesTargetPlayer =
-    variant === 'cutthroat' &&
-    Array.isArray(gameData.glassesPeekTargets) &&
-    typeof gameData.glassesPeekTargets[pIdx] === 'number'
-      ? gameData.glassesPeekTargets[pIdx]
-      : null;
 
   // Calculate my points
   let myPoints = 0;
@@ -992,7 +971,7 @@ function createObservationFromServerState(gameData, pIdx) {
   }
 
   // Calculate goal based on kings
-  const kingCount = myPlayer.permanents.filter(p => p.type === 'king').length;
+  const kingCount = myPlayer?.permanents.filter(p => p.type === 'king').length ?? 0;
   const goals = variant === 'cutthroat'
     ? [14, 9, 5, 0]
     : (variant === 'standard' || variant === 'team')
@@ -1010,19 +989,13 @@ function createObservationFromServerState(gameData, pIdx) {
     }
   }
 
-  // Track main opponent for 2-player mode
-  let mainOpponentIdx = -1;
-
   // Opponents' data
   const opponents = [];
   for (let i = 0; i < state.numPlayers; i++) {
     if (i === pIdx) continue;
-    if (variant === 'team' && i === (pIdx + 2) % 4) continue; // Skip partner
+    if (variant === 'team' && pIdx >= 0 && i === (pIdx + 2) % 4) continue; // Skip partner
 
     const oppPlayer = gameData.players[i];
-
-    // Track first opponent as main opponent
-    if (mainOpponentIdx === -1) mainOpponentIdx = i;
 
     let oppPoints = 0;
     for (const player of gameData.players) {
@@ -1050,12 +1023,8 @@ function createObservationFromServerState(gameData, pIdx) {
     opponents.push({
       playerIndex: i,
       handSize: oppPlayer.hand.length,
-      hand:
-        !weHaveGlasses
-          ? null
-          : variant === 'cutthroat'
-            ? (glassesTargetPlayer === i ? oppPlayer.hand : null)
-            : oppPlayer.hand,
+      // The server is the authority on Glasses visibility.
+      hand: oppPlayer.hand.includes(null) ? null : oppPlayer.hand,
       points: oppPoints,
       goal: oppGoal,
       pointCards: oppPointCards,
@@ -1064,29 +1033,23 @@ function createObservationFromServerState(gameData, pIdx) {
   }
 
   // For 2-player compatibility, include opponentHand and opponentHandSize at top level
-  const mainOpponent = mainOpponentIdx >= 0 ? gameData.players[mainOpponentIdx] : null;
+  const mainOpponent = opponents[0];
 
   return {
     myHand,
     myPoints,
     myGoal,
     myPointCards,
-    myPermanents: myPlayer.permanents,
+    myPermanents: myPlayer?.permanents || [],
     opponents,
     deckSize: gameData.deck.length,
     scrap: gameData.scrap,
     phase: gameData.phase,
     currentPlayer: gameData.currentPlayer,
     isMyTurn: gameData.currentPlayer === pIdx,
-    glassesTargetPlayer,
     // 2-player compatibility fields
-    opponentHandSize: mainOpponent ? mainOpponent.hand.length : 0,
-    opponentHand:
-      !weHaveGlasses || !mainOpponent
-        ? null
-        : variant === 'cutthroat'
-          ? (glassesTargetPlayer === mainOpponentIdx ? mainOpponent.hand : null)
-          : mainOpponent.hand,
+    opponentHandSize: mainOpponent?.handSize ?? 0,
+    opponentHand: mainOpponent?.hand ?? null,
   };
 }
 
@@ -1197,14 +1160,8 @@ function updateReadyStatus() {
   const players = state.serverState?._gameState?.players || {};
   const numPlayers = state.serverState?._gameState?.numPlayers || 2;
 
-  // Find my player index
-  let myIndex = -1;
-  for (let i = 0; i < numPlayers; i++) {
-    if (players[i] === state.clientId) {
-      myIndex = i;
-      break;
-    }
-  }
+  const myIndex = state.playerIndex;
+  if (myIndex < 0) return;
 
   // Check if opponent is ready
   let opponentReady = false;
@@ -1253,10 +1210,7 @@ function disconnectFromServer() {
   state.isMultiplayer = false;
   state.serverState = null;
   state.serverValidActions = {};
-  state.clientId = null;
   state.lastSyncedHistoryIndex = 0; // Reset sync index
-  // Clear stored clientId so next game gets a fresh ID
-  sessionStorage.removeItem('cuttle-clientId');
 }
 
 // Multiplayer action execution
@@ -1264,7 +1218,7 @@ async function executeMultiplayerAction(action) {
   sendToServer({
     cmd: 'dispatch',
     type: 'cuttle:action',
-    payload: { action, clientId: state.clientId }
+    payload: { action }
   });
 
   // Note: Chronicle is synced from server history, not added locally
@@ -4244,7 +4198,7 @@ document.getElementById('play-again').addEventListener('click', () => {
     sendToServer({
       cmd: 'dispatch',
       type: 'cuttle:ready',
-      payload: { clientId: state.clientId }
+      payload: {}
     });
     // Update button to show we're waiting
     const btn = document.getElementById('play-again');

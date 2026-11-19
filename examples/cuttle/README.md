@@ -71,11 +71,30 @@ npm run cuttle:server
 
 ### Connect Clients
 ```bash
-npm run cuttle:client
+npm run cuttle:client       # create a room and print its code
+npm run cuttle:client -- ws://localhost:8080 ROOM-CODE
 ```
 
 ### Web Interface
 Open `examples/cuttle/web/index.html` in a browser for the graphical version.
+
+### What other clients can see
+
+Players receive the public board, scrap pile and move history, their own hand
+and legal actions, and any hand visible to them under the Glasses Eight rule.
+Only the player resolving a Seven receives the privately inspected cards.
+Spectators see public state and card counts only. The deck is shuffled
+server-side using cryptographic randomness; clients get its count, not its
+contents or order. Public plays and rules can still give clues about a hidden
+hand.
+
+The server authorizes moves and rematch votes against the seat bound to the
+WebSocket. Players cannot register, reset, or write the game state by dispatch.
+A disconnected or vacated seat can be taken by the next eligible joiner; a
+room code isn't a personal reconnection credential. Use private, passworded
+rooms and a trusted TLS endpoint when transport or room access matters.
+
+Run the real WebSocket privacy regression suite with `npm run test:cuttle:privacy`.
 
 ### Disabled private CRDT mode
 
@@ -100,7 +119,8 @@ cuttle/
 ├── cli.js           # Terminal interface
 ├── CuttleGame.js    # Core game logic
 ├── game-actions.js  # Action definitions
-├── server.js        # Multiplayer server
+├── server.js        # Multiplayer server CLI
+├── CuttleRoomServer.js # Connection-bound rooms and recipient-specific state
 ├── network-client.js # Multiplayer client
 └── web/
     ├── index.html   # Web UI

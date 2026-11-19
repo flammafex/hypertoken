@@ -78,6 +78,7 @@ const CATEGORIES = {
     { file: 'testCuttleCrypto.ts' },
     { file: 'testCuttleHardening.ts' },
     { file: 'testCuttleAuthoritative.ts' },
+    { file: 'testCuttlePrivacy.ts' },
   ],
   watershed: [
     { file: 'testWatershedRules.ts' },
