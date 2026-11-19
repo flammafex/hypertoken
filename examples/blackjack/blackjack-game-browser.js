@@ -13,6 +13,17 @@ import {
   normalizeTableConfig
 } from './side-bets.js';
 
+// Re-exported so web/multiplayer-blackjack-game.js can import them from the
+// bundle instead of reaching outside the web/ folder (which 404s when only
+// web/ is deployed).
+export {
+  SIDE_BET_CATALOG,
+  SIDE_BET_RULES,
+  createEmptySideBetResults,
+  createSideBetResult,
+  normalizeTableConfig
+};
+
 // Inlined standard deck tokens
 const STANDARD_DECK = [
   {"id": "hearts-ace", "label": "A", "meta": {"suit": "hearts", "rank": "A", "value": [1, 11], "color": "red"}, "char": "\u{1F0B1}"},

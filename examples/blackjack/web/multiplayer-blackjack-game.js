@@ -11,7 +11,7 @@ import {
   createEmptySideBetResults,
   createSideBetResult,
   normalizeTableConfig
-} from '../side-bets.js';
+} from './BlackjackGame.bundle.min.js';
 
 // Inlined standard deck tokens
 const STANDARD_DECK = [
