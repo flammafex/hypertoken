@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs>
+    <radialGradient id="felt" cx="50%" cy="40%" r="72%">
+      <stop offset="0" stop-color="#1d5052"/>
+      <stop offset="1" stop-color="#061214"/>
+    </radialGradient>
+    <linearGradient id="cut" x1="0" y1="1" x2="1" y2="0">
+      <stop offset="0" stop-color="#d13c1c"/>
+      <stop offset=".5" stop-color="#ff5b37"/>
+      <stop offset="1" stop-color="#ff8a6a"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#felt)"/>
+  <g transform="translate(256 262) rotate(-10)">
+    <rect x="-112" y="-160" width="224" height="320" rx="24" fill="#081a1d" opacity=".55" transform="translate(10 14)"/>
+    <rect x="-112" y="-160" width="224" height="320" rx="24" fill="#f3ecdc"/>
+    <path transform="translate(0 6) scale(1.45)" fill="#0b1c1f" d="M0-62C24-34 60-14 60 14C60 38 40 50 22 46C14 44 8 40 4 34C6 48 12 60 24 70H-24C-12 60-6 48-4 34C-8 40-14 44-22 46C-40 50-60 38-60 14C-60-14-24-34 0-62Z"/>
+  </g>
+  <path d="M58 338 L448 166 L458 192 L68 364 Z" fill="#061214" opacity=".6" transform="translate(0 10)"/>
+  <path d="M58 338 L448 166 L458 192 L68 364 Z" fill="url(#cut)"/>
+</svg>

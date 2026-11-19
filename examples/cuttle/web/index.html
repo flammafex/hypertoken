@@ -3,249 +3,308 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="theme-color" content="#e94560">
-  <meta name="description" content="A strategic two-player card game of combat and cunning">
+  <meta name="theme-color" content="#0a1a1d">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Cuttle: a card game of points, one-offs and sabotage. Play the computer or friends online.">
   <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="Cuttle">
-  <title>Cuttle - Card Game</title>
-  <link rel="stylesheet" href="styles.css">
+  <title>Cuttle</title>
+  <link rel="preload" href="fonts/big-shoulders-display-800.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/atkinson-hyperlegible-next-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css?v=20261119">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="favicon.ico" sizes="any">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
 </head>
 <body>
-  <div id="app" role="application" aria-label="Cuttle Card Game">
-    <!-- Screen reader announcements -->
-    <div id="sr-announcements" class="sr-only" aria-live="polite" aria-atomic="true"></div>
-
-    <!-- Header -->
-    <header id="header">
-      <h1 id="logo" tabindex="0" role="button" aria-label="Pause game">⚔️ Cuttle</h1>
-      <div id="game-info" aria-label="Game status">
-        <span id="variant-label" tabindex="0" role="button" aria-label="View rules">Classic</span>
-        <span id="timer" aria-label="Time elapsed">0:00</span>
-        <span id="deck-info" aria-label="Cards remaining in deck">Deck: 52</span>
+  <div id="app" class="app">
+    <!-- ================================================================
+         Top bar
+         ================================================================ -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="wordmark" aria-hidden="true">Cuttle</span>
+        <h1 class="sr-only">Cuttle</h1>
+        <button id="variant-chip" class="chip" type="button" title="Rules for this variant">Classic</button>
+      </div>
+      <div class="topbar-tools">
+        <span id="timer" class="timer" title="Time played"><span class="sr-only">Time played </span><span id="timer-value">0:00</span></span>
+        <button id="log-toggle" class="tool-btn log-toggle" type="button" aria-controls="chronicle" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 10h7M9 14h7M9 18h4"/></svg>
+          <span>Log</span>
+        </button>
+        <button id="menu-btn" class="tool-btn" type="button" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          <span>Menu</span>
+        </button>
       </div>
     </header>
 
-    <!-- Main game area -->
-    <main id="game-area" aria-label="Game board">
-      <!-- Opponents container (dynamically populated) -->
-      <div id="opponents-container" role="region" aria-label="Opponent areas"></div>
+    <!-- ================================================================
+         Table
+         ================================================================ -->
+    <main id="table" class="table" aria-label="Game table">
+      <section id="seats" class="seats" aria-label="Other players"></section>
 
-      <!-- Center area: one-off zone + seven zone + deck + scrap -->
-      <section id="center-area" aria-label="Central play area">
-        <!-- Phase announcement banner -->
-        <div id="phase-banner" class="phase-banner hidden" role="alert" aria-live="assertive"></div>
-        <div id="oneoff-zone" class="oneoff-zone hidden" role="region" aria-label="Pending one-off cards">
-          <div class="oneoff-label">One-Off</div>
-          <div id="oneoff-cards" class="oneoff-cards"></div>
+      <section id="midline" class="midline" aria-label="Deck, scrap and effects in play">
+        <button id="deck" class="pile deck" type="button" aria-describedby="deck-count">
+          <span class="pile-card card card-back" aria-hidden="true"></span>
+          <span class="pile-label">Deck <b id="deck-count">52</b></span>
+        </button>
+
+        <div id="stack-zone" class="stack-zone" hidden>
+          <p id="stack-label" class="zone-label">One-off</p>
+          <div id="stack-cards" class="stack-cards"></div>
+          <p id="stack-desc" class="zone-desc"></p>
         </div>
-        <div id="seven-zone" class="seven-zone hidden" role="region" aria-label="Seven effect cards">
-          <div class="seven-label">Play from 7</div>
-          <div id="seven-cards" class="seven-cards"></div>
+
+        <div id="seven-zone" class="seven-zone" hidden>
+          <p id="seven-label" class="zone-label">From the Seven</p>
+          <div id="seven-cards" class="seven-cards" role="group" aria-labelledby="seven-label"></div>
         </div>
-        <div class="center-row">
-          <div id="deck" class="card card-sprite card-back sprite-back" title="Draw a card" tabindex="0" role="button" aria-label="Draw deck, 52 cards remaining. Press to draw a card.">
-            <span class="deck-count" aria-hidden="true">52</span>
-          </div>
-          <div id="scrap" class="scrap-pile" tabindex="0" role="button" aria-label="Scrap pile. Press to view discarded cards.">
-            <div class="scrap-label" aria-hidden="true">Scrap</div>
-            <div id="scrap-top" class="card empty"></div>
-          </div>
-        </div>
+
+        <button id="scrap" class="pile scrap" type="button" aria-describedby="scrap-count">
+          <span id="scrap-top" class="pile-slot" aria-hidden="true"></span>
+          <span class="pile-label">Scrap <b id="scrap-count">0</b></span>
+        </button>
+
+        <div id="phase-banner" class="phase-banner" aria-hidden="true"><span id="phase-banner-text"></span></div>
       </section>
 
-      <!-- Your area + Partner (in Team variant) -->
-      <section id="your-section" role="region" aria-label="Your cards">
-        <div id="your-area" class="player-area">
-          <div class="player-header">
-            <span class="player-name">🎮 You</span>
-            <span id="your-points-display" class="player-points" aria-label="Your score">0/21</span>
-            <span id="turn-indicator" class="turn-indicator hidden" role="status" aria-live="polite">YOUR TURN</span>
+      <section id="my-area" class="my-area" aria-labelledby="my-name">
+        <div class="seat-head my-head">
+          <h2 id="my-name" class="seat-name">You</h2>
+          <div id="my-score" class="score" aria-label="Your score">
+            <span class="score-num"><b id="my-points-value">0</b><span class="score-goal">/<span id="my-goal-value">21</span></span></span>
+            <span class="meter" aria-hidden="true"><span id="my-meter" class="meter-fill"></span></span>
           </div>
-          <div class="card-row">
-            <label id="perm-label">Permanents:</label>
-            <div id="your-permanents" class="permanents" role="list" aria-labelledby="perm-label"></div>
+          <span id="my-turn" class="turn-pill" hidden>Your turn</span>
+        </div>
+        <div class="field my-field">
+          <div class="field-group">
+            <h3 class="field-title" id="my-points-title">Points</h3>
+            <div id="my-points" class="field-row" role="list" aria-labelledby="my-points-title"></div>
           </div>
-          <div class="card-row">
-            <label id="points-label">Points:</label>
-            <div id="your-points" class="point-cards" role="list" aria-labelledby="points-label"></div>
-          </div>
-          <div class="card-row">
-            <label id="hand-label">Hand:</label>
-            <div id="your-hand" class="hand your-hand" role="listbox" aria-labelledby="hand-label" aria-describedby="hand-instructions"></div>
-            <span id="hand-instructions" class="sr-only">Use number keys 1-8 to select cards, Space to draw, P to pass</span>
+          <div class="field-group perms">
+            <h3 class="field-title" id="my-perms-title">Permanents</h3>
+            <div id="my-perms" class="field-row" role="list" aria-labelledby="my-perms-title"></div>
           </div>
         </div>
-        <!-- Partner area (shown in Team variant) -->
-        <div id="partner-area" class="player-area teammate hidden" role="region" aria-label="Partner's cards"></div>
+        <div id="hand" class="hand" role="group" aria-label="Your hand" aria-describedby="hand-help"></div>
+        <p id="hand-help" class="sr-only">Pick a card to see what it can do. Number keys 1 to 8 pick cards, D draws, P passes, Escape cancels.</p>
       </section>
     </main>
 
-    <!-- Floating card preview tooltip -->
-    <div id="card-preview" class="card-preview">
-      <div id="preview-card" class="preview-card-slot"></div>
-      <div id="preview-info" class="preview-info">
-        <div id="preview-type" class="preview-type"></div>
-        <div id="preview-desc" class="preview-desc"></div>
+    <!-- ================================================================
+         Chronicle (sidebar on wide screens, sheet on phones)
+         ================================================================ -->
+    <aside id="chronicle" class="chronicle" aria-labelledby="chronicle-title">
+      <div class="chronicle-head">
+        <h2 id="chronicle-title" tabindex="-1">Chronicle</h2>
+        <button id="chronicle-close" class="tool-btn chronicle-close" type="button">Close</button>
       </div>
-    </div>
-
-    <!-- Action panel -->
-    <aside id="action-panel" class="hidden" role="dialog" aria-labelledby="action-panel-title" aria-modal="false">
-      <h3 id="action-panel-title">Choose Action</h3>
-      <div id="action-buttons" role="group" aria-label="Available actions"></div>
-      <button id="cancel-action" class="btn-secondary">Cancel</button>
+      <ol id="chronicle-list" class="chronicle-list" aria-label="Moves so far"></ol>
     </aside>
 
-    <!-- Scrap browser modal -->
-    <div id="scrap-modal" class="modal hidden" role="dialog" aria-labelledby="scrap-modal-title" aria-modal="true">
-      <div class="modal-content scrap-content">
-        <h2 id="scrap-modal-title">Scrap Pile</h2>
-        <p id="scrap-instruction">Click a card to retrieve it.</p>
-        <div id="scrap-cards" class="scrap-browser" role="listbox" aria-label="Cards in scrap pile"></div>
-        <button id="close-scrap" class="btn-secondary">Close</button>
+    <!-- ================================================================
+         Action bar
+         ================================================================ -->
+    <footer id="actionbar" class="actionbar">
+      <div id="status" class="status" role="status" aria-live="polite" aria-atomic="true">
+        <p id="status-event" class="status-event"></p>
+        <p id="status-prompt" class="status-prompt">Pick a variant to start.</p>
       </div>
-    </div>
-
-    <!-- Status/message area -->
-    <footer id="status-bar" role="region" aria-label="Game status">
-      <div id="message" role="status" aria-live="polite">Welcome to Cuttle! Click a card to play.</div>
-      <button id="pass-btn" class="btn-secondary hidden" aria-label="Pass turn">Pass</button>
-      <div id="chronicle-header" aria-hidden="true">📜 Chronicle</div>
-      <div id="move-history" role="log" aria-label="Move history" aria-live="polite"></div>
+      <div id="selected-info" class="selected-info" hidden>
+        <span id="selected-card" class="selected-card"></span>
+        <span id="selected-desc" class="selected-desc"></span>
+      </div>
+      <div id="actions" class="actions" role="group" aria-label="Moves"></div>
     </footer>
+  </div>
 
-    <!-- Start screen -->
-    <div id="start-screen" class="modal" role="dialog" aria-labelledby="start-title" aria-modal="true">
-      <div class="modal-content">
-        <h2 id="start-title">⚔️ Cuttle</h2>
-        <p>A combat card game</p>
-        <div class="variant-select">
-          <label for="variant-select">Variant:</label>
-          <select id="variant-select">
-            <option value="classic">Classic (2 players)</option>
-            <option value="standard">Standard (2 players)</option>
-            <option value="cutthroat">Cutthroat (3 players)</option>
-            <option value="team">Team Cuttle (2v2)</option>
-          </select>
-        </div>
-        <button id="start-game" class="btn-primary">Start Game vs AI</button>
-        <button id="start-multiplayer" class="btn-primary">Play Online</button>
-        <button id="show-rules" class="btn-secondary">View Classic Rules</button>
-      </div>
-    </div>
-
-    <!-- Multiplayer lobby modal -->
-    <div id="multiplayer-lobby" class="modal hidden" role="dialog" aria-labelledby="lobby-title" aria-modal="true">
-      <div class="modal-content">
-        <h2 id="lobby-title">⚔️ Multiplayer</h2>
-        <div id="lobby-connecting" class="lobby-status" role="status" aria-live="polite">
-          <p>Connecting to server...</p>
-        </div>
-
-        <!-- Room selection (create/join) -->
-        <div id="lobby-room-select" class="lobby-status hidden">
-          <p>Create a new game or join an existing one:</p>
-          <div class="room-actions">
-            <button id="create-room-btn" class="btn-primary">Create Room</button>
-          </div>
-          <div class="room-join">
-            <label for="room-code-input">Or enter room code:</label>
-            <div class="room-code-input-group">
-              <input type="text" id="room-code-input" placeholder="ABCD-1234" maxlength="9" autocomplete="off">
-              <button id="join-room-btn" class="btn-secondary">Join</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Room code display (shown when in a room) -->
-        <div id="lobby-room-code" class="lobby-status hidden">
-          <p>Share this code with your opponent:</p>
-          <div class="room-code-display">
-            <span id="room-code-text" class="room-code-large">XXXX-XXXX</span>
-            <button id="copy-room-code" class="btn-icon" title="Copy code">📋</button>
-          </div>
-          <p class="room-link-label">Or share this link:</p>
-          <a id="room-link" href="#" class="room-link" target="_blank">Loading...</a>
-          <button id="copy-room-link" class="btn-secondary btn-small">Copy Link</button>
-        </div>
-
-        <div id="lobby-waiting" class="lobby-status hidden" role="status" aria-live="polite">
-          <p id="lobby-status-text">Waiting for opponent...</p>
-          <div id="lobby-players" class="lobby-players" role="list" aria-label="Players"></div>
-        </div>
-        <div id="lobby-error" class="lobby-status hidden" role="alert">
-          <p id="lobby-error-text" class="error-text">Connection failed</p>
-        </div>
-        <div class="server-input" style="display: none;">
-          <label for="server-url">Server:</label>
-          <input type="text" id="server-url" value="" placeholder="Auto-detected">
-        </div>
-        <button id="lobby-connect" class="btn-primary hidden">Connect</button>
-        <button id="lobby-cancel" class="btn-secondary">Cancel</button>
-      </div>
-    </div>
-
-    <!-- Rules modal -->
-    <div id="rules-modal" class="modal hidden" role="dialog" aria-labelledby="rules-title" aria-modal="true">
-      <div class="modal-content rules-content">
-        <h2 id="rules-title">Cuttle Rules</h2>
-        <div id="rules-text" tabindex="0"></div>
-        <button id="close-rules" class="btn-primary">Close</button>
-      </div>
-    </div>
-
-    <!-- Game over modal -->
-    <div id="game-over-modal" class="modal hidden" role="dialog" aria-labelledby="game-over-title" aria-modal="true">
-      <div class="modal-content game-over-content">
-        <h2 id="game-over-title">Game Over</h2>
-        <p id="game-over-message" role="status"></p>
-        <div class="game-over-chronicle">
-          <h3>📜 Chronicle</h3>
-          <div id="game-over-history" class="chronicle-scroll" tabindex="0" role="log" aria-label="Game history"></div>
-        </div>
-        <button id="play-again" class="btn-primary">Play Again</button>
-      </div>
-    </div>
-
-    <!-- Pause modal -->
-    <div id="pause-modal" class="modal hidden" role="dialog" aria-labelledby="pause-title" aria-modal="true">
-      <div class="modal-content">
-        <h2 id="pause-title">⚔️ Cuttle</h2>
-        <p id="pause-game-info" role="status">Game paused</p>
-        <div class="variant-select">
-          <label for="pause-variant-select">Variant:</label>
-          <select id="pause-variant-select">
-            <option value="classic">Classic (2 players)</option>
-            <option value="standard">Standard (2 players)</option>
-            <option value="cutthroat">Cutthroat (3 players)</option>
-            <option value="team">Team Cuttle (2v2)</option>
-          </select>
-        </div>
-        <button id="resume-game" class="btn-primary">Resume Game</button>
-        <button id="new-game" class="btn-secondary">New Game</button>
-        <button id="pause-show-rules" class="btn-secondary">View Rules</button>
-      </div>
+  <!-- Hover preview (pointer devices only) -->
+  <div id="card-preview" class="card-preview" aria-hidden="true">
+    <div id="preview-card" class="preview-card"></div>
+    <div class="preview-text">
+      <p id="preview-name" class="preview-name"></p>
+      <p id="preview-type" class="preview-type"></p>
+      <p id="preview-desc" class="preview-desc"></p>
     </div>
   </div>
 
-  <script type="module" src="cuttle-web.js?v=20241230v18"></script>
-  <script>
-    // Register service worker for PWA
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./service-worker.js')
-          .then((registration) => {
-            console.log('ServiceWorker registered:', registration.scope);
-          })
-          .catch((error) => {
-            console.log('ServiceWorker registration failed:', error);
-          });
-      });
-    }
-  </script>
+  <!-- ================================================================
+       Start screen
+       ================================================================ -->
+  <dialog id="start-dialog" class="screen start" aria-labelledby="start-title" aria-describedby="start-tagline">
+    <div id="start-inner" class="start-inner" tabindex="-1">
+      <div class="start-hero" aria-hidden="true">
+        <span class="hero-card card" style="--col:12;--row:3"></span>
+        <span class="hero-card card" style="--col:1;--row:2"></span>
+        <span class="hero-card card" style="--col:0;--row:0"></span>
+      </div>
+      <h2 id="start-title" class="start-title">Cuttle</h2>
+      <p id="start-tagline" class="start-tagline">Race to the goal with point cards. Wreck your opponent with one-offs. Steal, scuttle and counter on the way.</p>
+
+      <div id="invite" class="invite" hidden>
+        <p>You've been invited to room <b id="invite-code"></b>.</p>
+        <button id="invite-join" class="btn btn-primary" type="button">Join the room</button>
+      </div>
+
+      <fieldset class="variants">
+        <legend>Variant</legend>
+        <label class="variant">
+          <input type="radio" name="variant" value="classic" checked>
+          <span class="variant-body">
+            <span class="variant-name">Classic</span>
+            <span class="variant-meta">2 players · first to 21</span>
+          </span>
+        </label>
+        <label class="variant">
+          <input type="radio" name="variant" value="standard">
+          <span class="variant-body">
+            <span class="variant-name">Standard</span>
+            <span class="variant-meta">2 players · tournament rules</span>
+          </span>
+        </label>
+        <label class="variant">
+          <input type="radio" name="variant" value="cutthroat">
+          <span class="variant-body">
+            <span class="variant-name">Cutthroat</span>
+            <span class="variant-meta">3 players · first to 14 · jokers</span>
+          </span>
+        </label>
+        <label class="variant">
+          <input type="radio" name="variant" value="team">
+          <span class="variant-body">
+            <span class="variant-name">Team</span>
+            <span class="variant-meta">2 vs 2 · you and a partner</span>
+          </span>
+        </label>
+      </fieldset>
+
+      <div class="start-actions">
+        <button id="start-game" class="btn btn-primary btn-lg" type="button">Play the computer</button>
+        <button id="start-online" class="btn btn-secondary btn-lg" type="button">Play online</button>
+      </div>
+      <button id="start-rules" class="btn-link" type="button">How to play <span id="start-rules-variant">Classic</span></button>
+    </div>
+  </dialog>
+
+  <!-- ================================================================
+       Online lobby
+       ================================================================ -->
+  <dialog id="lobby-dialog" class="sheet" aria-labelledby="lobby-title">
+    <h2 id="lobby-title" class="sheet-title">Play online</h2>
+
+    <div id="lobby-connecting" class="lobby-step">
+      <p class="lobby-wait"><span class="spinner" aria-hidden="true"></span> Connecting to the game server…</p>
+    </div>
+
+    <div id="lobby-select" class="lobby-step" hidden>
+      <button id="create-room-btn" class="btn btn-primary btn-block" type="button">Create a <span id="create-room-variant">Classic</span> room</button>
+      <p class="or"><span>or join a friend</span></p>
+      <form id="join-form" class="join-form" novalidate>
+        <label for="room-code-input">Room code</label>
+        <div class="join-row">
+          <input type="text" id="room-code-input" placeholder="ABCD-1234" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" inputmode="text">
+          <button id="join-room-btn" class="btn btn-secondary" type="submit">Join</button>
+        </div>
+      </form>
+    </div>
+
+    <div id="lobby-room" class="lobby-step" hidden>
+      <p class="lobby-hint">Share this code or link with the other players.</p>
+      <div class="room-code-row">
+        <span id="room-code-text" class="room-code">XXXX-XXXX</span>
+        <button id="copy-room-code" class="btn btn-secondary btn-sm" type="button">Copy code</button>
+      </div>
+      <div class="room-link-row">
+        <input id="room-link" class="room-link" type="text" readonly aria-label="Invite link">
+        <button id="copy-room-link" class="btn btn-secondary btn-sm" type="button">Copy link</button>
+      </div>
+      <p id="lobby-status-text" class="lobby-status">Waiting for players…</p>
+      <ul id="lobby-players" class="lobby-players" aria-label="Seats"></ul>
+    </div>
+
+    <div id="lobby-error" class="lobby-step" hidden>
+      <p id="lobby-error-text" class="error-text">Couldn't connect.</p>
+      <button id="lobby-retry" class="btn btn-secondary" type="button">Try again</button>
+    </div>
+
+    <input type="hidden" id="server-url" value="">
+    <div class="sheet-actions">
+      <button id="lobby-cancel" class="btn btn-ghost" type="button">Back</button>
+    </div>
+  </dialog>
+
+  <!-- ================================================================
+       Rules
+       ================================================================ -->
+  <dialog id="rules-dialog" class="sheet sheet-wide" aria-labelledby="rules-title">
+    <h2 id="rules-title" class="sheet-title">How to play</h2>
+    <div id="rules-text" class="rules-text" tabindex="0"></div>
+    <div class="sheet-actions">
+      <button id="close-rules" class="btn btn-primary" type="button">Got it</button>
+    </div>
+  </dialog>
+
+  <!-- ================================================================
+       Scrap pile
+       ================================================================ -->
+  <dialog id="scrap-dialog" class="sheet sheet-wide" aria-labelledby="scrap-title" aria-describedby="scrap-instruction">
+    <h2 id="scrap-title" class="sheet-title">Scrap pile</h2>
+    <p id="scrap-instruction" class="sheet-sub"></p>
+    <div id="scrap-cards" class="scrap-grid"></div>
+    <div class="sheet-actions">
+      <button id="close-scrap" class="btn btn-secondary" type="button">Close</button>
+    </div>
+  </dialog>
+
+  <!-- ================================================================
+       Menu
+       ================================================================ -->
+  <dialog id="menu-dialog" class="sheet" aria-labelledby="menu-title">
+    <h2 id="menu-title" class="sheet-title">Paused</h2>
+    <p id="menu-info" class="sheet-sub"></p>
+    <div class="menu-actions">
+      <button id="resume-game" class="btn btn-primary btn-block" type="button">Resume</button>
+      <button id="menu-rules" class="btn btn-secondary btn-block" type="button">How to play</button>
+      <button id="new-game" class="btn btn-ghost btn-block" type="button">New game</button>
+    </div>
+    <div class="kbd-help">
+      <h3>Keyboard</h3>
+      <dl>
+        <div><dt><kbd>1</kbd>–<kbd>8</kbd></dt><dd>Pick a card in your hand</dd></div>
+        <div><dt><kbd>D</kbd></dt><dd>Draw</dd></div>
+        <div><dt><kbd>P</kbd></dt><dd>Pass or let a one-off resolve</dd></div>
+        <div><dt><kbd>S</kbd></dt><dd>Look at the scrap pile</dd></div>
+        <div><dt><kbd>L</kbd></dt><dd>Show the chronicle</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>Cancel</dd></div>
+      </dl>
+    </div>
+  </dialog>
+
+  <!-- ================================================================
+       Game over
+       ================================================================ -->
+  <dialog id="gameover-dialog" class="sheet gameover" aria-labelledby="game-over-title" aria-describedby="game-over-message">
+    <p id="game-over-kicker" class="gameover-kicker">Game over</p>
+    <h2 id="game-over-title" class="gameover-title">You win</h2>
+    <p id="game-over-message" class="sheet-sub"></p>
+    <ul id="game-over-scores" class="final-scores"></ul>
+    <details class="gameover-log">
+      <summary>Read the chronicle</summary>
+      <ol id="game-over-history" class="chronicle-list"></ol>
+    </details>
+    <div class="sheet-actions">
+      <button id="leave-game" class="btn btn-ghost" type="button">Change variant</button>
+      <button id="play-again" class="btn btn-primary" type="button">Play again</button>
+    </div>
+  </dialog>
+
+  <script type="module" src="cuttle-web.js?v=20261119"></script>
 </body>
 </html>
