@@ -80,10 +80,6 @@ const CATEGORIES = {
     { file: 'testCuttleAuthoritative.ts' },
     { file: 'testCuttlePrivacy.ts' },
   ],
-  watershed: [
-    { file: 'testWatershedRules.ts' },
-    { file: 'testWatershedSync.ts' },
-  ],
   integration: [
     { file: 'testIntegration.js', integration: true },
     { file: 'testBlackjackIntegration.ts' },
@@ -216,7 +212,7 @@ function runFile(e) {
     const start = Date.now();
     let timedOut = false;
     const timeoutMs = e.timeoutMs ?? (
-      e.category === 'cuttle' || e.category === 'watershed'
+      e.category === 'cuttle'
         ? 300_000
         : e.category === 'network' || e.category === 'integration'
           ? 180_000

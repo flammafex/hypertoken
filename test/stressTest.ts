@@ -18,7 +18,7 @@
 /**
  * Stress Test: CRDT Document Growth & HistoryManager Memory
  *
- * Simulates a real-time game session (Watershed-like continuous token placement)
+ * Simulates a real-time game session with continuous token placement
  * and measures:
  *   - Automerge document size (saveToBase64)
  *   - HistoryManager memory (sum of all per-action snapshots)

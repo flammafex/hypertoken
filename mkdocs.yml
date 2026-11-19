@@ -126,7 +126,6 @@ nav:
       - Overview: examples/index.md
       - Blackjack: examples/blackjack.md
       - Cuttle: examples/cuttle.md
-      - Watershed: examples/watershed.md
       - Collaborative Canvas: examples/collaborative-canvas.md
       - Virtual Tabletop: examples/virtual-tabletop.md
       - Planning Board: examples/planning-board.md

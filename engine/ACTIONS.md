@@ -71,7 +71,7 @@ High-level game state management and lifecycle.
 
 **Use cases:** Game flow control, phase transitions, win conditions, custom state tracking
 
-**`game:setState`** — generic game-state writer. Lets game code write game-specific top-level state keys (`doc.watershed`, `doc.cuttle`) and nested field-level writes through `engine.dispatch()` instead of raw `session.change()`.
+**`game:setState`** — generic game-state writer. Lets game code write game-specific top-level state keys (`doc.myGame`, `doc.cuttle`) and nested field-level writes through `engine.dispatch()` instead of raw `session.change()`.
 
 - **Payload:** `key` (top-level doc key to write, required) plus either `value` (whole-key write) or `patches` (batch of nested field writes). `replace` is only valid with `value`: `true` → `doc[key] = value` (overwrite), otherwise the value is merged into the existing key via `Object.assign`.
 - **Patches shape:** `patches: [{ path: string[], value: any }]` — for each entry writes `doc[key].path[0]….path[n] = value`, creating missing objects along the way.
@@ -82,16 +82,16 @@ High-level game state management and lifecycle.
 
 ```javascript
 // Whole-key write
-engine.dispatch("game:setState", { key: "watershed", value: { territories: [], turn: 1 } });
+engine.dispatch("game:setState", { key: "myGame", value: { pieces: {}, turn: 1 } });
 
 // Replace an existing key outright
 engine.dispatch("game:setState", { key: "cuttle", value: { phase: "recruit" }, replace: true });
 
 // Batch nested field-level writes
 engine.dispatch("game:setState", {
-  key: "watershed",
+  key: "myGame",
   patches: [
-    { path: ["territories", "t1", "owner"], value: "Alice" },
+    { path: ["pieces", "p1", "owner"], value: "Alice" },
     { path: ["turn"], value: 2 },
   ],
 });

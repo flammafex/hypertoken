@@ -142,8 +142,6 @@
     "test:cuttle:hardening": "node --loader ./test/ts-esm-loader.js test/testCuttleHardening.ts",
     "test:cuttle:privacy": "node --loader ./test/ts-esm-loader.js test/testCuttlePrivacy.ts",
     "test:cuttle:e2e:webrtc": "node --loader ./test/ts-esm-loader.js test/testCuttleE2EWebRTC.ts",
-    "test:watershed:rules": "node --loader ./test/ts-esm-loader.js test/testWatershedRules.ts",
-    "test:watershed:sync": "node --loader ./test/ts-esm-loader.js test/testWatershedSync.ts",
     "test:rl": "node --loader ./test/ts-esm-loader.js test/testRLInterfaces.ts",
     "test:rl:bridge": "node --loader ./test/ts-esm-loader.js test/testRLBridge.ts",
     "test:pd": "node --loader ./test/ts-esm-loader.js examples/prisoners-dilemma/testPD.js",
@@ -155,8 +153,6 @@
     "test:package": "node test/testPackage.js",
     "release:check": "npm run verify && npm run test:package",
     "test:stress": "node --loader ./test/ts-esm-loader.js test/stressTest.ts",
-    "watershed:build": "node --loader ./test/ts-esm-loader.js core/browser/build.js --entry examples/watershed/web/watershed-web.js --out examples/watershed/web/watershed.bundle.js",
-    "watershed:web": "npm run watershed:build && cd examples/watershed/web && python3 -m http.server 8080",
     "build:browser": "node --loader ./test/ts-esm-loader.js core/browser/build.js"
   }
 }

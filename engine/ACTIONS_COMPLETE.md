@@ -1348,20 +1348,20 @@ engine.dispatch("game:mergeState", {
 
 ## `game:setState`
 
-Generic game-state writer. Lets game code write game-specific top-level state keys (e.g. `doc.watershed`, `doc.cuttle`) and nested field-level writes through `engine.dispatch()` instead of raw `session.change()`.
+Generic game-state writer. Lets game code write game-specific top-level state keys (e.g. `doc.myGame`, `doc.cuttle`) and nested field-level writes through `engine.dispatch()` instead of raw `session.change()`.
 
 ```javascript
 // Whole-key write (merges into the existing key)
-engine.dispatch("game:setState", { key: "watershed", value: { territories: [], turn: 1 } });
+engine.dispatch("game:setState", { key: "myGame", value: { pieces: {}, turn: 1 } });
 
 // Replace an existing key outright
 engine.dispatch("game:setState", { key: "cuttle", value: { phase: "recruit" }, replace: true });
 
 // Batch nested field-level writes
 engine.dispatch("game:setState", {
-  key: "watershed",
+  key: "myGame",
   patches: [
-    { path: ["territories", "t1", "owner"], value: "Alice" },
+    { path: ["pieces", "p1", "owner"], value: "Alice" },
     { path: ["turn"], value: 2 },
   ],
 });
@@ -1379,7 +1379,7 @@ engine.dispatch("game:setState", {
 
 **TS-only:** Routes through the TS `ActionRegistry` (consistent with `game:setProperty` and `game:mergeState`).
 
-**Use cases:** Game-specific state (`watershed`, `cuttle`), whole-key or nested field-level writes via `engine.dispatch()`
+**Use cases:** Game-specific state (`myGame`, `cuttle`), whole-key or nested field-level writes via `engine.dispatch()`
 
 ---
 

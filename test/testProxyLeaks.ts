@@ -71,7 +71,7 @@ console.log('═'.repeat(60));
 await test('game:setState returns a plain object (not a proxy)', async () => {
   const engine = new Engine();
   const result: any = await engine.dispatch('game:setState', {
-    key: 'watershed',
+    key: 'myGame',
     value: { energy: 5, owner: 'alice' },
     replace: true,
   });

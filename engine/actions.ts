@@ -601,7 +601,7 @@ const GameActions: ActionRegistryType = {
   },
   /**
    * game:setState — generic game-state writer. Lets game code write game-specific
-   * top-level state keys (e.g. doc.watershed, doc.cuttle) and nested field-level
+   * top-level state keys (e.g. doc.myGame, doc.cuttle) and nested field-level
    * writes through engine.dispatch() instead of raw session.change(). Routes
    * through the ActionRegistry fallback.
    */
