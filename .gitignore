@@ -10,6 +10,13 @@ examples/**/web/*.bundle.min.js
 # Node modules
 node_modules/
 
+# Python (docs venv, ai/python package)
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+
 # Environment variables
 .env
 .env.local
