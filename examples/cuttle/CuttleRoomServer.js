@@ -46,8 +46,9 @@ function setupEngineListeners(engine, roomCode) {
   });
 
   engine.on("action:executed", (evt) => {
-    const { playerIndex, message } = evt.payload || evt;
-    console.log(`${prefix} → Player ${playerIndex}: ${message}`);
+    // Log only the public message so the operator console never shows hidden cards.
+    const { playerIndex, publicMessage } = evt.payload || evt;
+    console.log(`${prefix} → Player ${playerIndex}: ${publicMessage ?? "acts"}`);
   });
 
   engine.on("game:won", (evt) => {

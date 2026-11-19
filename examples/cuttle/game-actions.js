@@ -272,14 +272,16 @@ Object.assign(ActionRegistry, {
       return actionResult;
     });
 
+    const game = gameInstance.getState();
     engine.emit("action:executed", {
       playerIndex,
       action,
       message: result.message,
+      // Safe-to-show version of `message` (hides drawn/revealed cards).
+      publicMessage: describePublicAction(playerIndex, action, game, result.message),
     });
 
     // Check for game end
-    const game = gameInstance.getState();
     if (game.winner !== null) {
       engine.emit("game:won", { winner: game.winner });
     } else if (game.isDraw) {
