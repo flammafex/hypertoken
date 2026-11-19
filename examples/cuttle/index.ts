@@ -8,4 +8,6 @@
  */
 
 export * from "./CuttleGame.js";
+export * from "./CuttleAEC.js";
 export { CuttleGame } from "./CuttleGame.js";
+export { CuttleAEC, default } from "./CuttleAEC.js";

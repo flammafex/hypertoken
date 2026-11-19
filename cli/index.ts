@@ -9,6 +9,7 @@
  *
  * Commands:
  *   relay    Start the P2P relay server
+ *   bridge   Start the Gym/PettingZoo bridge server
  *   mcp      Start the MCP server for LLM integration
  *
  * Examples:
@@ -30,6 +31,7 @@ USAGE:
 
 COMMANDS:
   relay     Start the P2P relay server for WebRTC signaling
+  bridge    Start the reinforcement-learning environment bridge
   mcp       Start the MCP server for LLM integration
 
 OPTIONS:
@@ -41,6 +43,7 @@ EXAMPLES:
   hypertoken relay --port 8080              # Start relay on custom port
   hypertoken relay --mode authoritative     # Start in authoritative mode
 
+  hypertoken bridge --env blackjack --port 9999
   hypertoken mcp                            # Start MCP server
 
 For command-specific help:
@@ -72,6 +75,12 @@ async function main(): Promise<void> {
     case 'relay':
       await runRelay(commandArgs);
       break;
+
+    case 'bridge': {
+      const { runBridge } = await import('./commands/bridge.js');
+      await runBridge(commandArgs);
+      break;
+    }
 
     case 'mcp':
       await runMcp(commandArgs);

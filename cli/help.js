@@ -13,6 +13,9 @@ const COMMANDS = {
   'Play Games': {
     'blackjack': 'Play Blackjack vs AI with betting',
     'cuttle': 'Play Cuttle card combat game',
+    'poker': 'Play Texas Hold\'em poker',
+    'prisoners-dilemma': 'Run a Prisoner\'s Dilemma simulation',
+    'pd:tournament': 'Run a Prisoner\'s Dilemma strategy tournament',
   },
 
   'Multiplayer': {
@@ -24,6 +27,7 @@ const COMMANDS = {
 
   'Infrastructure': {
     'relay': 'Start P2P relay server for matchmaking',
+    'bridge': 'Start the WebSocket environment bridge for Python and RL',
     'mcp': 'Start Model Context Protocol server for LLMs',
   },
 

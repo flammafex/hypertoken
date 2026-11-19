@@ -14,10 +14,20 @@
     "core/**/*.ts",
     "engine/**/*.ts",
     "network/**/*.ts",
+    "ai/interface/**/*.ts",
+    "ai/bridge/**/*.ts",
     "cli/**/*.ts",
     "mcp/**/*.ts",
     "benchmark/ActionProfiler.ts",
-    "examples/cuttle/CuttleGame.ts"
+    "examples/blackjack/Blackjack*.ts",
+    "examples/cuttle/CuttleGame.ts",
+    "examples/cuttle/CuttleAEC.ts",
+    "examples/cuttle/index.ts",
+    "examples/coup/**/*.ts",
+    "examples/hanabi/**/*.ts",
+    "examples/liars-dice/**/*.ts",
+    "examples/poker/**/*.ts",
+    "examples/prisoners-dilemma/**/*.ts"
   ],
   "exclude": [
     "dist/**",

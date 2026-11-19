@@ -94,6 +94,11 @@ const CATEGORIES = {
   mcp: [
     { file: 'testMcpSessionLifecycle.ts' },
   ],
+  rl: [
+    { file: 'testRLInterfaces.ts' },
+    { file: 'testRLBridge.ts' },
+    { file: '../examples/prisoners-dilemma/testPD.js' },
+  ],
 };
 
 // Additional functional coverage — included by --all. Stress is intentionally
