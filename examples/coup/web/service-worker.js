@@ -1,10 +1,12 @@
-// Coup service worker: offline app shell.
+// Ouster service worker: offline app shell.
 // Code (HTML, JS, CSS, JSON and the Automerge WASM) is network-first, so a
 // deploy shows up on the next load and the bundle and WASM never drift apart.
 // Images and fonts are cache-first. The game runs entirely in the page, so
 // there's no server traffic to leave alone beyond this folder.
-const CACHE_PREFIX = 'coup-';
-const CACHE_NAME = 'coup-v1';
+const CACHE_PREFIX = 'ouster-';
+const CACHE_NAME = 'ouster-v1';
+// Caches from before the game was renamed (file paths still say coup).
+const OLD_PREFIXES = ['coup-'];
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -36,7 +38,8 @@ self.addEventListener('activate', (event) => {
   event.waitUntil((async () => {
     const names = await caches.keys();
     await Promise.all(names
-      .filter((name) => name.startsWith(CACHE_PREFIX) && name !== CACHE_NAME)
+      .filter((name) => name !== CACHE_NAME &&
+        (name.startsWith(CACHE_PREFIX) || OLD_PREFIXES.some((prefix) => name.startsWith(prefix))))
       .map((name) => caches.delete(name)));
     await self.clients.claim();
   })());

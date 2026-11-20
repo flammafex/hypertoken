@@ -1,6 +1,6 @@
 {
-  "name": "Coup",
-  "short_name": "Coup",
+  "name": "Ouster",
+  "short_name": "Ouster",
   "description": "A game of bluffing and influence. Claim any role, call out liars, and be the last one standing against the computer.",
   "id": "./index.html",
   "start_url": "./index.html",

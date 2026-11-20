@@ -16,7 +16,7 @@
  */
 
 /**
- * Build script for the Coup web app.
+ * Build script for the Ouster web app (the browser UI for examples/coup).
  *
  *   node examples/coup/web/build.js
  *

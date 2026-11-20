@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
-// Coup web app: one person against 1 to 5 computer players on this device.
+// Ouster web app: one person against 1 to 5 computer players on this device.
+// Ouster is the player-facing name; the engine underneath is examples/coup
+// (CoupGame, CoupBot), and the 7-coin "Oust" move is the engine's coup:<n>.
 //
 // Hidden information: the table is drawn only from game.getObservation(me)
 // (deep-copied). Bots get their own copied observation plus the public log of
@@ -237,7 +239,7 @@ function describeMove(p, verb, t) {
   switch (verb) {
     case 'income': return `${who(p)} ${vb(p, 'take', 'takes')} income: 1 coin.`;
     case 'foreign_aid': return `${who(p)} ${vb(p, 'ask', 'asks')} for foreign aid: 2 coins.`;
-    case 'coup': return `${who(p)} ${vb(p, 'pay', 'pays')} 7 coins to launch a coup against ${whom(t)}.`;
+    case 'coup': return `${who(p)} ${vb(p, 'pay', 'pays')} 7 coins to oust ${whom(t)}.`;
     case 'tax': return `${who(p)} ${vb(p, 'claim', 'claims')} Duke to take 3 coins.`;
     case 'steal': return `${who(p)} ${vb(p, 'claim', 'claims')} Captain to steal 2 coins from ${whom(t)}.`;
     case 'assassinate': return `${who(p)} ${vb(p, 'claim', 'claims')} Assassin and ${vb(p, 'pay', 'pays')} 3 coins to assassinate ${whom(t)}.`;
@@ -411,7 +413,7 @@ function askHuman(kind) {
     S.exSel = new Set();
     S.ask = { kind, valid: S.game.getValidActions(S.me), resolve };
     const { o } = view();
-    // Forced coup: go straight to picking a target.
+    // Forced oust at 10+ coins: go straight to picking a target.
     if (kind === 'action' && o.myCoins >= 10) S.aim = 'coup';
     render();
     if (kind === 'exchange') openExchange();
@@ -732,7 +734,7 @@ function targetLabel(aim, i, seat) {
   const name = S.players[i].name;
   if (aim === 'steal') return `Steal from ${name} (${plural(seat.coins, 'coin')})`;
   if (aim === 'assassinate') return `Assassinate ${name}`;
-  return `Coup ${name}`;
+  return `Oust ${name}`;
 }
 
 function claimBlock(player, role, text, dim) {
@@ -769,7 +771,7 @@ function renderStage(v) {
         kicker = 'Your move';
         tone = 'is-you';
         body = o.myCoins >= 10
-          ? `<p class="stage-lede">You have ${o.myCoins} coins, so you must launch a coup.</p><p class="stage-note">Tap the player you want to knock a card from.</p>`
+          ? `<p class="stage-lede">You have ${o.myCoins} coins, so you must oust someone.</p><p class="stage-note">Tap the player you want to knock a card from.</p>`
           : S.aim
             ? `<p class="stage-lede">${esc(aimPrompt(S.aim))}</p><p class="stage-note">Tap a highlighted player, or pick them in the bar below.</p>`
             : '<p class="stage-lede">Take coins, make a claim, or strike.</p><p class="stage-note">Role moves are claims. You don\'t need the card, but anyone can challenge you.</p>';
@@ -842,7 +844,7 @@ function blockNote(pa) {
 }
 
 function aimPrompt(aim) {
-  return { steal: 'Steal from whom?', assassinate: 'Assassinate whom?', coup: 'Launch a coup against whom?' }[aim];
+  return { steal: 'Steal from whom?', assassinate: 'Assassinate whom?', coup: 'Oust whom?' }[aim];
 }
 
 function renderCourt(v) {
@@ -969,7 +971,7 @@ function actionBar(o, a) {
       return `<button class="move move-target" type="button" data-act="${act}" data-key="${k}">${badge(t, 'badge-sm')}<span class="move-name">${esc(S.players[t].name)}</span><span class="move-sub">${plural(v.seats[t].coins, 'coin')} · ${plural(v.seats[t].hidden, 'card')}</span></button>`;
     }).join('') + (forced ? '' : '<button class="move move-cancel" type="button" data-ui="cancel"><span class="move-name">Back</span><span class="move-sub">Pick another move</span></button>');
     const prompt = forced
-      ? `You have ${coins} coins, so you must launch a coup. Tap a player.`
+      ? `You have ${coins} coins, so you must oust someone. Tap a player.`
       : `${aimPrompt(S.aim)} Tap a player.`;
     return { prompt, html };
   }
@@ -996,7 +998,7 @@ function actionBar(o, a) {
       sub: coins >= 3 ? 'Pay 3 · Contessa blocks' : 'Needs 3 coins', role: 'assassin', held: has('assassin'), disabled: !assn.length,
     },
     {
-      act: one('coup') || (coup.length ? 'aim:coup' : null), name: one('coup') ? `Coup ${targetName(one('coup'))}` : 'Coup',
+      act: one('coup') || (coup.length ? 'aim:coup' : null), name: one('coup') ? `Oust ${targetName(one('coup'))}` : 'Oust',
       sub: coins >= 7 ? 'Pay 7 · can\'t be stopped' : 'Needs 7 coins', disabled: !coup.length, primary: coup.length > 0,
     },
   ];
@@ -1363,7 +1365,7 @@ el.rulesText.innerHTML = `
     <ul class="rules-moves">
       <li><b>Income</b>: take 1 coin. Nobody can stop it.</li>
       <li><b>Foreign aid</b>: take 2 coins. Anyone can block it by claiming Duke.</li>
-      <li><b>Coup</b>: pay 7 coins. The player you pick loses a card. Nobody can stop it. With 10 or more coins you must coup.</li>
+      <li><b>Oust</b>: pay 7 coins. The player you pick loses a card. Nobody can stop it. With 10 or more coins you must oust.</li>
       <li class="role-duke">${glyph('duke', 'glyph-xs')}<b>Tax</b>, claiming Duke: take 3 coins.</li>
       <li class="role-captain">${glyph('captain', 'glyph-xs')}<b>Steal</b>, claiming Captain: take 2 coins from someone.</li>
       <li class="role-assassin">${glyph('assassin', 'glyph-xs')}<b>Assassinate</b>, claiming Assassin: pay 3 coins, and the player you pick loses a card.</li>
@@ -1381,7 +1383,7 @@ el.rulesText.innerHTML = `
   </section>
   <section>
     <h3>Playing here</h3>
-    <p>Moves sit in the bar at the bottom. <b>Bluff</b> on a move means you don't hold that card; <b>Yours</b> means you do. For steal, assassinate and coup, tap the player you want. Each player's past claims show under their name. "Known cards" counts the cards you can account for, out of 3 of each role.</p>
+    <p>Moves sit in the bar at the bottom. <b>Bluff</b> on a move means you don't hold that card; <b>Yours</b> means you do. For steal, assassinate and oust, tap the player you want. Each player's past claims show under their name. "Known cards" counts the cards you can account for, out of 3 of each role.</p>
     <p>When someone makes a claim you get to answer first, then the computer players decide in turn.</p>
   </section>
 `;

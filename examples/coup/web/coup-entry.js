@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-// Bundle entry for the Coup web app. build.js turns this into
+// Bundle entry for the Ouster web app. build.js turns this into
 // coup.bundle.min.js, which is the only engine code the page loads.
 //
 // Automerge is bundled from its "slim" entry point, so its WASM is a separate

@@ -135,7 +135,7 @@ env.close();
 
 ## Web UI
 
-Play one human against 1–5 computer opponents in the browser:
+Play one human against 1–5 computer opponents in the browser. The web UI is published as **Ouster** (and the 7-coin move as "Oust") to avoid the "Coup" trademark; code, action strings (`coup:<n>`) and file names keep the internal `coup` name.
 
 ```bash
 node examples/coup/web/build.js        # writes coup.bundle.min.js + automerge.wasm (gitignored)

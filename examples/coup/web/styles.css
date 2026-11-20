@@ -1,5 +1,5 @@
 /*
- * Coup: "Agitprop" theme.
+ * Ouster: "Agitprop" theme.
  * Printed-poster look: warm newsprint, heavy ink, one signal red, hard offset
  * shadows instead of soft blur. Each role has its own ink colour and glyph.
  * Fonts: Unbounded 800 (display) and Schibsted Grotesk 400/700 (text), both
@@ -183,6 +183,7 @@ button:disabled { cursor: not-allowed; }
   box-shadow: 3px 3px 0 var(--paper);
 }
 .chip {
+  white-space: nowrap;
   font-size: 13px;
   font-weight: 700;
   letter-spacing: .04em;
@@ -930,7 +931,7 @@ dialog[open] { animation: rise .22s ease-out; }
 .setup-title {
   margin: 4px 0 0;
   font-family: var(--display);
-  font-size: clamp(56px, 16vw, 96px);
+  font-size: clamp(44px, 14vw, 84px);
   line-height: .9;
   text-transform: uppercase;
   letter-spacing: .02em;
@@ -1181,7 +1182,8 @@ kbd {
 @media (max-width: 600px) {
   :root { --card-w: 70px; }
   .topbar { padding-top: max(6px, env(safe-area-inset-top)); padding-bottom: 6px; }
-  .wordmark { font-size: 18px; }
+  .wordmark { font-size: 16px; padding: 5px 8px 4px; }
+  .brand { gap: 10px; }
   .tool-btn { min-height: 38px; padding: 5px 10px; }
   .table { gap: 10px; padding: 12px 10px 10px; }
   .seats { gap: 8px; }
@@ -1272,7 +1274,8 @@ kbd {
   .me-head { grid-area: head; margin: 0; }
   .me-cards { grid-area: cards; }
   .me-purse { grid-area: purse; gap: 4px; }
-  .me .card { --card-w: 64px; }
+  .me .card { --card-w: 68px; }
+  .me .role-ambassador .card-name { font-size: 10.5px; letter-spacing: -.03em; }
   .me .card-glyph { margin-top: 10%; }
   .me .claim-chip > span:not(.chip-n):not(.chip-mark):not(.sr-only) { display: none; }
   .me-claims { flex-direction: row; align-items: center; gap: 6px; }
@@ -1333,4 +1336,11 @@ kbd {
   .poster-card .card-does { display: block; }
   .setup-title, .setup-tagline, .setup-form { grid-column: 2; }
   .setup-title { align-self: end; }
+}
+
+/* Narrow phones: the longer wordmark needs the room the button icons took. */
+@media (max-width: 400px) {
+  .tool-btn svg { display: none; }
+  .topbar { gap: 8px; }
+  .topbar-tools { gap: 6px; }
 }
