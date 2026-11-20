@@ -10,6 +10,15 @@ Heads-up No-Limit Texas Hold'em for human play and reinforcement learning, with 
 npm run poker
 ```
 
+### Play in the Browser ("Heads Up")
+
+```bash
+node examples/poker/web/build.js       # writes poker.bundle.min.js (gitignored)
+python3 -m http.server 8080 -d examples/poker/web
+```
+
+Only `examples/poker/web/` needs to be deployed once built. The UI renders from `buildPlayerView()` and plays against `createPokerBot()` (`tight`, `balanced` or `loose`) from `PokerBot.ts`; the view never contains the opponent's hole cards before a contested showdown. Run `npm run test:poker` for engine regressions (split pots, uncalled-bet refunds, all-in responses) and seeded bot games.
+
 ### Start Bridge Server
 
 ```bash

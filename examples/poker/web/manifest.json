@@ -1,0 +1,40 @@
+{
+  "name": "Heads Up: Texas Hold'em",
+  "short_name": "Heads Up",
+  "description": "Heads-up no-limit Texas Hold'em, you against the computer. Pick its style, set the stakes and play until one of you has every chip.",
+  "id": "./index.html",
+  "start_url": "./index.html",
+  "scope": "./",
+  "lang": "en",
+  "display": "standalone",
+  "background_color": "#140d09",
+  "theme_color": "#140d09",
+  "orientation": "any",
+  "categories": ["games", "entertainment"],
+  "icons": [
+    {
+      "src": "icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

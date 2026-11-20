@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#140d09">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Heads Up: no-limit Texas Hold'em, you against the computer. Pick its style, set the stakes and play until one of you has every chip.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Heads Up">
+  <title>Heads Up: Texas Hold'em</title>
+  <link rel="preload" href="fonts/fraunces-var.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/instrument-sans-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css?v=20261120">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/favicon.ico" sizes="any">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="suit-spades" viewBox="0 0 24 24"><path d="M12 2C9 6 4 9 4 13.5 4 16 6 18 8.5 18c1.3 0 2.4-.5 3-1.3-.2 1.9-1 3.6-2.5 5.3h6c-1.5-1.7-2.3-3.4-2.5-5.3.6.8 1.7 1.3 3 1.3 2.5 0 4.5-2 4.5-4.5C20 9 15 6 12 2z"/></symbol>
+    <symbol id="suit-hearts" viewBox="0 0 24 24"><path d="M12 21.2s-8.3-5.4-8.3-11.5c0-3.3 2.4-5.5 5-5.5 1.5 0 2.7.8 3.3 2 .6-1.2 1.8-2 3.3-2 2.6 0 5 2.2 5 5.5 0 6.1-8.3 11.5-8.3 11.5z"/></symbol>
+    <symbol id="suit-diamonds" viewBox="0 0 24 24"><path d="M12 1.8l7.6 10.2L12 22.2 4.4 12z"/></symbol>
+    <symbol id="suit-clubs" viewBox="0 0 24 24"><path d="M12 2.2a4.4 4.4 0 0 0-4.2 5.8 4.4 4.4 0 1 0 3.1 7.7c-.3 2.2-1.1 4.1-2.6 6.1h7.4c-1.5-2-2.3-3.9-2.6-6.1a4.4 4.4 0 1 0 3.1-7.7A4.4 4.4 0 0 0 12 2.2z"/></symbol>
+  </svg>
+
+  <div id="app" class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="wordmark" aria-hidden="true"><i>Heads</i> Up</span>
+        <h1 class="sr-only">Heads Up: Texas Hold'em</h1>
+        <p id="hand-meta" class="hand-meta" hidden></p>
+      </div>
+      <div class="tools">
+        <button id="rank-btn" class="tool" type="button" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h6v6H5zM13 13h6v6h-6zM13 5h6v6h-6zM5 13h6v6H5z"/></svg>
+          <span>Rankings</span>
+        </button>
+        <button id="history-btn" class="tool history-btn" type="button" aria-controls="history" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 10h7M9 14h7M9 18h4"/></svg>
+          <span>Hands</span>
+        </button>
+        <button id="menu-btn" class="tool" type="button" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          <span>Menu</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="room">
+      <section class="table-wrap" aria-label="Poker table">
+        <div id="table" class="table">
+          <div class="rail" aria-hidden="true"></div>
+
+          <section id="opp" class="seat seat-opp" aria-labelledby="opp-name">
+            <div class="plate">
+              <span id="opp-avatar" class="avatar" aria-hidden="true">S</span>
+              <div class="plate-text">
+                <h2 id="opp-name" class="seat-name">Sal</h2>
+                <p id="opp-style" class="seat-style">Balanced</p>
+              </div>
+              <p class="stack"><span class="sr-only">Stack </span><b id="opp-stack">0</b></p>
+              <span id="opp-pos" class="pos" hidden></span>
+            </div>
+            <div id="opp-cards" class="hole hole-opp" role="group" aria-label="Opponent's cards"></div>
+            <p id="opp-say" class="say" aria-hidden="true"></p>
+            <p id="opp-hand" class="hand-name hand-name-opp" hidden></p>
+          </section>
+
+          <div id="opp-bet" class="bet bet-opp" aria-hidden="true"></div>
+
+          <section class="center" aria-label="Board">
+            <ol id="streets" class="streets" aria-label="Street">
+              <li data-street="preflop">Preflop</li>
+              <li data-street="flop">Flop</li>
+              <li data-street="turn">Turn</li>
+              <li data-street="river">River</li>
+            </ol>
+            <div id="board" class="board" role="group" aria-label="Community cards"></div>
+            <div class="pot" id="pot-wrap">
+              <span class="pot-chips" aria-hidden="true"></span>
+              <span class="pot-label">Pot</span>
+              <b id="pot" class="pot-amount">0</b>
+            </div>
+            <p id="result" class="result" hidden></p>
+          </section>
+
+          <div id="me-bet" class="bet bet-me" aria-hidden="true"></div>
+
+          <section id="me" class="seat seat-me" aria-labelledby="me-name">
+            <p id="me-say" class="say" aria-hidden="true"></p>
+            <div id="me-cards" class="hole hole-me" role="group" aria-label="Your cards"></div>
+            <p id="me-hand" class="hand-name" aria-live="off"></p>
+            <div class="plate">
+              <span class="avatar avatar-me" aria-hidden="true">You</span>
+              <div class="plate-text">
+                <h2 id="me-name" class="seat-name">You</h2>
+                <p id="me-turn" class="seat-style turn-flag" hidden>Your turn</p>
+              </div>
+              <p class="stack"><span class="sr-only">Stack </span><b id="me-stack">0</b></p>
+              <span id="me-pos" class="pos" hidden></span>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <aside id="history" class="history" aria-labelledby="history-title">
+        <div class="history-head">
+          <h2 id="history-title" tabindex="-1">Hand history</h2>
+          <button id="history-close" class="tool history-close" type="button">Close</button>
+        </div>
+        <ol id="history-list" class="history-list"></ol>
+        <p id="history-empty" class="history-empty">Hands you play show up here: blinds, every bet, the board and who won.</p>
+      </aside>
+    </main>
+
+    <footer class="bar" aria-label="Your actions">
+      <div class="bar-info">
+        <p id="status" class="status" role="status" aria-live="polite" aria-atomic="true"></p>
+        <dl class="figures">
+          <div><dt>To call</dt><dd id="fig-call">0</dd></div>
+          <div><dt>Pot</dt><dd id="fig-pot">0</dd></div>
+          <div><dt>Your stack</dt><dd id="fig-stack">0</dd></div>
+        </dl>
+      </div>
+      <div id="actions" class="actions"></div>
+    </footer>
+  </div>
+
+  <!-- Setup -->
+  <dialog id="setup" class="dialog dialog-setup" aria-labelledby="setup-title">
+    <form id="setup-form" method="dialog" class="setup">
+      <div class="setup-hero" aria-hidden="true">
+        <div class="hero-fan">
+          <span class="hero-card hero-back"></span>
+          <span class="hero-card hero-a"><b>A</b><svg><use href="#suit-spades"/></svg></span>
+          <span class="hero-card hero-k"><b>K</b><svg><use href="#suit-hearts"/></svg></span>
+        </div>
+      </div>
+      <div class="setup-body">
+        <p class="kicker">No-limit Texas Hold'em</p>
+        <h2 id="setup-title" class="setup-title"><i>Heads</i> Up</h2>
+        <p class="lede">Just you and the computer. Play hands until one of you has every chip.</p>
+
+        <fieldset class="field">
+          <legend>Opponent</legend>
+          <div class="choices choices-opp">
+            <label class="choice">
+              <input type="radio" name="style" value="tight">
+              <span class="choice-body"><b>Vera</b><span class="choice-tag">Tight</span><small>Waits for good cards and rarely bluffs.</small></span>
+            </label>
+            <label class="choice">
+              <input type="radio" name="style" value="balanced" checked>
+              <span class="choice-body"><b>Sal</b><span class="choice-tag">Balanced</span><small>Bets good hands, bluffs now and then.</small></span>
+            </label>
+            <label class="choice">
+              <input type="radio" name="style" value="loose">
+              <span class="choice-body"><b>Lou</b><span class="choice-tag">Loose</span><small>Plays lots of hands and bluffs often.</small></span>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="field">
+          <legend>Starting stack</legend>
+          <div class="choices choices-row" id="stack-choices">
+            <label class="pill"><input type="radio" name="stack" value="50"><span>50</span></label>
+            <label class="pill"><input type="radio" name="stack" value="100" checked><span>100</span></label>
+            <label class="pill"><input type="radio" name="stack" value="200"><span>200</span></label>
+            <label class="pill"><input type="radio" name="stack" value="500"><span>500</span></label>
+          </div>
+        </fieldset>
+
+        <fieldset class="field">
+          <legend>Blinds</legend>
+          <div class="choices choices-row" id="blind-choices">
+            <label class="pill"><input type="radio" name="blinds" value="1/2" checked><span>1 / 2</span></label>
+            <label class="pill"><input type="radio" name="blinds" value="2/4"><span>2 / 4</span></label>
+            <label class="pill"><input type="radio" name="blinds" value="5/10"><span>5 / 10</span></label>
+            <label class="pill"><input type="radio" name="blinds" value="10/20"><span>10 / 20</span></label>
+          </div>
+          <p id="depth" class="hint"></p>
+        </fieldset>
+
+        <div class="setup-actions">
+          <button id="setup-go" class="btn btn-primary" type="submit" value="go">Deal me in</button>
+          <button id="setup-cancel" class="btn btn-ghost" type="button" hidden>Back to the table</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Menu -->
+  <dialog id="menu" class="dialog dialog-small" aria-labelledby="menu-title">
+    <div class="dialog-head">
+      <h2 id="menu-title">Menu</h2>
+      <button class="tool" type="button" data-close>Close</button>
+    </div>
+    <div class="menu-body">
+      <button id="menu-new" class="btn btn-primary" type="button">New match…</button>
+      <button id="menu-rankings" class="btn btn-ghost" type="button">Hand rankings</button>
+      <label class="toggle"><input type="checkbox" id="opt-four"><span>Four-colour deck <small>Diamonds blue, clubs green</small></span></label>
+      <label class="toggle"><input type="checkbox" id="opt-fast"><span>Faster computer turns</span></label>
+      <div class="keys">
+        <h3>Keyboard</h3>
+        <dl>
+          <div><dt><kbd>F</kbd></dt><dd>Fold</dd></div>
+          <div><dt><kbd>C</kbd></dt><dd>Check or call</dd></div>
+          <div><dt><kbd>1</kbd> <kbd>2</kbd></dt><dd>Raise half pot, raise pot</dd></div>
+          <div><dt><kbd>A</kbd></dt><dd>All in</dd></div>
+          <div><dt><kbd>N</kbd></dt><dd>Deal the next hand</dd></div>
+          <div><dt><kbd>H</kbd></dt><dd>Hand history</dd></div>
+        </dl>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Hand rankings -->
+  <dialog id="rankings" class="dialog dialog-small" aria-labelledby="rankings-title">
+    <div class="dialog-head">
+      <h2 id="rankings-title">Hand rankings</h2>
+      <button class="tool" type="button" data-close>Close</button>
+    </div>
+    <p class="dialog-note">Best five cards from your two and the five on the board. Higher beats lower.</p>
+    <ol id="rankings-list" class="rankings-list"></ol>
+  </dialog>
+
+  <!-- Match over -->
+  <dialog id="over" class="dialog dialog-over" aria-labelledby="over-title">
+    <p id="over-kicker" class="kicker">Match over</p>
+    <h2 id="over-title" class="over-title">You win</h2>
+    <p id="over-lede" class="lede"></p>
+    <dl id="over-stats" class="over-stats"></dl>
+    <div class="setup-actions">
+      <button id="over-again" class="btn btn-primary" type="button">Rematch</button>
+      <button id="over-setup" class="btn btn-ghost" type="button">Change setup</button>
+    </div>
+  </dialog>
+
+  <script type="module" src="poker-web.js?v=20261120"></script>
+</body>
+</html>
