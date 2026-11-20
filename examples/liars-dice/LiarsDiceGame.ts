@@ -52,6 +52,18 @@ export interface PlayerState {
   alive: boolean;
 }
 
+export interface LiarsDiceRoundReveal {
+  roundNumber: number;
+  /** The challenged roll, before the loser gives up a die. Indexed by seat. */
+  diceByPlayer: number[][];
+  bid: Bid;
+  bidder: number;
+  challenger: number;
+  actualCount: number;
+  loser: number;
+  reason: "bid-true" | "bid-false";
+}
+
 export interface LiarsDiceGameState {
   players: PlayerState[];
   currentPlayer: number;
@@ -61,6 +73,7 @@ export interface LiarsDiceGameState {
   turnInRound: number;
   winner: number | null;
   lastAction: string | null;
+  lastReveal: LiarsDiceRoundReveal | null;
   phase: "bid" | "complete";
 }
 
@@ -77,7 +90,7 @@ export interface LiarsDiceConfig {
 export const DEFAULT_STARTING_DICE = 5;
 export const MIN_FACE = 2;
 export const MAX_FACE = 6;
-const WILD_FACE = 1;
+export const WILD_FACE = 1;
 
 // ============================================================================
 // Seeded Random
@@ -163,6 +176,7 @@ export class LiarsDiceGame {
         turnInRound: 0,
         winner: null,
         lastAction: null,
+        lastReveal: null,
         phase: "bid",
     }});
 
@@ -205,15 +219,17 @@ export class LiarsDiceGame {
   }
 
   /**
-   * Get observation for a player — can only see own dice, not others'.
+   * Get observation for a player — only own dice and the previous public reveal.
    */
   getObservation(playerIndex: number) {
     const s = this.state;
     const player = s.players[playerIndex];
+    const reveal = s.lastReveal;
 
     return {
       myDice: [...player.dice],
       myDiceCount: player.diceCount,
+      myAlive: player.alive,
       otherPlayers: s.players
         .map((p, i) => ({ playerIndex: i, diceCount: p.diceCount, alive: p.alive }))
         .filter((_, i) => i !== playerIndex),
@@ -224,6 +240,16 @@ export class LiarsDiceGame {
       roundNumber: s.roundNumber,
       winner: s.winner,
       lastAction: s.lastAction,
+      lastReveal: reveal ? {
+        roundNumber: reveal.roundNumber,
+        diceByPlayer: reveal.diceByPlayer.map(dice => [...dice]),
+        bid: { quantity: reveal.bid.quantity, face: reveal.bid.face },
+        bidder: reveal.bidder,
+        challenger: reveal.challenger,
+        actualCount: reveal.actualCount,
+        loser: reveal.loser,
+        reason: reveal.reason,
+      } satisfies LiarsDiceRoundReveal : null,
     };
   }
 
@@ -315,18 +341,22 @@ export class LiarsDiceGame {
     const bid = s.currentBid!;
     const bidder = s.lastBidder!;
 
-    // Count dice matching the bid (including wilds)
-    let actualCount = 0;
-    for (const p of s.players) {
-      if (p.alive) {
-        for (const die of p.dice) {
-          if (die === bid.face || die === WILD_FACE) actualCount++;
-        }
-      }
-    }
+    // Snapshot the challenged roll before removing a die or rolling the next round.
+    const diceByPlayer = s.players.map(player => player.alive ? [...player.dice] : []);
+    const actualCount = diceByPlayer.flat().filter(die => die === bid.face || die === WILD_FACE).length;
 
     const bidWasValid = actualCount >= bid.quantity;
     const loser = bidWasValid ? challenger : bidder;
+    const reveal: LiarsDiceRoundReveal = {
+      roundNumber: s.roundNumber,
+      diceByPlayer,
+      bid: { quantity: bid.quantity, face: bid.face },
+      bidder,
+      challenger,
+      actualCount,
+      loser,
+      reason: bidWasValid ? "bid-true" : "bid-false",
+    };
 
     let message = bidWasValid
       ? `Player ${challenger} calls LIAR! But there were ${actualCount}x ${bid.face}s (needed ${bid.quantity}). Challenger loses!`
@@ -349,25 +379,25 @@ export class LiarsDiceGame {
       await this.engine.dispatch("agent:setActive", { name: `player-${loser}`, active: false });
     }
 
-    // Re-read state after mergePlayer to get fresh players list
+    // Re-read state after the loss to get the updated players list.
     const alivePlayers = this.state.players.filter(p => p.alive);
 
     if (alivePlayers.length === 1) {
       const winnerIndex = this.state.players.findIndex(p => p.alive);
       message += ` Player ${winnerIndex} wins!`;
-      await this.mergeState({ winner: winnerIndex, phase: "complete", lastAction: message });
+      await this.mergeState({ winner: winnerIndex, phase: "complete", lastAction: message, lastReveal: reveal });
       await this.engine.dispatch("game:end", { winner: `player-${winnerIndex}`, reason: "last_standing" });
       await this.engine.dispatch("game:loopStop", { phase: "complete" });
     } else {
-      await this.startNewRound(loser);
-      await this.mergeState({ lastAction: message });
+      await this.startNewRound(reveal, message);
     }
 
     return { success: true, message };
   }
 
-  private async startNewRound(loserStartsNext: number): Promise<void> {
+  private async startNewRound(reveal: LiarsDiceRoundReveal, message: string): Promise<void> {
     const s = this.state;
+    const loserStartsNext = reveal.loser;
     const freshPlayers: PlayerState[] = s.players.map(p => ({
       ...p,
       dice: p.alive ? this.rng.rollDice(p.diceCount) : [],
@@ -384,6 +414,8 @@ export class LiarsDiceGame {
       draft.roundNumber = (draft.roundNumber ?? 1) + 1;
       draft.turnInRound = 0;
       draft.currentPlayer = nextPlayer;
+      draft.lastAction = message;
+      draft.lastReveal = reveal;
     });
   }
 

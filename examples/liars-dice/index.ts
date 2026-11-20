@@ -22,13 +22,29 @@
 
 export {
   LiarsDiceGame,
-  LiarsDiceConfig,
-  LiarsDiceGameState,
-  Bid,
-  PlayerState,
+  type LiarsDiceConfig,
+  type LiarsDiceGameState,
+  type Bid,
+  type PlayerState,
+  type LiarsDiceRoundReveal,
   getActionSpaceSize,
   encodeBid,
   decodeBid,
 } from "./LiarsDiceGame.js";
 
-export { LiarsDiceAEC, LiarsDiceAECConfig } from "./LiarsDiceAEC.js";
+export { LiarsDiceAEC, type LiarsDiceAECConfig } from "./LiarsDiceAEC.js";
+export {
+  LIARS_DICE_ACTIONS,
+  LIARS_DICE_RULES,
+  buildPlayerView,
+  createLiarsDiceBot,
+  formatBidAction,
+  parseLiarsDiceAction,
+  type LiarsDiceAction,
+  type LiarsDiceBidAction,
+  type LiarsDiceBidFace,
+  type LiarsDiceBot,
+  type LiarsDiceBotStyle,
+  type LiarsDicePlayerView,
+  type ParsedLiarsDiceAction,
+} from "./LiarsDiceBot.js";

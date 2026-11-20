@@ -147,6 +147,7 @@
     "test:pd": "node --loader ./test/ts-esm-loader.js examples/prisoners-dilemma/testPD.js",
     "test:coup": "node --loader ./test/ts-esm-loader.js test/testCoupBot.ts",
     "test:poker": "node --loader ./test/ts-esm-loader.js test/testPokerBot.ts",
+    "test:liars-dice": "node --loader ./test/ts-esm-loader.js test/testLiarsDiceBot.ts",
     "test:rooms": "node --loader ./test/ts-esm-loader.js test/testRoomMultiplexing.ts",
     "test:safety": "node --loader ./test/ts-esm-loader.js test/testDispatchOutcomes.ts && node --loader ./test/ts-esm-loader.js test/testAuthoritativeProjection.ts",
     "test:sync:hardening": "node --loader ./test/ts-esm-loader.js test/testSyncHardening.ts",
