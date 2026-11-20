@@ -33,7 +33,7 @@
  *   10. Showdown (if needed)
  */
 
-import { Card, evaluateHand, compareHands, tokenToCard, formatCards } from "./HandEvaluator.js";
+import { Card, evaluateHand, compareHands, formatCards } from "./HandEvaluator.js";
 import { shuffleArray } from "../../core/random.js";
 
 export type PokerPhase = "preflop" | "flop" | "turn" | "river" | "showdown" | "complete";
@@ -63,6 +63,15 @@ export interface PokerGameState {
   actionsThisRound: number;
   winner: string | null;
   winningHand: string | null;
+}
+
+/** Full snapshot; PokerGameState remains usable for synthetic observations. */
+export interface PokerGameSnapshot extends PokerGameState {
+  handNumber: number;
+  winners: string[];
+  /** Pot awards, not including uncalled-bet refunds. */
+  payouts: Record<string, number>;
+  refunds: Record<string, number>;
 }
 
 export interface PokerConfig {
@@ -132,7 +141,7 @@ function createDeck(seed?: number): Card[] {
  */
 export class PokerGame {
   private deck: Card[] = [];
-  private state: PokerGameState;
+  private state: PokerGameSnapshot;
   private config: Required<PokerConfig>;
 
   constructor(config: PokerConfig = {}) {
@@ -161,7 +170,7 @@ export class PokerGame {
     return this.config.extendedActions ? EXTENDED_ACTION_NAMES : BASIC_ACTION_NAMES;
   }
 
-  private createInitialState(): PokerGameState {
+  private createInitialState(): PokerGameSnapshot {
     const players: PlayerState[] = this.config.playerNames.map((name, i) => ({
       name,
       chips: this.config.startingChips,
@@ -187,7 +196,15 @@ export class PokerGame {
       actionsThisRound: 0,
       winner: null,
       winningHand: null,
+      handNumber: 0,
+      winners: [],
+      payouts: this.emptyPayouts(players),
+      refunds: this.emptyPayouts(players),
     };
+  }
+
+  private emptyPayouts(players: PlayerState[]): Record<string, number> {
+    return Object.fromEntries(players.map(({ name }) => [name, 0]));
   }
 
   /**
@@ -226,6 +243,10 @@ export class PokerGame {
     this.state.actionsThisRound = 0;
     this.state.winner = null;
     this.state.winningHand = null;
+    this.state.handNumber++;
+    this.state.winners = [];
+    this.state.payouts = this.emptyPayouts(this.state.players);
+    this.state.refunds = this.emptyPayouts(this.state.players);
 
     // Post blinds (heads-up: dealer posts SB, other posts BB)
     const sbIndex = this.state.dealerIndex;
@@ -233,7 +254,7 @@ export class PokerGame {
 
     this.postBlind(sbIndex, this.config.smallBlind);
     this.postBlind(bbIndex, this.config.bigBlind);
-    this.state.currentBet = this.config.bigBlind;
+    this.state.currentBet = Math.max(...this.state.players.map(player => player.currentBet));
 
     // Deal hole cards
     for (let i = 0; i < 2; i++) {
@@ -244,6 +265,9 @@ export class PokerGame {
 
     // In heads-up, dealer (SB) acts first preflop
     this.state.currentPlayerIndex = sbIndex;
+    if (this.state.players.some(player => player.allIn)) {
+      this.advanceToNextPlayer();
+    }
   }
 
   /**
@@ -264,7 +288,7 @@ export class PokerGame {
   /**
    * Get the current game state
    */
-  getState(): PokerGameState {
+  getState(): PokerGameSnapshot {
     return { ...this.state };
   }
 
@@ -307,16 +331,19 @@ export class PokerGame {
     }
 
     const toCall = this.state.currentBet - player.currentBet;
+    const opponent = this.state.players[1 - this.state.currentPlayerIndex];
     const canCheck = toCall === 0;
     const canCall = toCall > 0 && player.chips >= toCall;
-    const canAllIn = player.chips > 0;
+    // Against an all-in opponent there's nobody left to respond to a raise.
+    // ALL_IN remains available when it is a full or partial call.
+    const canAllIn = player.chips > 0 && (!opponent.allIn || player.chips <= toCall);
     const minRaiseAmount = this.state.lastRaiseAmount;
 
     /**
      * Check if a raise of given amount is valid
      */
     const canRaise = (raiseAmount: number): boolean => {
-      return player.chips > toCall + raiseAmount && raiseAmount >= minRaiseAmount;
+      return !opponent.allIn && player.chips > toCall + raiseAmount && raiseAmount >= minRaiseAmount;
     };
 
     if (this.config.extendedActions) {
@@ -406,8 +433,10 @@ export class PokerGame {
       }
     }
 
-    this.state.actionsThisRound++;
-    this.advanceToNextPlayer();
+    if (!this.isComplete()) {
+      this.state.actionsThisRound++;
+      this.advanceToNextPlayer();
+    }
   }
 
   private doFold(player: PlayerState): void {
@@ -415,7 +444,7 @@ export class PokerGame {
     // Check if only one player remains
     const activePlayers = this.state.players.filter(p => !p.folded);
     if (activePlayers.length === 1) {
-      this.endHand(activePlayers[0].name, "fold");
+      this.endHand([activePlayers[0].name], "fold");
     }
   }
 
@@ -464,71 +493,55 @@ export class PokerGame {
     player.allIn = true;
 
     if (player.currentBet > this.state.currentBet) {
-      this.state.lastRaiseAmount = player.currentBet - this.state.currentBet;
+      const raise = player.currentBet - this.state.currentBet;
+      if (raise >= this.state.lastRaiseAmount) this.state.lastRaiseAmount = raise;
       this.state.currentBet = player.currentBet;
     }
   }
 
   private advanceToNextPlayer(): void {
-    const activePlayers = this.state.players.filter(p => !p.folded && !p.allIn);
+    if (this.state.phase === "complete") return;
 
-    // Check if betting is complete
-    if (this.isBettingComplete()) {
-      this.advancePhase();
+    if (this.state.players.some(player => player.allIn)) {
+      // If the other player still owes chips, let them respond. Otherwise
+      // no further betting is possible, including after a short blind.
+      const responder = this.state.players.findIndex(player =>
+        !player.folded && !player.allIn && player.currentBet < this.state.currentBet
+      );
+      if (responder >= 0) {
+        this.state.currentPlayerIndex = responder;
+      } else {
+        while (this.state.communityCards.length < 5) {
+          this.state.communityCards.push(this.deck.pop()!);
+        }
+        this.state.phase = "showdown";
+        this.resolveShowdown();
+      }
       return;
     }
 
-    // Find next active player
-    let nextIndex = (this.state.currentPlayerIndex + 1) % this.state.players.length;
-    let attempts = 0;
-    while (attempts < this.state.players.length) {
-      const nextPlayer = this.state.players[nextIndex];
-      if (!nextPlayer.folded && !nextPlayer.allIn) {
-        break;
-      }
-      nextIndex = (nextIndex + 1) % this.state.players.length;
-      attempts++;
+    const allMatched = this.state.players.every(player => player.currentBet === this.state.currentBet);
+    // In particular, the big blind must still get an option after a limp.
+    if (allMatched && this.state.actionsThisRound >= 2) {
+      this.advancePhase();
+    } else {
+      this.state.currentPlayerIndex = 1 - this.state.currentPlayerIndex;
     }
-
-    this.state.currentPlayerIndex = nextIndex;
   }
 
-  private isBettingComplete(): boolean {
-    const activePlayers = this.state.players.filter(p => !p.folded && !p.allIn);
-
-    // If only one player left (others folded or all-in), betting is complete
-    if (activePlayers.length <= 1) return true;
-
-    // All active players must have matched the current bet and acted at least once
-    const allMatched = activePlayers.every(p => p.currentBet === this.state.currentBet);
-
-    // Need at least 2 actions per player (in heads-up preflop BB gets option)
-    const minActions = this.state.phase === "preflop" ? 2 : 2;
-
-    return allMatched && this.state.actionsThisRound >= minActions;
-  }
-
-  private advancePhase(): void {
-    // Reset betting for new round
+  private resetStreetBetting(): void {
     for (const player of this.state.players) {
       player.currentBet = 0;
     }
     this.state.currentBet = 0;
     this.state.lastRaiseAmount = this.config.bigBlind;
     this.state.actionsThisRound = 0;
+  }
 
+  private advancePhase(): void {
+    this.resetStreetBetting();
     // Post-flop: non-dealer acts first (in heads-up, that's BB)
-    const nonDealerIndex = (this.state.dealerIndex + 1) % 2;
-    this.state.currentPlayerIndex = nonDealerIndex;
-
-    // Find first active player
-    let idx = this.state.currentPlayerIndex;
-    for (let i = 0; i < this.state.players.length; i++) {
-      const player = this.state.players[idx];
-      if (!player.folded && !player.allIn) break;
-      idx = (idx + 1) % this.state.players.length;
-    }
-    this.state.currentPlayerIndex = idx;
+    this.state.currentPlayerIndex = 1 - this.state.dealerIndex;
 
     switch (this.state.phase) {
       case "preflop":
@@ -556,56 +569,65 @@ export class PokerGame {
         this.resolveShowdown();
         break;
     }
-
-    // Check if we should skip to showdown (all but one player all-in or folded)
-    const canAct = this.state.players.filter(p => !p.folded && !p.allIn);
-    if (canAct.length <= 1 && this.state.phase !== "showdown" && this.state.phase !== "complete") {
-      // Run out remaining cards
-      while (this.state.communityCards.length < 5) {
-        this.state.communityCards.push(this.deck.pop()!);
-      }
-      this.state.phase = "showdown";
-      this.resolveShowdown();
-    }
   }
 
   private resolveShowdown(): void {
     const activePlayers = this.state.players.filter(p => !p.folded);
 
     if (activePlayers.length === 1) {
-      this.endHand(activePlayers[0].name, "last player");
+      this.endHand([activePlayers[0].name], "last player");
       return;
     }
 
-    // Evaluate hands
-    let bestPlayer: PlayerState | null = null;
+    const winners: string[] = [];
     let bestHand: ReturnType<typeof evaluateHand> | null = null;
 
     for (const player of activePlayers) {
       const allCards = [...player.holeCards, ...this.state.communityCards];
       const hand = evaluateHand(allCards);
-
-      if (!bestHand || compareHands(hand, bestHand) > 0) {
+      const comparison = bestHand ? compareHands(hand, bestHand) : 1;
+      if (comparison > 0) {
         bestHand = hand;
-        bestPlayer = player;
+        winners.length = 0;
       }
+      if (comparison >= 0) winners.push(player.name);
     }
 
-    if (bestPlayer && bestHand) {
-      this.endHand(bestPlayer.name, bestHand.name);
+    if (bestHand) {
+      this.endHand(winners, bestHand.name);
     }
   }
 
-  private endHand(winnerName: string, reason: string): void {
-    this.state.winner = winnerName;
-    this.state.winningHand = reason;
-    this.state.phase = "complete";
-
-    // Award pot to winner
-    const winner = this.state.players.find(p => p.name === winnerName);
-    if (winner) {
-      winner.chips += this.state.pot;
+  private endHand(winners: string[], reason: string): void {
+    const [first, second] = this.state.players;
+    const difference = first.totalBetThisRound - second.totalBetThisRound;
+    if (difference !== 0) {
+      // Heads-up only: the excess over the other player's contribution is
+      // uncalled, whether the other player folded or called short.
+      const unmatched = difference > 0 ? first : second;
+      const refund = Math.abs(difference);
+      unmatched.chips += refund;
+      unmatched.totalBetThisRound -= refund;
+      this.state.pot -= refund;
+      this.state.refunds = { ...this.state.refunds, [unmatched.name]: refund };
     }
+
+    this.state.winner = winners.length === 1 ? winners[0] : null;
+    this.state.winners = winners;
+    this.state.winningHand = reason;
+
+    const share = winners.length === 1 ? this.state.pot : Math.floor(this.state.pot / winners.length);
+    const oddChips = this.state.pot - share * winners.length;
+    const bigBlind = this.state.players[1 - this.state.dealerIndex].name;
+    const payouts = this.emptyPayouts(this.state.players);
+    for (const name of winners) {
+      const amount = share + (name === bigBlind ? oddChips : 0);
+      this.getPlayer(name)!.chips += amount;
+      payouts[name] = amount;
+    }
+    this.state.payouts = payouts;
+    this.resetStreetBetting();
+    this.state.phase = "complete";
   }
 
   /**
@@ -692,6 +714,8 @@ export class PokerGame {
 
     if (this.state.winner) {
       console.log(`\nWinner: ${this.state.winner} (${this.state.winningHand})`);
+    } else if (this.state.winners.length > 1) {
+      console.log(`\nSplit pot: ${this.state.winners.join(", ")} (${this.state.winningHand})`);
     }
 
     console.log("=====================\n");

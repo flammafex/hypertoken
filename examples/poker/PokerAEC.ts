@@ -181,8 +181,9 @@ export class PokerAEC extends AECEnvironment {
       this._truncations[agent] = false;
       this._infos[agent] = {};
 
-      const player = this.game.getPlayer(agent);
-      this._lastChips[agent] = (player?.chips ?? this.config.startingChips) + (player?.totalBetThisRound ?? 0);
+      // Fresh stacks are the baseline, even if the blinds have already
+      // forced a showdown and the pot was paid during reset.
+      this._lastChips[agent] = this.config.startingChips;
       this._lastActions[agent] = -1;
       this._shapedRewards[agent] = {
         baseReward: 0,
@@ -196,12 +197,12 @@ export class PokerAEC extends AECEnvironment {
       this._rewardShaper.reset();
     }
 
-    // Store initial state for reward shaping
-    this._prevState = this.game.getState();
-
-    // Set current agent from game state
     const gameState = this.game.getState();
+    this._prevState = gameState;
     this._currentAgent = gameState.players[gameState.currentPlayerIndex].name;
+    if (gameState.phase === "complete") {
+      this.finishHand(gameState, null);
+    }
   }
 
   observe(agent: string): Observation {
@@ -229,8 +230,9 @@ export class PokerAEC extends AECEnvironment {
   }
 
   async step(action: ActionID): Promise<void> {
-    this.clearStepRewards();
     const currentAgent = this._currentAgent;
+    if (this._terminations[currentAgent]) return;
+    this.clearStepRewards();
     const actionNum = action as number;
     if (!this.actionMask(currentAgent)[actionNum]) return;
 
@@ -248,44 +250,7 @@ export class PokerAEC extends AECEnvironment {
 
     // Check if hand is complete
     if (gameState.phase === "complete") {
-      // Calculate rewards based on chip changes
-      for (const agent of this._possibleAgents) {
-        const player = this.game.getPlayer(agent);
-        if (player) {
-          const chipChange = player.chips - this._lastChips[agent];
-          let finalReward = chipChange;
-
-          // Apply reward shaping if enabled
-          if (this._rewardShaper && prevState) {
-            const context: RewardContext = {
-              prevState,
-              currState: gameState,
-              action: this._lastActions[agent],
-              playerName: agent,
-              folded: player.folded,
-            };
-
-            const shaped = this._rewardShaper.computeReward(context, chipChange);
-            finalReward = shaped.shapedReward;
-            this._shapedRewards[agent] = shaped;
-          }
-
-          this.addReward(agent, finalReward);
-          this._lastChips[agent] = player.chips;
-
-          // Set termination
-          this._terminations[agent] = true;
-
-          // Add info
-          this._infos[agent] = {
-            chips: player.chips,
-            winner: gameState.winner === agent,
-            winningHand: gameState.winningHand,
-            folded: player.folded,
-            shapedReward: this._shapedRewards[agent],
-          };
-        }
-      }
+      this.finishHand(gameState, prevState);
     } else {
       // Update current agent
       this._currentAgent = gameState.players[gameState.currentPlayerIndex].name;
@@ -321,6 +286,37 @@ export class PokerAEC extends AECEnvironment {
 
     // Update previous state for next step
     this._prevState = gameState;
+  }
+
+  private finishHand(gameState: PokerGameState, prevState: PokerGameState | null): void {
+    for (const player of gameState.players) {
+      const agent = player.name;
+      const chipChange = player.chips - this._lastChips[agent];
+      let finalReward = chipChange;
+      if (this._rewardShaper) {
+        // Auto-showdown has no action to shape; still report the base reward.
+        const shaped = prevState ? this._rewardShaper.computeReward({
+          prevState,
+          currState: gameState,
+          action: this._lastActions[agent],
+          playerName: agent,
+          folded: player.folded,
+        }, chipChange) : { ...this._shapedRewards[agent], baseReward: chipChange, shapedReward: chipChange };
+        finalReward = shaped.shapedReward;
+        this._shapedRewards[agent] = shaped;
+      }
+
+      this.addReward(agent, finalReward);
+      this._lastChips[agent] = player.chips;
+      this._terminations[agent] = true;
+      this._infos[agent] = {
+        chips: player.chips,
+        winner: gameState.winner === agent,
+        winningHand: gameState.winningHand,
+        folded: player.folded,
+        shapedReward: this._shapedRewards[agent],
+      };
+    }
   }
 
   // === Rendering ===

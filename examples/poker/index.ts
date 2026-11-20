@@ -22,6 +22,12 @@
 
 export { Card, HandRank, tokenToCard, getRankValue, evaluateHand, compareHands, getHandName, formatCard, formatCards } from "./HandEvaluator.js";
 export { PokerGame, PokerGameState, PlayerState, PokerPhase, PokerConfig, BASIC_ACTIONS, EXTENDED_ACTIONS, BASIC_ACTION_NAMES, EXTENDED_ACTION_NAMES } from "./PokerGame.js";
+export type { PokerGameSnapshot } from "./PokerGame.js";
+export { buildPlayerView, createPokerBot, POKER_ACTIONS } from "./PokerBot.js";
+export type {
+  PokerActionDescription, PokerActionKind, PokerActionMode, PokerActionOption,
+  PokerBot, PokerBotStyle, PokerPlayerView, PokerSeatView,
+} from "./PokerBot.js";
 export { PokerAEC, PokerAECConfig, ACTION_FOLD, ACTION_CHECK, ACTION_CALL, ACTION_RAISE_HALF, ACTION_RAISE_POT, ACTION_ALL_IN } from "./PokerAEC.js";
 export { extractFeatures, getFeatureNames, RichObservation } from "./HandFeatures.js";
 export {
