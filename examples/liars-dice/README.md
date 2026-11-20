@@ -106,13 +106,30 @@ The Python bridge starts with `npm run bridge -- --env liars-dice --players 3 --
 - **Multi-agent environments:** Turn-based with elimination
 - **AEC pattern:** Standard interface for RL agents
 
+## Web UI
+
+Play one human against 1–5 computer opponents in the browser:
+
+```bash
+node examples/liars-dice/web/build.js   # writes liars-dice.bundle.min.js + automerge.wasm (gitignored)
+python3 -m http.server 8080 -d examples/liars-dice/web
+```
+
+Serve `.wasm` as `application/wasm`. Only `examples/liars-dice/web/` needs to be deployed once built.
+
+## Computer opponent and player view
+
+`LiarsDiceBot.ts` provides `buildPlayerView(game, seat)`, a plain-JSON view with the player's own dice, everyone's dice counts, the current bid and `lastReveal` (the challenged roll, kept until the next challenge), and `createLiarsDiceBot({ style, seed })` (`cautious`, `balanced` or `bold`), a probability-based bot that uses only that view. Use `buildPlayerView` rather than the raw `getObservation()`, whose `currentBid` is a live Automerge object. Run `npm run test:liars-dice` for reveal regressions, privacy checks and seeded bot games.
+
 ## Files
 
 ```
 liars-dice/
 ├── LiarsDiceGame.ts   # Core game logic
+├── LiarsDiceBot.ts    # Player view + computer opponent
 ├── LiarsDiceAEC.ts    # RL environment wrapper
-└── index.ts           # Exports
+├── index.ts           # Exports
+└── web/               # Browser UI (PWA)
 ```
 
 ## Strategy Tips

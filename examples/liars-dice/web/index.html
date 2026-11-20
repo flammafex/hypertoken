@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#121433">
+  <meta name="color-scheme" content="dark">
+  <meta name="description" content="Liar's Dice: hide your dice under a cup, bid on what's under everyone's, and call liar when a bid can't be true. You against up to five computer players.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Liar's Dice">
+  <title>Liar's Dice</title>
+  <link rel="preload" href="fonts/dela-gothic-one-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/bricolage-grotesque-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css?v=20261120">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/favicon.ico" sizes="any">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+</head>
+<body>
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <!-- A clay cup, mouth down, with a painted band. -->
+    <symbol id="cup" viewBox="0 0 100 92">
+      <path class="cup-body" d="M18 4h64q4 0 4.6 4l9 76q.5 5-4.6 5H9q-5 0-4.6-5l9-76Q14 4 18 4z"/>
+      <path class="cup-band" d="M10.6 56h78.8l1.7 14H8.9z"/>
+      <path class="cup-zig" d="M11 63l6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5 6 5 6-5" fill="none"/>
+      <path class="cup-lip" d="M5 82h90l.6 4.4q.4 2.6-2.6 2.6H7q-3 0-2.6-2.6z"/>
+      <path class="cup-shine" d="M26 12h7l-6 40h-6z"/>
+    </symbol>
+    <!-- Seat motifs, after woven-cloth patterns. -->
+    <symbol id="m-zigzag" viewBox="0 0 24 24"><path d="M2 9l5-5 5 5 5-5 5 5M2 20l5-5 5 5 5-5 5 5"/></symbol>
+    <symbol id="m-step" viewBox="0 0 24 24"><path d="M3 21V15h6V9h6V3h6M3 21h18"/></symbol>
+    <symbol id="m-diamond" viewBox="0 0 24 24"><path d="M12 2l9 10-9 10-9-10z"/><path d="M12 8l3.5 4-3.5 4-3.5-4z"/></symbol>
+    <symbol id="m-cross" viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z"/></symbol>
+    <symbol id="m-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 1.5v4M12 18.5v4M1.5 12h4M18.5 12h4M4.6 4.6l2.8 2.8M16.6 16.6l2.8 2.8M4.6 19.4l2.8-2.8M16.6 7.4l2.8-2.8"/></symbol>
+  </svg>
+
+  <div id="app" class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="wordmark" aria-hidden="true">Liar<i class="tick"></i>s <b>Dice</b></span>
+        <h1 class="sr-only">Liar's Dice</h1>
+        <p id="meta" class="meta" hidden></p>
+      </div>
+      <div class="tools">
+        <button id="rules-btn" class="tool" type="button" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h10l4 4v12H5z"/><path d="M9 11h6M9 15h6"/></svg>
+          <span>Rules</span>
+        </button>
+        <button id="history-btn" class="tool history-btn" type="button" aria-controls="history" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h13"/></svg>
+          <span>Bids</span>
+        </button>
+        <button id="menu-btn" class="tool" type="button" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          <span>Menu</span>
+        </button>
+      </div>
+    </header>
+
+    <main class="room">
+      <section class="table-wrap" aria-label="Table">
+        <div id="table" class="table">
+          <ul id="rivals" class="rivals" aria-label="Opponents"></ul>
+
+          <section id="plaque" class="plaque" aria-label="Current bid">
+            <p id="plaque-kicker" class="plaque-kicker">No bid yet</p>
+            <div id="plaque-main" class="plaque-main"></div>
+            <p id="plaque-words" class="plaque-words"></p>
+            <p id="stamp" class="stamp" aria-hidden="true"></p>
+          </section>
+
+          <section id="me" class="me" aria-labelledby="me-name">
+            <div class="me-plate">
+              <span class="avatar avatar-me" aria-hidden="true">You</span>
+              <div class="me-text">
+                <h2 id="me-name" class="seat-name">You</h2>
+                <p id="me-sub" class="seat-sub"></p>
+              </div>
+              <p id="me-say" class="say say-me" aria-hidden="true"></p>
+            </div>
+            <div class="tray-wrap">
+              <div id="me-cup" class="me-cup" aria-hidden="true"><svg><use href="#cup"/></svg></div>
+              <div id="me-dice" class="tray" role="group" aria-label="Your dice"></div>
+            </div>
+          </section>
+        </div>
+      </section>
+
+      <aside id="history" class="history" aria-labelledby="history-title">
+        <div class="history-head">
+          <h2 id="history-title" tabindex="-1">Bids</h2>
+          <button id="history-close" class="tool history-close" type="button">Close</button>
+        </div>
+        <ol id="history-list" class="history-list"></ol>
+        <p id="history-empty" class="history-empty">Every bid this round shows up here, then how each call turned out.</p>
+      </aside>
+    </main>
+
+    <footer class="bar" aria-label="Your move">
+      <p id="status" class="status" role="status" aria-live="polite" aria-atomic="true"></p>
+      <div id="actions" class="actions"></div>
+    </footer>
+  </div>
+
+  <!-- Setup -->
+  <dialog id="setup" class="dialog dialog-setup" aria-labelledby="setup-title">
+    <form id="setup-form" method="dialog" class="setup">
+      <div class="setup-hero" aria-hidden="true">
+        <div class="hero-cup"><svg><use href="#cup"/></svg></div>
+        <div id="hero-dice" class="hero-dice"></div>
+      </div>
+      <div class="setup-body">
+        <p class="kicker">A bluffing game with dice</p>
+        <h2 id="setup-title" class="setup-title">Liar<i class="tick"></i>s <b>Dice</b></h2>
+        <p class="lede">Everyone rolls under a cup. Bid on how many of a number are on the whole table, or call the last bid a lie. Ones are wild.</p>
+
+        <fieldset class="field">
+          <legend>Opponents</legend>
+          <div id="count-row" class="pills">
+            <label class="pill"><input type="radio" name="count" value="1"><span>1</span></label>
+            <label class="pill"><input type="radio" name="count" value="2"><span>2</span></label>
+            <label class="pill"><input type="radio" name="count" value="3"><span>3</span></label>
+            <label class="pill"><input type="radio" name="count" value="4"><span>4</span></label>
+            <label class="pill"><input type="radio" name="count" value="5"><span>5</span></label>
+          </div>
+        </fieldset>
+
+        <fieldset class="field">
+          <legend>Dice each</legend>
+          <div class="pills">
+            <label class="pill"><input type="radio" name="dice" value="3"><span>3</span></label>
+            <label class="pill"><input type="radio" name="dice" value="4"><span>4</span></label>
+            <label class="pill"><input type="radio" name="dice" value="5"><span>5</span></label>
+            <label class="pill"><input type="radio" name="dice" value="6"><span>6</span></label>
+          </div>
+          <p id="setup-hint" class="hint"></p>
+        </fieldset>
+
+        <fieldset class="field">
+          <legend>Who's playing</legend>
+          <ul id="rival-list" class="rival-list"></ul>
+        </fieldset>
+
+        <p id="setup-error" class="setup-error" role="alert" hidden></p>
+        <div class="setup-actions">
+          <button id="setup-go" class="btn btn-primary" type="submit" value="go">Take a seat</button>
+          <button id="setup-cancel" class="btn btn-ghost" type="button" hidden>Back to the table</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Menu -->
+  <dialog id="menu" class="dialog dialog-small" aria-labelledby="menu-title">
+    <div class="dialog-head">
+      <h2 id="menu-title">Menu</h2>
+      <button class="tool" type="button" data-close>Close</button>
+    </div>
+    <div class="menu-body">
+      <button id="menu-new" class="btn btn-primary" type="button">New game…</button>
+      <button id="menu-rules" class="btn btn-ghost" type="button">How to play</button>
+      <label class="toggle"><input type="checkbox" id="opt-fast"><span>Faster computer turns</span></label>
+      <div class="keys">
+        <h3>Keyboard</h3>
+        <dl>
+          <div><dt><kbd>2</kbd>–<kbd>6</kbd></dt><dd>Pick the number</dd></div>
+          <div><dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>More or fewer dice</dd></div>
+          <div><dt><kbd>B</kbd></dt><dd>Place your bid</dd></div>
+          <div><dt><kbd>L</kbd></dt><dd>Call liar</dd></div>
+          <div><dt><kbd>N</kbd></dt><dd>Next round, play again</dd></div>
+          <div><dt><kbd>H</kbd></dt><dd>Bid history</dd></div>
+        </dl>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Rules -->
+  <dialog id="rules" class="dialog dialog-small" aria-labelledby="rules-title">
+    <div class="dialog-head">
+      <h2 id="rules-title">How to play</h2>
+      <button class="tool" type="button" data-close>Close</button>
+    </div>
+    <ol class="rules-list">
+      <li><b>Roll.</b> Everyone shakes their dice under a cup. You can see yours; nobody else can.</li>
+      <li><b>Bid.</b> Say how many dice of one number you think are on the <i>whole table</i>, like “four 5s”. Bids are on 2s to 6s.</li>
+      <li><b>Ones are wild.</b> Every 1 counts as whatever number was bid.</li>
+      <li><b>Raise or call.</b> On your turn, bid more dice, or the same number of dice on a higher number (four 5s → four 6s or five 2s). Or call the last bid a lie.</li>
+      <li><b>Lift the cups.</b> After a call, everyone shows their dice. If there are at least as many as bid, the caller loses a die. If there are fewer, the bidder does.</li>
+      <li><b>Next round.</b> Whoever lost a die starts the next round. Lose your last die and you're out. The last player with dice wins.</li>
+    </ol>
+    <p class="dialog-note">Rough guide: each die you can't see has a one-in-three chance of matching (the number or a wild).</p>
+  </dialog>
+
+  <!-- Out (you lost your last die) -->
+  <dialog id="out" class="dialog dialog-over" aria-labelledby="out-title">
+    <p class="kicker">Out of dice</p>
+    <h2 id="out-title" class="over-title">You're out</h2>
+    <p id="out-lede" class="lede"></p>
+    <div class="setup-actions">
+      <button id="out-watch" class="btn btn-primary" type="button">Watch the rest</button>
+      <button id="out-again" class="btn btn-ghost" type="button">Play again</button>
+      <button id="out-setup" class="btn btn-ghost" type="button">Change setup</button>
+    </div>
+  </dialog>
+
+  <!-- Game over -->
+  <dialog id="over" class="dialog dialog-over" aria-labelledby="over-title">
+    <p id="over-kicker" class="kicker">Game over</p>
+    <h2 id="over-title" class="over-title">You win</h2>
+    <p id="over-lede" class="lede"></p>
+    <ol id="over-standings" class="standings"></ol>
+    <dl id="over-stats" class="over-stats"></dl>
+    <div class="setup-actions">
+      <button id="over-again" class="btn btn-primary" type="button">Play again</button>
+      <button id="over-setup" class="btn btn-ghost" type="button">Change setup</button>
+    </div>
+  </dialog>
+
+  <script type="module" src="liars-dice-web.js?v=20261120"></script>
+</body>
+</html>
