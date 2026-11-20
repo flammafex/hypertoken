@@ -55,6 +55,7 @@ npm run test:cuttle:privacy    # Cuttle authoritative room privacy tests
 npm run test:rl                # RL interface tests
 npm run test:rl:bridge         # WebSocket environment bridge tests
 npm run test:pd                # Prisoner's Dilemma tests
+npm run test:coup              # Coup engine regressions + seeded bot games
 
 # Single test file (custom ESM loader resolves .js → .ts):
 node --loader ./test/ts-esm-loader.js test/testCore.js

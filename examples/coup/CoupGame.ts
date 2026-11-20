@@ -499,8 +499,7 @@ export class CoupGame {
       case "coup":
         await this.updateState(draft => {
           draft.players[player].coins -= COUP_COST;
-          draft.mustLoseInfluence = target!;
-          draft.phase = "lose_influence";
+          this.finishWithInfluenceLoss(draft, target!);
         });
         return `Player ${player} coups player ${target}`;
 
@@ -666,7 +665,7 @@ export class CoupGame {
         return "Tax successful (+3 coins)";
 
       case "assassinate":
-        await this.mergeState({ mustLoseInfluence: pending.target!, phase: "lose_influence" });
+        await this.updateState(draft => this.finishWithInfluenceLoss(draft, pending.target!));
         return `Assassination proceeds - player ${pending.target} must lose influence`;
 
       case "steal": {
@@ -697,6 +696,14 @@ export class CoupGame {
     }
   }
 
+  private finishWithInfluenceLoss(draft: CoupGameState, target: number): void {
+    // A resolved attack is already spent. Only influence lost in a challenge can leave an action to resume.
+    draft.pendingAction = null;
+    draft.pendingBlock = null;
+    draft.mustLoseInfluence = target;
+    draft.phase = "lose_influence";
+  }
+
   private async handleLoseInfluence(player: number, cardIndex: number): Promise<string> {
     const card = this.state.players[player].cards[cardIndex];
     const remainingHidden = this.state.players[player].cards.filter((c, i) => !c.revealed && i !== cardIndex).length;
@@ -718,7 +725,7 @@ export class CoupGame {
     // Sync influence resource
     await this.engine.dispatch("agent:takeResource", { name: `player-${player}`, resource: "influence", amount: 1 });
 
-    // A proven action continues unless the recipient was just eliminated.
+    // Resume an action that was waiting on a challenge, unless its target was just eliminated.
     const { pendingAction, pendingBlock, players } = this.state;
     if (pendingAction && players.filter(p => p.alive).length > 1 &&
         (pendingAction.target === undefined || players[pendingAction.target].alive)) {

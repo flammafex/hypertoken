@@ -145,6 +145,7 @@
     "test:rl": "node --loader ./test/ts-esm-loader.js test/testRLInterfaces.ts",
     "test:rl:bridge": "node --loader ./test/ts-esm-loader.js test/testRLBridge.ts",
     "test:pd": "node --loader ./test/ts-esm-loader.js examples/prisoners-dilemma/testPD.js",
+    "test:coup": "node --loader ./test/ts-esm-loader.js test/testCoupBot.ts",
     "test:rooms": "node --loader ./test/ts-esm-loader.js test/testRoomMultiplexing.ts",
     "test:safety": "node --loader ./test/ts-esm-loader.js test/testDispatchOutcomes.ts && node --loader ./test/ts-esm-loader.js test/testAuthoritativeProjection.ts",
     "test:sync:hardening": "node --loader ./test/ts-esm-loader.js test/testSyncHardening.ts",
