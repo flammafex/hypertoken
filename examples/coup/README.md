@@ -133,13 +133,30 @@ env.close();
 - **Social deduction:** Reading opponent behavior
 - **AEC pattern:** Standard interface for RL agents
 
+## Web UI
+
+Play one human against 1–5 computer opponents in the browser:
+
+```bash
+node examples/coup/web/build.js        # writes coup.bundle.min.js + automerge.wasm (gitignored)
+python3 -m http.server 8080 -d examples/coup/web
+```
+
+Serve `.wasm` as `application/wasm`. Only `examples/coup/web/` needs to be deployed once built.
+
+## Computer opponent
+
+`createCoupBot({ style, seed })` in `CoupBot.ts` returns a heuristic bot (`cautious`, `balanced` or `bold`). Its `chooseAction(observation, validActions, publicLog, botIndex)` must be given a JSON copy of `getObservation(botIndex)` and a public log of `{ player, action }` entries that omits private `keep:*` and `lose:*` choices. Run `npm run test:coup` for engine regressions and seeded bot games.
+
 ## Files
 
 ```
 coup/
 ├── CoupGame.ts   # Core game logic
+├── CoupBot.ts    # Heuristic computer opponent
 ├── CoupAEC.ts    # RL environment wrapper
-└── index.ts      # Exports
+├── index.ts      # Exports
+└── web/          # Browser UI (PWA)
 ```
 
 ## Strategy Tips

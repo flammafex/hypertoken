@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#1b1916">
+  <meta name="color-scheme" content="light">
+  <meta name="description" content="Coup: a game of bluffing and influence. Claim any role, call out liars, and be the last one standing against the computer.">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Coup">
+  <title>Coup</title>
+  <link rel="preload" href="fonts/unbounded-800.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/schibsted-grotesk-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="styles.css?v=20261119">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="icons/favicon.ico" sizes="any">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+</head>
+<body>
+  <div id="app" class="app">
+    <header class="topbar">
+      <div class="brand">
+        <span class="wordmark" aria-hidden="true">Coup</span>
+        <h1 class="sr-only">Coup</h1>
+        <span id="turn-chip" class="chip" hidden>Turn <b id="turn-num">1</b></span>
+      </div>
+      <div class="topbar-tools">
+        <button id="log-toggle" class="tool-btn log-toggle" type="button" aria-controls="dispatches" aria-expanded="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M9 10h7M9 14h7M9 18h4"/></svg>
+          <span>Log</span>
+        </button>
+        <button id="menu-btn" class="tool-btn" type="button" aria-haspopup="dialog">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+          <span>Menu</span>
+        </button>
+      </div>
+    </header>
+
+    <main id="table" class="table" aria-label="Game table">
+      <section class="seats-wrap" aria-labelledby="seats-title">
+        <h2 id="seats-title" class="sr-only">Opponents</h2>
+        <ol id="seats" class="seats"></ol>
+      </section>
+
+      <section id="stage" class="stage" aria-labelledby="stage-kicker">
+        <div id="stage-card" class="stage-card">
+          <p id="stage-kicker" class="stage-kicker">Coup</p>
+          <div id="stage-body" class="stage-body"></div>
+        </div>
+        <div id="court" class="court" role="group" aria-labelledby="court-title">
+          <h2 id="court-title" class="court-title">Known cards <span class="court-hint">3 of each</span></h2>
+          <ul id="court-list" class="court-list"></ul>
+        </div>
+      </section>
+
+      <section id="me" class="me" aria-labelledby="me-name">
+        <div class="me-head">
+          <span id="me-badge" class="badge badge-you" aria-hidden="true"></span>
+          <h2 id="me-name" class="me-name">You</h2>
+          <span id="me-turn" class="turn-pill" hidden>Your move</span>
+        </div>
+        <div class="me-body">
+          <div id="me-cards" class="me-cards" role="group" aria-label="Your cards"></div>
+          <div class="me-purse">
+            <p class="purse" aria-live="off"><span class="coin coin-lg" aria-hidden="true"></span><b id="me-coins">2</b><span class="purse-label">coins</span></p>
+            <p id="me-claims" class="me-claims"></p>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <aside id="dispatches" class="dispatches" aria-labelledby="dispatches-title">
+      <div class="dispatches-head">
+        <h2 id="dispatches-title" tabindex="-1">Dispatches</h2>
+        <button id="dispatches-close" class="tool-btn dispatches-close" type="button">Close</button>
+      </div>
+      <ol id="dispatch-list" class="dispatch-list" aria-label="Moves so far"></ol>
+    </aside>
+
+    <footer id="actionbar" class="actionbar">
+      <div id="status" class="status" role="status" aria-live="polite" aria-atomic="true">
+        <p id="status-event" class="status-event"></p>
+        <p id="status-prompt" class="status-prompt">Set up a game to start.</p>
+      </div>
+      <div id="actions" class="actions" role="group" aria-label="Moves"></div>
+    </footer>
+  </div>
+
+  <!-- Setup -->
+  <dialog id="setup-dialog" class="screen setup" aria-labelledby="setup-title" aria-describedby="setup-tagline" data-sticky>
+    <div class="setup-inner">
+      <div class="poster" aria-hidden="true">
+        <span class="poster-sun"></span>
+        <span class="poster-wedge"></span>
+        <div class="poster-fan" id="poster-fan"></div>
+      </div>
+      <h2 id="setup-title" class="setup-title">Coup</h2>
+      <p id="setup-tagline" class="setup-tagline">Claim any role you like. If nobody calls your bluff, it's true. Knock out everyone else's influence to win.</p>
+
+      <form id="setup-form" class="setup-form" novalidate>
+        <fieldset class="count">
+          <legend>Opponents</legend>
+          <div class="count-row" id="count-row"></div>
+        </fieldset>
+        <fieldset class="rivals">
+          <legend>Who you're up against</legend>
+          <ul id="rival-list" class="rival-list"></ul>
+        </fieldset>
+        <p id="setup-error" class="error-text" hidden></p>
+        <div class="setup-actions">
+          <button id="start-game" class="btn btn-primary btn-lg" type="submit">Take your seat</button>
+          <button id="setup-rules" class="btn-link" type="button">How to play</button>
+        </div>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Exchange -->
+  <dialog id="exchange-dialog" class="sheet" aria-labelledby="exchange-title" aria-describedby="exchange-sub" data-sticky>
+    <h2 id="exchange-title" class="sheet-title">Pick 2 cards to keep</h2>
+    <p id="exchange-sub" class="sheet-sub">The rest go back into the deck. Nobody else sees what you choose.</p>
+    <div id="exchange-cards" class="exchange-cards" role="group" aria-labelledby="exchange-title"></div>
+    <div class="sheet-actions">
+      <button id="exchange-confirm" class="btn btn-primary" type="button" disabled>Keep these</button>
+    </div>
+  </dialog>
+
+  <!-- Rules -->
+  <dialog id="rules-dialog" class="sheet sheet-wide" aria-labelledby="rules-title">
+    <h2 id="rules-title" class="sheet-title">How to play</h2>
+    <div id="rules-text" class="rules-text" tabindex="0"></div>
+    <div class="sheet-actions">
+      <button id="close-rules" class="btn btn-primary" type="button">Got it</button>
+    </div>
+  </dialog>
+
+  <!-- Menu -->
+  <dialog id="menu-dialog" class="sheet" aria-labelledby="menu-title">
+    <h2 id="menu-title" class="sheet-title">Menu</h2>
+    <p id="menu-info" class="sheet-sub"></p>
+    <div class="menu-actions">
+      <button id="resume-game" class="btn btn-primary btn-block" type="button">Back to the game</button>
+      <button id="menu-rules" class="btn btn-secondary btn-block" type="button">How to play</button>
+      <label class="toggle">
+        <input id="fast-toggle" type="checkbox">
+        <span>Faster computer turns</span>
+      </label>
+      <button id="new-game" class="btn btn-ghost btn-block" type="button">New game</button>
+    </div>
+    <div class="kbd-help">
+      <h3>Keyboard</h3>
+      <dl>
+        <div><dt><kbd>C</kbd></dt><dd>Challenge</dd></div>
+        <div><dt><kbd>P</kbd></dt><dd>Let it go / let it happen</dd></div>
+        <div><dt><kbd>1</kbd>–<kbd>5</kbd></dt><dd>Pick a player when you need a target</dd></div>
+        <div><dt><kbd>L</kbd></dt><dd>Show the log</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>Cancel</dd></div>
+      </dl>
+    </div>
+  </dialog>
+
+  <!-- Game over / knocked out -->
+  <dialog id="over-dialog" class="sheet over" aria-labelledby="over-title" aria-describedby="over-message">
+    <p id="over-kicker" class="over-kicker">Game over</p>
+    <h2 id="over-title" class="over-title">You win</h2>
+    <p id="over-message" class="sheet-sub"></p>
+    <ol id="over-standings" class="standings"></ol>
+    <details class="over-log">
+      <summary>Read the log</summary>
+      <ol id="over-history" class="dispatch-list"></ol>
+    </details>
+    <div class="sheet-actions">
+      <button id="watch-game" class="btn btn-ghost" type="button" hidden>Watch the rest</button>
+      <button id="change-setup" class="btn btn-ghost" type="button">Change setup</button>
+      <button id="play-again" class="btn btn-primary" type="button">Play again</button>
+    </div>
+  </dialog>
+
+  <script type="module" src="coup-web.js?v=20261119"></script>
+</body>
+</html>
