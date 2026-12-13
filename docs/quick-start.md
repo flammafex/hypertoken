@@ -44,6 +44,7 @@ The [Python bridge guide](ai/python-bridge.md) shows how to connect to the defau
 
 1. Model the pieces with [tokens](concepts/tokens.md), the decks or piles with [stacks](concepts/stacks.md), and the board with [spaces](concepts/spaces.md).
 2. Follow the [custom game recipe](examples/custom-game.md) to define setup, moves, and [rules](concepts/rules.md) with `defineGame()`. Create a match and submit decisions with `await match.play(player, move)`.
-3. Add a terminal or browser interface. To let an AI play, add an adapter that exposes an observation and available moves rather than the entire game state.
+3. Define [player observations](examples/custom-game.md#player-observations). Give a human interface or AI adapter a [player session](examples/custom-game.md#player-sessions) with `match.forPlayer(player)` to read that seat's view and submit its moves.
+4. Use [player adapters](examples/custom-game.md#player-adapters) to connect a labelled UI menu, an MCP client, or a policy with numeric inputs to the same match.
 
 Run `npm run test:quick` for the core and engine checks, or `npm run test:unit` to include exporters. If you want to set up multiplayer, start with [deployment modes](architecture/deployment-modes.md) to choose between peer sync and an authoritative server.

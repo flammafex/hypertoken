@@ -1,0 +1,106 @@
+/*
+ * Copyright 2025 The Carpocratian Church of Commonality and Equality, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import type { GameMove } from "./GameDefinition.js";
+import { isPlainObject, snapshot, synchronous } from "./gameData.js";
+
+/** Public turn or result information. Multiple players can act or win; no winners means a draw. */
+export type GameStatus =
+  | { readonly phase: "playing"; readonly activePlayers: readonly string[] }
+  | { readonly phase: "finished"; readonly winners: readonly string[] };
+
+export interface PlayerObservation<View, Moves> {
+  readonly player: string;
+  readonly view: Readonly<View>;
+  readonly status: GameStatus;
+  readonly legalMoves: readonly GameMove<Moves>[];
+}
+
+export interface ObservationDefinition<State, Moves, View extends object> {
+  /** All seats allowed to observe this position, including players waiting to act. */
+  readonly players: (state: Readonly<State>) => readonly string[];
+  readonly status: (state: Readonly<State>) => GameStatus;
+  /** Explicitly select the JSON fields this player may see. */
+  readonly view: (context: { readonly state: Readonly<State>; readonly player: string }) => View;
+  /** Enumerate playable commands using only the information visible to this player. */
+  readonly legalMoves: (
+    context: Omit<PlayerObservation<View, Moves>, "legalMoves">,
+  ) => readonly GameMove<Moves>[];
+}
+
+function playerIds(ids: readonly string[], roster?: ReadonlySet<string>): ReadonlySet<string> {
+  if (!Array.isArray(ids)) throw new TypeError("Expected an array of player IDs.");
+  const checked = new Set<string>();
+  for (const id of ids) {
+    if (typeof id !== "string" || !id.trim() || checked.has(id) || (roster && !roster.has(id))) {
+      throw new TypeError("Invalid player IDs in game observations.");
+    }
+    checked.add(id);
+  }
+  return checked;
+}
+
+function publicStatus(status: GameStatus, roster: ReadonlySet<string>): GameStatus {
+  // Rebuild the public shape rather than forwarding a game-owned object with
+  // potentially private fields, getters or serialization hooks.
+  if (status?.phase === "playing") {
+    const activePlayers = playerIds(status.activePlayers, roster);
+    return Object.freeze({ phase: "playing", activePlayers: Object.freeze([...activePlayers]) });
+  }
+  if (status?.phase === "finished") {
+    const winners = playerIds(status.winners, roster);
+    return Object.freeze({ phase: "finished", winners: Object.freeze([...winners]) });
+  }
+  throw new TypeError("Invalid game status.");
+}
+
+export function compileObservations<State, Moves, View extends object>(
+  definition: ObservationDefinition<State, Moves, View>,
+  hasMove: (type: string) => boolean,
+) {
+  const { players, status, view, legalMoves } = definition;
+  if (![players, status, view, legalMoves].every(fn => typeof fn === "function")) {
+    throw new TypeError("Game observations require players, status, view and legalMoves functions.");
+  }
+
+  return (state: Readonly<State>, player: string): PlayerObservation<View, Moves> | null => {
+    if (typeof player !== "string" || !player.trim()) return null;
+    const roster = playerIds(synchronous(players(state), "Observation players"));
+    if (!roster.has(player)) return null;
+
+    const current = publicStatus(synchronous(status(state), "Game status"), roster);
+    const visible = synchronous(view(Object.freeze({ state, player })), "Player view");
+    if (!isPlainObject(visible) || ("toJSON" in visible && typeof visible.toJSON === "function")) {
+      throw new TypeError("Player view must be a plain JSON object.");
+    }
+    const context = Object.freeze({ player, status: current, view: snapshot(visible) });
+    if (current.phase === "finished" || !current.activePlayers.includes(player)) {
+      return Object.freeze({ ...context, legalMoves: Object.freeze([]) });
+    }
+
+    const choices = synchronous(legalMoves(context), "Legal moves");
+    if (!Array.isArray(choices)) throw new TypeError("Legal moves must be an array.");
+    const commands = Array.from(choices, move => {
+      if (!isPlainObject(move)) throw new TypeError("Legal moves must be plain objects.");
+      const { type, payload } = move;
+      if (!hasMove(type)) {
+        throw new TypeError("Legal moves must use declared move names.");
+      }
+      return { type, payload };
+    });
+    return Object.freeze({ ...context, legalMoves: snapshot(commands) });
+  };
+}

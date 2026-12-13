@@ -28,6 +28,8 @@ export {
   Space,
 } from "./Gym.js";
 
+export { createRLAdapter, type RLPlayerFrame, type RLPlayerOptions } from "./RLPlayer.js";
+
 // PettingZoo AEC interface (multi-agent, turn-based)
 export { AECEnvironment, AECStepResult } from "./PettingZoo.js";
 

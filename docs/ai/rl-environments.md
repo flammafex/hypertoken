@@ -1,5 +1,31 @@
 # Reinforcement-learning environments
 
+## Control one seat
+
+Use `createRLAdapter(session, options)` from the package root to put a
+policy in a [live match alongside other players](../examples/custom-game.md#player-adapters).
+The host creates the match and assigns the seat. The policy reads
+`const frame = adapter.observe()` and submits
+`await adapter.play(frame.menuId, actionId)`. Read a new frame after the
+move or when another seat acts.
+
+- `encode(observation)` returns exactly `observationSize` finite numbers.
+  The input is the seat's projected observation, including its legal moves.
+- `actionMask` has `actionCount` booleans. By default, action IDs follow
+  menu order. Supply `actionId(move, observation)` for a stable mapping to
+  policy outputs. IDs must be distinct integers from `0` to `actionCount - 1`.
+  A waiting seat has no valid actions and `terminated` is false.
+- The frame includes the `StepResult` fields. `terminated` means the game
+  finished; `truncated` is false and `info` is empty. The default reward is
+  `+1` for a winner, `-1` for a loser, and `0` for a draw or ongoing game.
+  Override it with `reward(observation)`. This is a signal for the current
+  position: reading twice returns the same reward. Count it once.
+
+Use synchronous, side-effect-free callbacks. To start a new episode,
+create a new match and bind a new adapter to its player session.
+
+## Environment interfaces
+
 HyperToken provides three TypeScript interfaces under `ai/interface`:
 
 | Interface | How play advances |

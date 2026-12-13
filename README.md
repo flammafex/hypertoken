@@ -39,7 +39,11 @@ To write a game, use [`defineGame()`](docs/examples/custom-game.md) from the pac
 
 Try a move on `match.fork()` or [continue from a snapshot](docs/examples/custom-game.md#continue-a-match) with `game.restore(match.snapshot())`. Both return playable matches with the same moves and rules.
 
+For hidden information, define [player observations](docs/examples/custom-game.md#player-observations). `match.observe(player)` returns that player's view, public game status, and legal moves. Give a UI or bot a [player session](docs/examples/custom-game.md#player-sessions) with `match.forPlayer("Ada")`.
+
 ## Three ways to play
+
+Use [player adapters](docs/examples/custom-game.md#player-adapters) to mix a human, an LLM, and an RL policy in one match. `createHumanAdapter`, `createMcpAdapter`, and `createRLAdapter` each take one session and submit choices through the same game rules.
 
 1. **Human:** Play Blackjack, Cuttle, or Poker in a terminal. Blackjack and Cuttle also have browser examples.
 2. **LLM:** Run `npm run mcp` as a local stdio server. An [MCP client](docs/ai/mcp.md) can play Blackjack or Cuttle by calling tools for moves and reading text descriptions of the game.

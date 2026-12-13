@@ -50,6 +50,17 @@ export type {
   MoveOutcome,
   MoveRejectionCode,
 } from "../engine/GameDefinition.js";
+export type { GameStatus, ObservationDefinition, PlayerObservation } from "../engine/PlayerObservation.js";
+export type { PlayerMoveOutcome, PlayerSession } from "../engine/PlayerSession.js";
+export {
+  createHumanAdapter,
+  type MoveLabel,
+  type PlayerAdapter,
+  type PlayerFrame,
+  type PlayerMenu,
+} from "../engine/PlayerAdapter.js";
+export { createMcpAdapter } from "../mcp/PlayerTools.js";
+export { createRLAdapter, type RLPlayerFrame, type RLPlayerOptions } from "../ai/interface/RLPlayer.js";
 export {
   CheckpointAttestationError,
   CheckpointAttesterNotConfiguredError,

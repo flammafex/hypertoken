@@ -59,6 +59,12 @@ const requiredFiles = [
   "package/dist/core/loaders/tokenSetLoader.js",
   "package/dist/engine/Engine.js",
   "package/dist/engine/GameDefinition.d.ts",
+  "package/dist/engine/PlayerObservation.d.ts",
+  "package/dist/engine/PlayerSession.d.ts",
+  "package/dist/engine/PlayerAdapter.d.ts",
+  "package/dist/ai/interface/RLPlayer.d.ts",
+  "package/dist/mcp/PlayerTools.d.ts",
+  "package/dist/mcp/PlayerServer.d.ts",
   "package/dist/network/PeerConnection.js",
   "package/dist/core/storage/MemoryAdapter.js",
   "package/dist/cli/index.js",
@@ -132,11 +138,16 @@ try {
   await writeFile(consumerTypecheck, `
 import {
   Engine, defineGame, loadTokenSetJSON,
+  createHumanAdapter, createMcpAdapter, createRLAdapter,
+  type PlayerAdapter, type PlayerMenu, type RLPlayerFrame,
   type GameDefinition, type GameMove, type GameRule, type GameSnapshot, type MoveOutcome, type MoveRejectionCode,
+  type GameStatus, type ObservationDefinition, type PlayerObservation, type PlayerSession, type PlayerMoveOutcome,
 } from ${JSON.stringify(packageJson.name)};
 import { parseTokenSetObject } from ${JSON.stringify(`${packageJson.name}/core/loaders/tokenSetLoader.js`)};
 import { MemoryAdapter } from ${JSON.stringify(`${packageJson.name}/core/storage/MemoryAdapter.js`)};
 import type { StorageAdapter } from ${JSON.stringify(`${packageJson.name}/core/StorageAdapter.js`)};
+import { createPlayerMcpServer } from ${JSON.stringify(`${packageJson.name}/mcp/PlayerServer.js`)};
+import type { StepResult } from ${JSON.stringify(`${packageJson.name}/ai/interface/Gym.js`)};
 
 const engine: Engine = new Engine();
 const adapter: StorageAdapter = new MemoryAdapter();
@@ -148,6 +159,19 @@ void parsed;
 void loader;
 
 type Moves = { add: { points: number }; reset: void };
+type View = { score: number };
+const observations: ObservationDefinition<{ total: number }, Moves, View> = {
+  players: () => ["Ada"],
+  status: state => state.total < 10
+    ? { phase: "playing", activePlayers: ["Ada"] }
+    : { phase: "finished", winners: ["Ada"] },
+  view: ({ state }) => ({ score: state.total }),
+  legalMoves(context) {
+    // @ts-expect-error move enumeration only receives the projected view
+    context.state.total;
+    return [{ type: "add", payload: { points: 10 - context.view.score } }, { type: "reset" }];
+  },
+};
 const cap: GameRule<{ total: number }, Moves> = {
   name: "cap",
   async resolve({ state, move, reject }) {
@@ -155,7 +179,7 @@ const cap: GameRule<{ total: number }, Moves> = {
     return state.total > 10 ? { total: 10 } : undefined;
   },
 };
-const rules: GameDefinition<{ total: number }, Moves, { start: number }> = {
+const rules: GameDefinition<{ total: number }, Moves, { start: number }, View> = {
   id: "score",
   version: 2,
   setup: ({ start }) => ({ total: start }),
@@ -170,6 +194,7 @@ const rules: GameDefinition<{ total: number }, Moves, { start: number }> = {
     reset: { apply: () => ({ total: 0 }) },
   },
   rules: [cap],
+  observations,
 };
 async function play() {
   const game = defineGame(rules);
@@ -191,10 +216,70 @@ async function play() {
   await match.playChecked("Ada", { type: "add", payload: "two" });
   const saved: GameSnapshot = match.snapshot();
   const branch = game.restore(saved).fork();
+  const observed: PlayerObservation<View, Moves> = branch.observe("Ada");
+  const status: GameStatus = observed.status;
+  if (status.phase === "playing") await branch.play(observed.player, observed.legalMoves[0]);
+  // @ts-expect-error the host position is not part of the player view
+  observed.view.total;
+  // @ts-expect-error the observation does not include the Engine
+  observed.engine;
+  // @ts-expect-error choices are read-only
+  observed.legalMoves.push(move);
+  const session: PlayerSession<View, Moves> = branch.forPlayer("Ada");
+  const current: PlayerObservation<View, Moves> = session.observe();
+  const decision: PlayerMoveOutcome = await session.play(current.legalMoves[0]);
+  if (decision.status === "accepted") {
+    // @ts-expect-error only the host sees which rules fired
+    decision.appliedRules;
+  } else if (decision.status === "rejected") {
+    const code: "ILLEGAL_MOVE" | "INVALID_PLAYER" | "BUSY" | "STALE_POSITION" = decision.code;
+    // @ts-expect-error the session never exposes the game's rejection text
+    decision.message;
+  }
+  // @ts-expect-error the player has no Engine access
+  session.engine;
+  // @ts-expect-error a session's identity is fixed
+  session.player = "Bo";
+  // @ts-expect-error observations cannot be requested for another player
+  session.observe("Bo");
+  // @ts-expect-error the session supplies the player ID
+  await session.play("Bo", move);
+  // @ts-expect-error the session still requires the declared payload
+  await session.play({ type: "add", payload: { points: "two" } });
+  const ui: PlayerAdapter<PlayerMenu<View, Moves>> = createHumanAdapter(session, (command, source) =>
+    command.type === "add" ? String(command.payload.points + source.view.score) : "Reset");
+  const menu = ui.observe();
+  const selected: PlayerMoveOutcome = await ui.play(menu.menuId, menu.choices[0].index);
+  const tools = createMcpAdapter(session);
+  await tools.callTool("game_observe");
+  const server = createPlayerMcpServer(session);
+  const policy: PlayerAdapter<RLPlayerFrame> = createRLAdapter(session, {
+    observationSize: 1, actionCount: 2,
+    encode(source) {
+      // @ts-expect-error encoders have no host state
+      source.state.total;
+      return [source.view.score];
+    },
+    actionId: command => command.type === "add" ? 1 : 0,
+  });
+  const frame = policy.observe();
+  const step: StepResult = frame;
+  await policy.play(frame.menuId, frame.actionMask.indexOf(true));
+  // @ts-expect-error adapters take a seat, never a host match
+  createHumanAdapter(match);
+  // @ts-expect-error a selection requires its original menu ID
+  await ui.play(0);
+  // @ts-expect-error no raw moves through the indexed interface
+  await policy.play(frame.menuId, move);
+  // @ts-expect-error policy frames only carry numeric observations
+  frame.view;
   await branch.play("Ada", move);
   await branch.persist(adapter, "test");
   const resumed = await game.resume(adapter, "test");
-  if (resumed) await resumed.play("Ada", { type: "reset" });
+  if (resumed) {
+    const previousScore: number = resumed.observe("Ada").view.score;
+    await resumed.play("Ada", { type: "reset" });
+  }
   // @ts-expect-error a bare Engine snapshot lacks the game identity
   game.restore(engine.snapshot());
   // @ts-expect-error reconstruction preserves the game's move types
@@ -217,7 +302,19 @@ async function play() {
     id: "inferred",
     setup: () => ({ total: 0 }),
     moves: { add: { apply: ({ state }, points: number) => ({ total: state.total + points }) } },
+    observations: {
+      players: () => ["Ada"],
+      status: () => ({ phase: "playing", activePlayers: ["Ada"] }),
+      view: ({ state }) => ({ visible: state.total }),
+      legalMoves: ({ view }) => [{ type: "add", payload: view.visible + 2 }],
+    },
   }).create();
+  const visible: number = inferred.observe("Ada").view.visible;
+  const seat = inferred.forPlayer("Ada");
+  const projected: number = seat.observe().view.visible;
+  await seat.play({ type: "add", payload: 2 });
+  // @ts-expect-error sessions preserve inferred move types
+  await seat.play({ type: "add", payload: "two" });
   await inferred.play("Ada", { type: "add", payload: 2 });
   // @ts-expect-error the handler's numeric payload is inferred
   await inferred.play("Ada", { type: "add", payload: "two" });
@@ -245,6 +342,12 @@ const counter = (step) => pkg.defineGame({
   id: "counter-" + step,
   setup: () => ({ count: 0 }),
   moves: { tick: { apply: ({ state }) => ({ count: state.count + step }) } },
+  observations: {
+    players: () => ["A", "B"],
+    status: () => ({ phase: "playing", activePlayers: ["A", "B"] }),
+    view: ({ player, state }) => ({ own: player === "A" ? state.count : -state.count }),
+    legalMoves: () => [{ type: "tick" }],
+  },
   rules: [{
     name: "bonus",
     async resolve({ state, reject }) {
@@ -264,8 +367,13 @@ await up.persist(adapter, "counter");
 const saved = JSON.parse(JSON.stringify(up.snapshot()));
 const resumed = await counter(1).resume(adapter, "counter");
 for (const match of [up.fork(), counter(1).restore(saved), resumed]) {
-  const result = await match.playChecked("A", { type: "tick" });
-  if (result.status !== "accepted" || result.appliedRules[0] !== "bonus" || match.state.count !== 3 ||
+  const seat = match.forPlayer("A");
+  const observed = seat.observe();
+  if (observed.view.own !== 1 || match.observe("B").view.own !== -1 || "state" in observed || "engine" in seat) {
+    throw new Error("reconstructed match did not project a player-specific view");
+  }
+  const result = await seat.play(observed.legalMoves[0]);
+  if (result.status !== "accepted" || "appliedRules" in result || seat.observe().view.own !== 3 ||
       up.state.count !== 1) throw new Error("match reconstruction lost game behavior or changed its parent");
 }
 const awarded = await up.playChecked("A", { type: "tick" });
@@ -278,6 +386,23 @@ if (refused.status !== "rejected" || refused.code !== "ILLEGAL_MOVE" || up.state
     failed.status !== "failed" || failed.stateMayHaveChanged || down.state.count !== -1) {
   throw new Error("unsuccessful move changed the position or returned the wrong outcome");
 }
+const shared = await counter(1).create();
+const human = pkg.createHumanAdapter(shared.forPlayer("A"));
+const model = pkg.createMcpAdapter(shared.forPlayer("B"));
+const policy = pkg.createRLAdapter(shared.forPlayer("A"), {
+  observationSize: 1, actionCount: 1, encode: ({ view }) => [view.own],
+});
+await human.play(human.observe().menuId, 0);
+const menu = (await model.callTool("game_observe")).structuredContent;
+const submitted = await model.callTool("game_play", { menuId: menu.menuId, index: 0 });
+const input = policy.observe();
+if (menu.view.own !== -1 || submitted.isError || input.observation[0] !== 3 || !input.actionMask[0] ||
+    (await policy.play(input.menuId, 0)).code !== "ILLEGAL_MOVE") {
+  throw new Error("installed adapters did not share the match and its move checks");
+}
+const { createPlayerMcpServer } = await import(packageName + "/mcp/PlayerServer.js");
+const server = createPlayerMcpServer(shared.forPlayer("B"));
+await server.close();
 if (typeof pkg.loadTokenSetJSON !== "function") throw new Error("root import did not export loadTokenSetJSON");
 const loaded = await pkg.loadTokenSetJSON("https://package.test/tokens.json", async () => ({
   ok: true,

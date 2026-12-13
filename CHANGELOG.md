@@ -11,6 +11,15 @@ available via `git log`.
 ## [Unreleased]
 
 ### Added
+- Games can define player observations with a private view per seat, public
+  turn or result information, and a finite legal move list. `match.observe(player)`
+  reads one committed position. Play rechecks the list before validation.
+- `match.forPlayer(player)` binds a session to one seat. Its `observe()` and
+  `play(move)` methods keep the Engine, rule names and diagnostic messages
+  on the host.
+- Human, MCP and RL adapters share player sessions and reject stale choices.
+  They expose labelled menus, MCP tools, or fixed-size numeric observations
+  with action masks and rewards. `createPlayerMcpServer()` serves one seat.
 - `defineGame()` creates independent matches with typed moves and automatic
   rules. `play()` and `playChecked()` stage the whole move before one position
   update. `playChecked()` reports acceptance, rejection, or execution failure.
