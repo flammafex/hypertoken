@@ -285,20 +285,26 @@ try {
 
 ## Custom Actions
 
-Extend the action registry:
+For typed player moves, use [`defineGame()`](../docs/examples/custom-game.md).
+Its match-local `game:play` action resolves the move and its required rules
+before replacing `doc.game` once. `match.playChecked()` distinguishes accepted
+moves, rejections and execution failures. To add [local actions](../docs/action-reference/custom-actions.md)
+directly, pass a handler table to the Engine:
 
 ```javascript
-import { ActionRegistry } from './engine/ActionRegistry.js';
+import { Engine } from 'hypertoken-monorepo';
 
-ActionRegistry['custom:myAction'] = (engine, payload) => {
-  // Your logic here
-  engine.eventBus?.emit('custom:myAction', payload);
-  return result;
-};
-
-// Use it
-engine.dispatch("custom:myAction", { ... });
+const engine = new Engine({
+  localActions: {
+    "custom:announce": (engine, payload) => engine.eventBus.emit("custom:announce", payload),
+  },
+});
+await engine.dispatch("custom:announce", { text: "ready" });
 ```
+
+Local handlers take precedence over the shared registry in both `dispatch()`
+and `context.mutate()`. `registerAction()` in `engine/actions.ts` still registers
+a handler process-wide.
 
 ---
 
@@ -384,4 +390,4 @@ Each category file includes:
 
 **Total: 81 actions in the TS ActionRegistry — 100% complete and documented**
 
-**Note:** Counts reflect the TypeScript `ActionRegistry` via `listActions()` (81 actions), including the 8 `tokens:*` Batch actions. All actions route through the single-path TS `ActionRegistry`, which mutates the Automerge Chronicle via `session.change()`.
+**Note:** Counts reflect the TypeScript `ActionRegistry` via `listActions()` (81 actions), including the 8 `tokens:*` Batch actions. Local and shared handlers use the same Engine dispatch lifecycle.

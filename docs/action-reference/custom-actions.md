@@ -1,18 +1,32 @@
 # Custom actions
 
-Custom actions extend the same TypeScript registry used by built-ins. Register
-a handler with `registerAction(type, handler)`, then invoke it only through
-`engine.dispatch(type, payload)`. The handler receives the Engine and payload;
-it may return a value. If it mutates state, use the Engine's normal dispatch
-path and keep document values JSON-serializable.
+For a game's player moves, start with [`defineGame()`](../examples/custom-game.md).
+For lower-level commands, pass `localActions` to the Engine constructor.
+The Engine copies the table and looks there first for both `dispatch()` and
+`context.mutate()`. Other Engines still use their own handlers.
 
 ```js
-import { registerAction } from "./engine/actions.js";
+import { Engine } from "hypertoken-monorepo";
 
-registerAction("custom:announce", (_engine, payload) => payload);
+const engine = new Engine({
+  localActions: {
+    "custom:score": (engine, { points }, context) => {
+      if (!Number.isInteger(points) || points < 1) throw new Error("Invalid points");
+      const score = engine.session.state.score ?? 0;
+      return context.mutate("game:setState", { key: "score", value: score + points });
+    },
+  },
+});
 
-const result = await engine.dispatch("custom:announce", { text: "ready" });
+await engine.dispatch("custom:score", { points: 2 });
 ```
 
-`unregisterAction(type)` removes a registry entry. Registering an existing type
-overwrites it with a warning, so use names that belong to your application.
+`context.mutate()` invokes another handler under the outer action's history,
+events, and policy evaluation. Validate before writing: multiple mutations
+are not a transaction. Forks inherit local handlers, so use the `engine`
+argument to access the current branch. Handler functions aren't saved in
+the document.
+
+For process-wide registration, `registerAction(type, handler)` and
+`unregisterAction(type)` are available from `hypertoken-monorepo/engine/actions.js`.
+Registering an existing global type overwrites it with a warning.

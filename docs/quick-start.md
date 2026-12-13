@@ -43,7 +43,7 @@ The [Python bridge guide](ai/python-bridge.md) shows how to connect to the defau
 ## Build a game
 
 1. Model the pieces with [tokens](concepts/tokens.md), the decks or piles with [stacks](concepts/stacks.md), and the board with [spaces](concepts/spaces.md).
-2. Define the [actions](concepts/actions.md) and [rules](concepts/rules.md) that control legal moves. The [custom game recipe](examples/custom-game.md) shows a minimal turn action.
+2. Follow the [custom game recipe](examples/custom-game.md) to define setup, moves, and [rules](concepts/rules.md) with `defineGame()`. Create a match and submit decisions with `await match.play(player, move)`.
 3. Add a terminal or browser interface. To let an AI play, add an adapter that exposes an observation and available moves rather than the entire game state.
 
 Run `npm run test:quick` for the core and engine checks, or `npm run test:unit` to include exporters. If you want to set up multiplayer, start with [deployment modes](architecture/deployment-modes.md) to choose between peer sync and an authoritative server.

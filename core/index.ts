@@ -38,6 +38,18 @@ export { mulberry32, shuffleArray } from "./random.js";
 export { parseTokenSetObject } from "./loaders/tokenSetLoader.js";
 export { loadTokenSetJSON } from "./loaders/tokenSetLoader.js";
 export { Engine } from "../engine/Engine.js";
+export { defineGame } from "../engine/GameDefinition.js";
+export type {
+  GameDefinition,
+  GameInstance,
+  GameMove,
+  GameRule,
+  GameSnapshot,
+  MoveContext,
+  MoveDefinition,
+  MoveOutcome,
+  MoveRejectionCode,
+} from "../engine/GameDefinition.js";
 export {
   CheckpointAttestationError,
   CheckpointAttesterNotConfiguredError,

@@ -82,9 +82,13 @@ export class RuleEngine {
     });
   }
 
+  get isIdle(): boolean {
+    return !this._draining && this._queue.length === 0;
+  }
+
   /** Resolve after this job and all rule-generated cascades are idle. */
   whenIdle(): Promise<void> {
-    if (!this._draining && this._queue.length === 0) return Promise.resolve();
+    if (this.isIdle) return Promise.resolve();
     return new Promise<void>((resolve) => this._idleWaiters.push(resolve));
   }
 

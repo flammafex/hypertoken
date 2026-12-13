@@ -38,6 +38,7 @@ const CATEGORIES = {
     { file: 'testAgent.ts' },
     { file: 'testPolicy.ts' },
     { file: 'testDispatchLifecycle.ts' },
+    { file: 'testGameDefinition.ts' },
   ],
   'core-components': [
     { file: 'testCrypto.ts' },

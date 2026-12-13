@@ -11,6 +11,13 @@ available via `git log`.
 ## [Unreleased]
 
 ### Added
+- `defineGame()` creates independent matches with typed moves and automatic
+  rules. `play()` and `playChecked()` stage the whole move before one position
+  update. `playChecked()` reports acceptance, rejection, or execution failure.
+- Matches can fork, restore snapshots, and resume adapter saves with the
+  matching game ID and version. The definition's `install` hook registers
+  fresh policies and observers on every reconstructed Engine.
+- `EngineOptions.localActions` scopes action handlers to an Engine and its forks.
 - Restored the AI interfaces for Gym-style, turn-based AEC, and simultaneous
   environments, plus ONNX inference, the WebSocket bridge, and its Python client.
 - Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.

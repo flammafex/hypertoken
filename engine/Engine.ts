@@ -22,7 +22,7 @@ import { Stack } from "../core/Stack.js";
 import { Space } from "../core/Space.js";
 import { Source } from "../core/Source.js";
 import { Action } from "./Action.js";
-import { ActionExecutionContext, ActionRegistry } from "./actions.js";
+import { ActionExecutionContext, ActionRegistry, type ActionHandler } from "./actions.js";
 import { IActionPayload } from "../core/types.js";
 import { Chronicle } from "../core/Chronicle.js";
 import type { IChronicle } from '../core/IChronicle.js';
@@ -83,6 +83,8 @@ export interface EngineOptions {
   stack?: Stack | null;
   space?: Space | null;
   source?: Source | null;
+  /** Instance-scoped handlers take precedence over the shared action registry. */
+  localActions?: Readonly<Record<string, ActionHandler>>;
   autoConnect?: string;
   useWebRTC?: boolean;
   networkOptions?: EngineNetworkOptions;
@@ -435,6 +437,7 @@ export class Engine extends Emitter {
 
   private _useWebRTC: boolean;
   private _networkOptions: EngineNetworkOptions;
+  private readonly _localActions: Readonly<Record<string, ActionHandler>>;
   private _profiler: IActionProfiler | null;
   private _checkpointAttester: CheckpointAttester | null;
   private _policyDepth = 0;
@@ -444,7 +447,7 @@ export class Engine extends Emitter {
   private _suppressStateRelay = false;
   private static readonly MAX_POLICY_DEPTH = 10;
 
-  constructor({ session: explicitSession, stack = null, space = null, source = null, autoConnect, useWebRTC = false, networkOptions = {}, profiler = null, checkpointAttester }: EngineOptions = {}) {
+  constructor({ session: explicitSession, stack = null, space = null, source = null, localActions, autoConnect, useWebRTC = false, networkOptions = {}, profiler = null, checkpointAttester }: EngineOptions = {}) {
     super();
 
     const canonicalSession = resolveCanonicalSession(explicitSession, stack, space, source);
@@ -460,6 +463,7 @@ export class Engine extends Emitter {
     this.eventBus = new Emitter();
     this._useWebRTC = useWebRTC;
     this._networkOptions = networkOptions;
+    this._localActions = Object.freeze({ ...localActions });
     this._profiler = profiler;
     this._checkpointAttester = checkpointAttester ?? null;
     this._policies = new Map();
@@ -482,6 +486,9 @@ export class Engine extends Emitter {
 
   get history(): Action[] { return this.historyManager.history; }
   set history(v: Action[]) { this.historyManager.restoreHistory(v); }
+
+  /** Includes the interval between a document write and recording its action. */
+  get isDispatching(): boolean { return this._activePublicDispatches > 0; }
 
   get network(): EngineNetworkConnection | undefined { return this.net.network; }
   get sync(): ConsensusCore | undefined { return this.net.sync; }
@@ -764,9 +771,12 @@ export class Engine extends Emitter {
     return context;
   }
 
+  private _resolveAction(type: string): ActionHandler | undefined {
+    return Object.hasOwn(this._localActions, type) ? this._localActions[type] : ActionRegistry[type];
+  }
+
   /** Invoke a registry handler without creating a nested public lifecycle. */
-  private _applyHandler(type: string, payload: IActionPayload, context: ActionExecutionContext): unknown {
-    const fn = ActionRegistry[type];
+  private _applyHandler(type: string, payload: IActionPayload, context: ActionExecutionContext, fn = this._resolveAction(type)): unknown {
     if (!fn) throw new Error(`Unknown action: ${type}`);
 
     // Profile internal mutations as well as the outer action, while keeping
@@ -778,12 +788,13 @@ export class Engine extends Emitter {
   }
 
   private _applyAction(action: Action, context: ActionExecutionContext): unknown {
-    if (!ActionRegistry[action.type]) {
+    const handler = this._resolveAction(action.type);
+    if (!handler) {
       throw new DispatchError("UNKNOWN_ACTION", `Unknown action: ${action.type}`, action.id);
     }
 
     try {
-      const result = this._applyHandler(action.type, action.payload, context);
+      const result = this._applyHandler(action.type, action.payload, context, handler);
       if (this._isPromiseLike(result)) {
         return Promise.resolve(result).then(
           resolved => {
@@ -872,7 +883,7 @@ export class Engine extends Emitter {
     if (this.network !== undefined || this.sync !== undefined) {
       throw new Error("Cannot undo while network or sync is attached; disconnect first.");
     }
-    if (this._activePublicDispatches > 0) {
+    if (this.isDispatching) {
       throw new Error("Cannot undo while a public dispatch is in flight.");
     }
     const action = this.historyManager.undo(this.session);
@@ -1028,6 +1039,7 @@ export class Engine extends Emitter {
       stack: this.stack ? Stack.fromDocument(forkedChronicle) : null,
       space: Space.fromDocument(forkedChronicle, this.space?.name ?? "main-space"),
       source: this.source ? Source.fromDocument(forkedChronicle) : null,
+      localActions: this._localActions,
       useWebRTC: this._useWebRTC,
       networkOptions: this._networkOptions,
       profiler: this._profiler,

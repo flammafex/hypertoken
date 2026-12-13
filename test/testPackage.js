@@ -58,6 +58,7 @@ const requiredFiles = [
   "package/dist/core/index.d.ts",
   "package/dist/core/loaders/tokenSetLoader.js",
   "package/dist/engine/Engine.js",
+  "package/dist/engine/GameDefinition.d.ts",
   "package/dist/network/PeerConnection.js",
   "package/dist/core/storage/MemoryAdapter.js",
   "package/dist/cli/index.js",
@@ -129,7 +130,10 @@ try {
 
   const consumerTypecheck = join(temporaryDirectory, "package-typecheck.ts");
   await writeFile(consumerTypecheck, `
-import { Engine, loadTokenSetJSON } from ${JSON.stringify(packageJson.name)};
+import {
+  Engine, defineGame, loadTokenSetJSON,
+  type GameDefinition, type GameMove, type GameRule, type GameSnapshot, type MoveOutcome, type MoveRejectionCode,
+} from ${JSON.stringify(packageJson.name)};
 import { parseTokenSetObject } from ${JSON.stringify(`${packageJson.name}/core/loaders/tokenSetLoader.js`)};
 import { MemoryAdapter } from ${JSON.stringify(`${packageJson.name}/core/storage/MemoryAdapter.js`)};
 import type { StorageAdapter } from ${JSON.stringify(`${packageJson.name}/core/StorageAdapter.js`)};
@@ -142,6 +146,83 @@ void engine;
 void adapter;
 void parsed;
 void loader;
+
+type Moves = { add: { points: number }; reset: void };
+const cap: GameRule<{ total: number }, Moves> = {
+  name: "cap",
+  async resolve({ state, move, reject }) {
+    if (move.type === "add" && move.payload.points > 10) reject("Too many points");
+    return state.total > 10 ? { total: 10 } : undefined;
+  },
+};
+const rules: GameDefinition<{ total: number }, Moves, { start: number }> = {
+  id: "score",
+  version: 2,
+  setup: ({ start }) => ({ total: start }),
+  install(engine) {
+    engine.on("engine:action", () => {});
+  },
+  moves: {
+    add: {
+      validate: async (_, { points }) => points > 0,
+      apply: async ({ state }, { points }) => ({ total: state.total + points }),
+    },
+    reset: { apply: () => ({ total: 0 }) },
+  },
+  rules: [cap],
+};
+async function play() {
+  const game = defineGame(rules);
+  const match = await game.create({ start: 1 });
+  const move: GameMove<Moves> = { type: "add", payload: { points: 2 } };
+  await match.play("Ada", move);
+  await match.play("Ada", { type: "reset" });
+  const result: MoveOutcome = await match.playChecked("Ada", move);
+  if (result.status === "accepted") {
+    const applied: readonly string[] = result.appliedRules;
+    // @ts-expect-error only a rejected move has a rejection code
+    result.code;
+  } else if (result.status === "rejected") {
+    const code: MoveRejectionCode = result.code;
+  } else {
+    const changed: boolean = result.stateMayHaveChanged;
+  }
+  // @ts-expect-error checked moves enforce the same payload type
+  await match.playChecked("Ada", { type: "add", payload: "two" });
+  const saved: GameSnapshot = match.snapshot();
+  const branch = game.restore(saved).fork();
+  await branch.play("Ada", move);
+  await branch.persist(adapter, "test");
+  const resumed = await game.resume(adapter, "test");
+  if (resumed) await resumed.play("Ada", { type: "reset" });
+  // @ts-expect-error a bare Engine snapshot lacks the game identity
+  game.restore(engine.snapshot());
+  // @ts-expect-error reconstruction preserves the game's move types
+  await branch.play("Ada", { type: "add", payload: { points: false } });
+  // @ts-expect-error a missing save returns null
+  resumed.state.total;
+  const score: number = match.state.total;
+  // @ts-expect-error setup requires a starting score
+  await game.create();
+  // @ts-expect-error unknown moves are not engine commands
+  await match.play("Ada", { type: "stack:draw" });
+  // @ts-expect-error add requires a payload
+  await match.play("Ada", { type: "add" });
+  // @ts-expect-error points must be numeric
+  await match.play("Ada", { type: "add", payload: { points: "two" } });
+  // @ts-expect-error reset takes no payload
+  await match.play("Ada", { type: "reset", payload: { points: 1 } });
+
+  const inferred = await defineGame({
+    id: "inferred",
+    setup: () => ({ total: 0 }),
+    moves: { add: { apply: ({ state }, points: number) => ({ total: state.total + points }) } },
+  }).create();
+  await inferred.play("Ada", { type: "add", payload: 2 });
+  // @ts-expect-error the handler's numeric payload is inferred
+  await inferred.play("Ada", { type: "add", payload: "two" });
+  return score;
+}
 `);
   run(join(root, "node_modules", ".bin", "tsc"), [
     "--noEmit",
@@ -160,6 +241,43 @@ void loader;
 const packageName = ${JSON.stringify(packageJson.name)};
 const pkg = await import(packageName);
 if (typeof pkg.Engine !== "function") throw new Error("root import did not export Engine");
+const counter = (step) => pkg.defineGame({
+  id: "counter-" + step,
+  setup: () => ({ count: 0 }),
+  moves: { tick: { apply: ({ state }) => ({ count: state.count + step }) } },
+  rules: [{
+    name: "bonus",
+    async resolve({ state, reject }) {
+      if (state.count > 3) reject("Limit reached");
+      if (state.count < -1) throw new Error("Scoring failed");
+      if (state.count === 2) return { count: 3 };
+    },
+  }],
+});
+const up = await counter(1).create();
+const down = await counter(-1).create();
+await Promise.all([up.play("A", { type: "tick" }), down.play("B", { type: "tick" })]);
+if (up.state.count !== 1 || down.state.count !== -1) throw new Error("game moves were not isolated");
+const { MemoryAdapter } = await import(packageName + "/core/storage/MemoryAdapter.js");
+const adapter = new MemoryAdapter();
+await up.persist(adapter, "counter");
+const saved = JSON.parse(JSON.stringify(up.snapshot()));
+const resumed = await counter(1).resume(adapter, "counter");
+for (const match of [up.fork(), counter(1).restore(saved), resumed]) {
+  const result = await match.playChecked("A", { type: "tick" });
+  if (result.status !== "accepted" || result.appliedRules[0] !== "bonus" || match.state.count !== 3 ||
+      up.state.count !== 1) throw new Error("match reconstruction lost game behavior or changed its parent");
+}
+const awarded = await up.playChecked("A", { type: "tick" });
+if (awarded.status !== "accepted" || awarded.appliedRules.join() !== "bonus" || up.state.count !== 3) {
+  throw new Error("checked move did not settle its rules");
+}
+const refused = await up.playChecked("A", { type: "tick" });
+const failed = await down.playChecked("B", { type: "tick" });
+if (refused.status !== "rejected" || refused.code !== "ILLEGAL_MOVE" || up.state.count !== 3 ||
+    failed.status !== "failed" || failed.stateMayHaveChanged || down.state.count !== -1) {
+  throw new Error("unsuccessful move changed the position or returned the wrong outcome");
+}
 if (typeof pkg.loadTokenSetJSON !== "function") throw new Error("root import did not export loadTokenSetJSON");
 const loaded = await pkg.loadTokenSetJSON("https://package.test/tokens.json", async () => ({
   ok: true,
@@ -168,8 +286,6 @@ const loaded = await pkg.loadTokenSetJSON("https://package.test/tokens.json", as
   json: async () => ({ tokens: [{ id: "package-token" }] }),
 }));
 if (loaded.tokens[0].id !== "package-token") throw new Error("public token loader failed");
-const { MemoryAdapter } = await import(packageName + "/core/storage/MemoryAdapter.js");
-const adapter = new MemoryAdapter();
 await adapter.save("smoke", "ok");
 if ((await adapter.load("smoke")).data !== "ok") throw new Error("MemoryAdapter deep import failed");
 let profileCalls = 0;

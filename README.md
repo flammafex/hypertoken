@@ -35,7 +35,9 @@ await engine.dispatch("space:place", { zone: "table", card });
 console.log(`Dealt: ${card.label}`);
 ```
 
-See the [custom game recipe](docs/examples/custom-game.md) for adding your own moves and rules.
+To write a game, use [`defineGame()`](docs/examples/custom-game.md) from the package root. Define setup, typed moves, legality checks, and automatic rules once. Each `await game.create(options)` starts an independent match. `await match.playChecked(player, move)` resolves the move and its rules together, so a rejected move leaves the position intact.
+
+Try a move on `match.fork()` or [continue from a snapshot](docs/examples/custom-game.md#continue-a-match) with `game.restore(match.snapshot())`. Both return playable matches with the same moves and rules.
 
 ## Three ways to play
 
