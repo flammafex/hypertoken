@@ -76,12 +76,11 @@ export function compileObservations<State, Moves, View extends object>(
     throw new TypeError("Game observations require players, status, view and legalMoves functions.");
   }
 
-  return (state: Readonly<State>, player: string): PlayerObservation<View, Moves> | null => {
-    if (typeof player !== "string" || !player.trim()) return null;
-    const roster = playerIds(synchronous(players(state), "Observation players"));
-    if (!roster.has(player)) return null;
+  const readRoster = (state: Readonly<State>) => playerIds(synchronous(players(state), "Observation players"));
+  const readStatus = (state: Readonly<State>, roster: ReadonlySet<string>) =>
+    publicStatus(synchronous(status(state), "Game status"), roster);
 
-    const current = publicStatus(synchronous(status(state), "Game status"), roster);
+  function project(state: Readonly<State>, player: string, current: GameStatus): PlayerObservation<View, Moves> {
     const visible = synchronous(view(Object.freeze({ state, player })), "Player view");
     if (!isPlainObject(visible) || ("toJSON" in visible && typeof visible.toJSON === "function")) {
       throw new TypeError("Player view must be a plain JSON object.");
@@ -102,5 +101,22 @@ export function compileObservations<State, Moves, View extends object>(
       return { type, payload };
     });
     return Object.freeze({ ...context, legalMoves: snapshot(commands) });
+  }
+
+  return {
+    observe(state: Readonly<State>, player: string): PlayerObservation<View, Moves> | null {
+      if (typeof player !== "string" || !player.trim()) return null;
+      const roster = readRoster(state);
+      if (!roster.has(player)) return null;
+      return project(state, player, readStatus(state, roster));
+    },
+    all(state: Readonly<State>) {
+      const roster = readRoster(state);
+      const current = readStatus(state, roster);
+      return {
+        status: current,
+        players: [...roster].sort().map(player => project(state, player, current)),
+      };
+    },
   };
 }

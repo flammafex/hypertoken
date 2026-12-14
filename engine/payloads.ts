@@ -82,6 +82,7 @@ export interface GameSetStatePayload {
   key: string;                       // top-level doc key to write (required)
   value?: any;                       // whole-key write (one of value | patches required)
   replace?: boolean;                 // only valid with value: true → doc[key] = value
+  reconcile?: boolean;               // reconcile a complete JSON object; excludes replace: true and patches
   patches?: { path: string[]; value: any }[];  // batch of nested field writes
 }
 

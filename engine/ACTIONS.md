@@ -73,11 +73,11 @@ High-level game state management and lifecycle.
 
 **`game:setState`** — generic game-state writer. Lets game code write game-specific top-level state keys (`doc.myGame`, `doc.cuttle`) and nested field-level writes through `engine.dispatch()` instead of raw `session.change()`.
 
-- **Payload:** `key` (top-level doc key to write, required) plus either `value` (whole-key write) or `patches` (batch of nested field writes). `replace` is only valid with `value`: `true` → `doc[key] = value` (overwrite), otherwise the value is merged into the existing key via `Object.assign`.
+- **Payload:** `key` (top-level doc key to write, required) plus either `value` (whole-key write) or `patches` (batch of nested field writes). With `value`, use `replace: true` to overwrite, `reconcile: true` to apply a complete JSON object without rewriting unchanged data, or neither to merge with `Object.assign` when the current value is an object.
 - **Patches shape:** `patches: [{ path: string[], value: any }]` — for each entry writes `doc[key].path[0]….path[n] = value`, creating missing objects along the way.
-- **Semantics:** All writes happen in a single `session.change("game:setState", ...)`. Whole-key mode assigns `doc[key] = value` when `replace` is set or the key doesn't exist yet, else `Object.assign(doc[key], value)`. Field-level mode ensures `doc[key]` exists, then walks each patch path using `if (!cur[seg]) cur[seg] = {}`.
+- **Semantics:** All writes happen in a single `session.change("game:setState", ...)`. Reconciliation deletes omitted keys and leaves equal subtrees untouched. Field-level mode ensures `doc[key]` exists, then walks each patch path using `if (!cur[seg]) cur[seg] = {}`.
 - **JSON sanitization:** Every value (whole-key `value` and each `patch.value`) is passed through `JSON.parse(JSON.stringify(v))` centrally, stripping `undefined` members that Automerge rejects. Non-serializable values throw `"value must be JSON-serializable"`.
-- **Validation:** Throws clear errors: `"key required"`, `"value or patches required"`, `"use either value or patches, not both"`, `"replace is only valid with value"`, `"patches must be a non-empty array"`, `"each patch needs a non-empty string path"`, `"patch value required"`.
+- **Validation:** `reconcile: true` requires an object value and cannot be used with `replace: true` or `patches`. Each patch needs a value and a non-empty path of strings.
 - **TS-only:** `game:setState` routes through the TS `ActionRegistry` (consistent with `game:setProperty`, `game:mergeState`).
 
 ```javascript

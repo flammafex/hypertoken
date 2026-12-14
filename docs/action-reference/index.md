@@ -96,6 +96,8 @@ await engine.dispatch("game:setState", {
 `game:setState` accepts either a whole-key `value` or a non-empty `patches`
 array. Values are JSON-sanitized; non-JSON-serializable values are rejected.
 Use `replace: true` with a whole-key value to overwrite instead of merging.
+Use [`reconcile: true`](game-actions.md#game-state-and-lifecycle) to apply a
+complete next object without rewriting unchanged data.
 
 Dispatch history uses periodic checkpoints (every 50 actions, capped at five),
 not a snapshot for every action. `undo()` therefore restores to the nearest

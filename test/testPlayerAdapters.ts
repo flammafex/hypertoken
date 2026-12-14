@@ -22,7 +22,7 @@ import {
   type MoveLabel, type RLPlayerOptions,
 } from "../core/index.js";
 import { createPlayerMcpServer } from "../mcp/PlayerServer.js";
-import { sealedBids, type Moves, type View } from "./fixtures/sealedBids.js";
+import { sealedBids, setupSealedBids, type Moves, type View } from "./fixtures/sealedBids.js";
 
 let passed = 0;
 let failed = 0;
@@ -154,7 +154,7 @@ await test("hidden changes preserve all menus; visible changes cannot silently r
   const input = rl.observe();
   const tools = await mcp.callTool("game_observe");
   await match.engine.dispatch("game:setState", {
-    key: "game", replace: true, value: sealedBids.setup({ opponent: 8 }),
+    key: "game", replace: true, value: setupSealedBids({ opponent: 8 }),
   });
   deepStrictEqual(ui.observe(), first);
   deepStrictEqual(rl.observe(), input);

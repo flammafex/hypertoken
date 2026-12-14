@@ -15,13 +15,19 @@ APIs, not action types.
 | `game:nextPhase` | `{ phase }` | Sets phase and increments turn |
 | `game:setProperty` | `{ key, value }` | Sets one `gameState` property |
 | `game:mergeState` | `{ state }` | Assigns fields into `gameState` |
-| `game:setState` | `{ key, value?, replace?, patches? }` | Writes game-specific top-level state |
+| `game:setState` | `{ key, value?, replace?, reconcile?, patches? }` | Writes game-specific top-level state |
 | `game:getState` | none | Returns materialized game state |
 
 `game:setState` accepts either `value` or `patches`, never both. A patch is
 `{ path: string[], value }`; missing intermediate objects are created. Values
 are sanitized with JSON serialization, so `undefined`, functions, class
 instances, and other non-JSON values are not a supported state format.
+
+With `reconcile: true`, provide the complete next JSON object as `value`.
+Unchanged data is left in place, and keys omitted from the new object are
+deleted. Don't combine `reconcile: true` with `replace: true` or `patches`.
+Defined games apply the same reconciliation when committing the position
+and random cursor together.
 
 ```js
 await engine.dispatch("game:setState", {

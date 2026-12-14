@@ -5,11 +5,17 @@
 Use `await match.persist(storage, name, description)` to attach a storage
 adapter and save the document. `await game.resume(storage, name)` returns a
 new playable match, or `null` if no save exists. Both default to `"autosave"`.
-Resume checks the game ID and version in the document, then installs the
-definition's runtime without rerunning setup.
+Resume checks the game ID, version, and managed random state in the document,
+then installs the definition's runtime without rerunning setup or reseeding.
+Defined-game saves lacking random state cannot be resumed.
 
 For a JSON snapshot that also includes local action history, use
 `match.snapshot()` and `game.restore(snapshot)`. See the [worked example](../examples/custom-game.md#continue-a-match).
+
+Saves and snapshots of recorded matches preserve the decision prefix and
+checkpoints. Reconstruction checks that the current position still matches
+the journal's last checkpoint without rerunning the earlier moves. To
+verify those moves from setup, [export and replay the record](../concepts/deterministic-replay.md).
 
 ## Engine saves
 

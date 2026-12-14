@@ -17,14 +17,19 @@
  * core/random.ts
  */
 
+export const MULBERRY32_INCREMENT = 0x6D2B79F5;
+
+/** The output word for an already-advanced Mulberry32 state. */
+export function mixMulberry32(state: number): number {
+  let t = state | 0;
+  t = Math.imul(t ^ (t >>> 15), t | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return (t ^ (t >>> 14)) >>> 0;
+}
+
 /** Seedable PRNG (Mulberry32) for deterministic shuffles. */
 export function mulberry32(seed: number): () => number {
-  return function(): number {
-    let t = (seed += 0x6D2B79F5) | 0;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  return () => mixMulberry32(seed += MULBERRY32_INCREMENT) / 0x1_0000_0000;
 }
 
 /** Fisher–Yates shuffle (optionally using a seed). */

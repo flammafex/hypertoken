@@ -11,6 +11,15 @@ available via `git log`.
 ## [Unreleased]
 
 ### Added
+- Recorded matches keep their decision prefix across forks, snapshots, saves,
+  and compaction. Replay checks setup and every accepted decision for
+  divergence in the position, random cursor, observations, or rule outcome.
+- Matches created with `{ record: true }` can export a versioned JSON record
+  of setup inputs, seed, and accepted decisions. `game.replay()` rechecks
+  and applies those decisions through the same game rules.
+- Defined games can use a match-owned random stream in setup, moves, and
+  rules. An explicit seed reproduces draws, and forks and saves preserve the
+  current cursor. Rejected moves don't consume randomness.
 - Games can define player observations with a private view per seat, public
   turn or result information, and a finite legal move list. `match.observe(player)`
   reads one committed position. Play rechecks the list before validation.
@@ -32,6 +41,8 @@ available via `git log`.
 - Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.
 
 ### Changed
+- Updated the Automerge dependency to 3.5.0. Defined games now commit changes
+  to the settled position without rewriting unchanged data such as decks.
 - Reorganized the documentation around building TypeScript card and board games
   for humans, LLMs over MCP, and reinforcement-learning agents. Document state,
   sync, and multiplayer are now covered in an advanced section.

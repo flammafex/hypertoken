@@ -45,13 +45,15 @@ export const observations: ObservationDefinition<Position, Moves, View> = {
   },
 };
 
+export function setupSealedBids({ opponent, third }: Options): Position {
+  const hands: Position["hands"] = { Alice: [2, 7], Bob: [opponent] };
+  if (third !== undefined) hands.Cy = [third];
+  return { hands, deck: [`secret-${opponent}`], bids: {}, winners: null };
+}
+
 export const sealedBids: GameDefinition<Position, Moves, Options, View> = {
   id: "sealed-bids",
-  setup({ opponent, third }) {
-    const hands: Position["hands"] = { Alice: [2, 7], Bob: [opponent] };
-    if (third !== undefined) hands.Cy = [third];
-    return { hands, deck: [`secret-${opponent}`], bids: {}, winners: null };
-  },
+  setup: setupSealedBids,
   observations,
   moves: {
     bid: {

@@ -103,6 +103,55 @@ refusals. `BUSY` means another move is resolving on this match. `STALE_POSITION`
 means another write replaced the document before the move could commit. Read
 the current position and reconsider the decision before resubmitting.
 
+## Managed randomness
+
+Use the callback's `random` instead of `Math.random()` to make draws
+repeatable. The host can supply a seed from `0` to `2**32 - 1` as the second
+argument to `create`. If omitted, HyperToken generates one; the host can read
+it as `match.seed`. For a game with no setup options, pass `undefined` first.
+
+```ts
+const dice = defineGame<{ rolls: number[] }, { roll: void }>({
+  id: "dice",
+  setup: (_, { random }) => ({ rolls: [random.int(6) + 1] }),
+  moves: {
+    roll: {
+      apply: ({ state, random }) => ({ rolls: [...state.rolls, random.int(6) + 1] }),
+    },
+  },
+});
+
+const first = await dice.create(undefined, { seed: 42 });
+const second = await dice.create(undefined, { seed: 42 });
+await first.play("Ada", { type: "roll" });
+await second.play("Ada", { type: "roll" });
+// Both matches now have the same two rolls.
+```
+
+`random.next()` returns a number in `[0, 1)`, `random.int(maxExclusive)` draws
+an integer below the given bound (from `1` to `2**32`), and
+`random.shuffle(items)` returns a shuffled copy. Setup, move application, and
+rules draw from the same stream in execution order. Validators and observation
+callbacks cannot draw. Use `random` only while its callback is running, including
+awaited work; don't save it for later.
+
+A rule that returns `undefined` discards its tentative draws. An accepted move
+commits the new cursor along with the position. Rejected, failed, and stale
+moves do not advance it. Forks and saves preserve the cursor, so the next draw
+does not restart the stream.
+
+Keep the seed and saved document on the host. The generator is for repeatable
+play and simulation, not cryptographic unpredictability.
+
+## Record a match
+
+Pass `{ record: true }` in the second argument to `create()` and give setup
+only JSON inputs. After any move settles, `match.exportRecord()` returns a
+host-only JSON record that `game.replay()` can play from setup. It records
+accepted decisions and verifies they still produce the same positions and
+observations. It doesn't record snapshots. See [Replay with seeds](../concepts/deterministic-replay.md)
+for a complete example and recording limits.
+
 ## Player observations
 
 Use `match.observe(player)` to get one player's `view`, the public `status`,
@@ -299,10 +348,14 @@ if (resumed) await resumed.play("Bo", { type: "take", payload: { count: 1 } });
 | `game.restore(match.snapshot())` | Restores the snapshot's serialized Engine history without replaying it. |
 | `await game.resume(storage, name)` | Starts empty. Returns `null` if the save is missing. |
 
-The document stores the game's `id` and `version`. Use a stable ID and increase
-the version (a positive integer, default `1`) when old positions become
-incompatible. Loading a mismatched save throws before installing game code.
-Keep any setup options needed for later play in the position.
+If recording was enabled, each of these operations preserves the replay
+record up to the captured position, independently of local Engine history.
+
+The document stores the game's `id`, `version`, and managed random state. Use a
+stable ID and increase the version (a positive integer, default `1`) when old
+positions become incompatible. Loading a mismatched save or a save without a
+valid random state throws before installing game code. Keep any setup options
+needed for later play in the position.
 
 Moves and required rules come from the definition. If your game also uses
 Engine policies, listeners, or a [Rule Engine](../architecture/rule-engine.md),
@@ -325,14 +378,17 @@ room, the server determines the player ID from the connection.
 
 `match.engine` is the host's Engine. Setup dispatches `game:setState` to
 initialize `doc.game`. Host and session play dispatch the match-local `game:play`
-action with `{ player, move }`. Its handler uses `context.mutate("game:setState", …)`
-to replace `doc.game`, so a successful move records one decision in history and
-emits one `engine:action`. A rejected move adds no history entry. The separate
+action with `{ player, move }`. A local commit handler updates `doc.game` and
+the random cursor in one transaction without rewriting unchanged fields.
+Return the complete next position; omitted fields are deleted. A successful
+move records one decision in history and emits one `engine:action`, even if
+the position didn't change. A rejected move adds no history entry. The separate
 [Rule Engine](../architecture/rule-engine.md) observes committed actions and may
 issue further actions asynchronously. Put required consequences in `rules` so
 all play methods wait for them.
 
-This whole-position model suits local or server-ordered play. For lower-level
-operations on `Stack`, `Source`, and `Space`, or field-level updates to shared
-documents, see [custom actions](../action-reference/custom-actions.md) and
-[game actions](../action-reference/game-actions.md).
+This whole-position model suits local or server-ordered play. Merging
+concurrent writes does not check that the combined position is legal. For
+lower-level operations on `Stack`, `Source`, and `Space`, or field-level
+updates to shared documents, see [custom actions](../action-reference/custom-actions.md)
+and [game actions](../action-reference/game-actions.md).

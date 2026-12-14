@@ -23,6 +23,8 @@ import { IActionPayload, IToken } from "../core/types.js";
 import { Stack } from "../core/Stack.js";
 import { Source } from "../core/Source.js";
 import { shuffleArray } from "../core/random.js";
+import { isPlainObject } from "./gameData.js";
+import { reconcileValue } from "./stateReconciliation.js";
 import type { IEngineAgent } from "./types.js";
 import type {
   StackInsertAtPayload, StackSwapPayload, StackDiscardPayload,
@@ -605,8 +607,9 @@ const GameActions: ActionRegistryType = {
    * writes through engine.dispatch() instead of raw session.change(). Routes
    * through the ActionRegistry fallback.
    */
-  "game:setState": (engine, { key, value, replace, patches } = {} as GameSetStatePayload) => {
+  "game:setState": (engine, { key, value, replace, reconcile, patches } = {} as GameSetStatePayload) => {
     if (typeof key !== "string" || !key) throw new Error("key required");
+    if (reconcile && (replace || patches !== undefined)) throw new Error("reconcile cannot be combined with replace or patches");
     if (value === undefined && !patches) throw new Error("value or patches required");
     if (value !== undefined && patches) throw new Error("use either value or patches, not both");
     if (replace && patches) throw new Error("replace is only valid with value");
@@ -619,15 +622,22 @@ const GameActions: ActionRegistryType = {
         if (p.value === undefined) throw new Error("patch value required");
       }
     }
-    // JSON.sanitize centrally: strips undefined members Automerge rejects.
+    // Detach JSON and strip undefined members Automerge rejects.
     const sanitize = (v: any): any => {
-      if (JSON.stringify(v) === undefined) throw new Error("value must be JSON-serializable");
-      return JSON.parse(JSON.stringify(v));
+      const json = JSON.stringify(v);
+      if (json === undefined) throw new Error("value must be JSON-serializable");
+      return JSON.parse(json);
     };
     const sValue = value !== undefined ? sanitize(value) : undefined;
+    if (reconcile && !isPlainObject(sValue)) throw new Error("reconcile requires a JSON object value");
     const sPatches = patches ? patches.map((p: { path: string[]; value: any }) => ({ path: p.path, value: sanitize(p.value) })) : undefined;
+    const state = reconcile ? engine.session.state : undefined;
+    const current = state && Object.hasOwn(state, key) ? state[key] : undefined;
+    const previous = isPlainObject(current) ? sanitize(current) : undefined;
     engine.session.change("game:setState", (doc: any) => {
-      if (sPatches) {
+      if (reconcile) {
+        reconcileValue(() => doc, key, previous, sValue);
+      } else if (sPatches) {
         if (!doc[key]) doc[key] = {};
         const root = doc[key];
         for (const p of sPatches) {

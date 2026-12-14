@@ -37,7 +37,9 @@ console.log(`Dealt: ${card.label}`);
 
 To write a game, use [`defineGame()`](docs/examples/custom-game.md) from the package root. Define setup, typed moves, legality checks, and automatic rules once. Each `await game.create(options)` starts an independent match. `await match.playChecked(player, move)` resolves the move and its rules together, so a rejected move leaves the position intact.
 
-Try a move on `match.fork()` or [continue from a snapshot](docs/examples/custom-game.md#continue-a-match) with `game.restore(match.snapshot())`. Both return playable matches with the same moves and rules.
+Try a move on `match.fork()` or [continue from a snapshot](docs/examples/custom-game.md#continue-a-match) with `game.restore(match.snapshot())`. Both retain the position and its [managed random stream](docs/examples/custom-game.md#managed-randomness). Use `game.create(options, { seed: 42 })` to reproduce draws from the start.
+
+To replay decisions rather than load a position, start with `{ record: true }` and pass the [exported JSON record](docs/concepts/deterministic-replay.md) to `game.replay()`. Replay reports the first step that no longer matches.
 
 For hidden information, define [player observations](docs/examples/custom-game.md#player-observations). `match.observe(player)` returns that player's view, public game status, and legal moves. Give a UI or bot a [player session](docs/examples/custom-game.md#player-sessions) with `match.forPlayer("Ada")`.
 
@@ -61,7 +63,7 @@ Use [player adapters](docs/examples/custom-game.md#player-adapters) to mix a hum
 
 ## Advanced: state, sync & multiplayer
 
-Engine-backed games keep their state in an [Automerge document](docs/concepts/crdt-state.md). This supports [save and resume](docs/persistence/index.md), [branching](docs/concepts/forkable-worlds.md) for what-if analysis or AI lookahead, and optional [relay-assisted peer sync](docs/networking/peer-sync.md). You can [replay a recorded action sequence](docs/concepts/deterministic-replay.md) with the same initial state, seeds, and other inputs. Resuming restores state, not the action log.
+Engine-backed games keep their state in an [Automerge document](docs/concepts/crdt-state.md). This supports [save and resume](docs/persistence/index.md), [branching](docs/concepts/forkable-worlds.md) for what-if analysis or AI lookahead, and optional [relay-assisted peer sync](docs/networking/peer-sync.md). Recorded matches keep their decision prefix across saves and forks.
 
 CRDT merge makes replicas converge; it does not make the result legal. For competitive moves or hidden information, use an [authoritative server](docs/networking/authoritative-server.md) that validates moves and sends each player only what they can see.
 

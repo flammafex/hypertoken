@@ -40,16 +40,29 @@ export { loadTokenSetJSON } from "./loaders/tokenSetLoader.js";
 export { Engine } from "../engine/Engine.js";
 export { defineGame } from "../engine/GameDefinition.js";
 export type {
+  GameCreateOptions,
   GameDefinition,
   GameInstance,
   GameMove,
   GameRule,
+  GameSetupContext,
   GameSnapshot,
   MoveContext,
   MoveDefinition,
   MoveOutcome,
   MoveRejectionCode,
+  MoveValidationContext,
 } from "../engine/GameDefinition.js";
+export type { GameRandom } from "../engine/GameRandom.js";
+export { GameReplayDivergenceError } from "../engine/GameRecord.js";
+export type {
+  GameDecision,
+  GameRecord,
+  GameRecordValue,
+  GameReplayCheckpoint,
+  GameReplayComponent,
+  RecordedGameDecision,
+} from "../engine/GameRecord.js";
 export type { GameStatus, ObservationDefinition, PlayerObservation } from "../engine/PlayerObservation.js";
 export type { PlayerMoveOutcome, PlayerSession } from "../engine/PlayerSession.js";
 export {

@@ -137,10 +137,12 @@ try {
   const consumerTypecheck = join(temporaryDirectory, "package-typecheck.ts");
   await writeFile(consumerTypecheck, `
 import {
-  Engine, defineGame, loadTokenSetJSON,
+  Engine, GameReplayDivergenceError, defineGame, loadTokenSetJSON,
   createHumanAdapter, createMcpAdapter, createRLAdapter,
   type PlayerAdapter, type PlayerMenu, type RLPlayerFrame,
   type GameDefinition, type GameMove, type GameRule, type GameSnapshot, type MoveOutcome, type MoveRejectionCode,
+  type GameCreateOptions, type GameRandom, type GameSetupContext, type MoveValidationContext,
+  type GameRecord, type GameDecision, type GameRecordValue, type GameReplayCheckpoint, type RecordedGameDecision,
   type GameStatus, type ObservationDefinition, type PlayerObservation, type PlayerSession, type PlayerMoveOutcome,
 } from ${JSON.stringify(packageJson.name)};
 import { parseTokenSetObject } from ${JSON.stringify(`${packageJson.name}/core/loaders/tokenSetLoader.js`)};
@@ -165,7 +167,13 @@ const observations: ObservationDefinition<{ total: number }, Moves, View> = {
   status: state => state.total < 10
     ? { phase: "playing", activePlayers: ["Ada"] }
     : { phase: "finished", winners: ["Ada"] },
-  view: ({ state }) => ({ score: state.total }),
+  view(context) {
+    // @ts-expect-error projections do not receive the host seed
+    context.seed;
+    // @ts-expect-error projections cannot draw randomness
+    context.random;
+    return { score: context.state.total };
+  },
   legalMoves(context) {
     // @ts-expect-error move enumeration only receives the projected view
     context.state.total;
@@ -174,7 +182,12 @@ const observations: ObservationDefinition<{ total: number }, Moves, View> = {
 };
 const cap: GameRule<{ total: number }, Moves> = {
   name: "cap",
-  async resolve({ state, move, reject }) {
+  async resolve(context) {
+    const { state, move, reject } = context;
+    const random: GameRandom = context.random;
+    const sample: number = random.next();
+    // @ts-expect-error rule resolution cannot replace its random source
+    context.random = random;
     if (move.type === "add" && move.payload.points > 10) reject("Too many points");
     return state.total > 10 ? { total: 10 } : undefined;
   },
@@ -182,14 +195,29 @@ const cap: GameRule<{ total: number }, Moves> = {
 const rules: GameDefinition<{ total: number }, Moves, { start: number }, View> = {
   id: "score",
   version: 2,
-  setup: ({ start }) => ({ total: start }),
+  setup: ({ start }, context) => {
+    const { random }: GameSetupContext = context;
+    const cards: readonly ("A" | "B")[] = ["A", "B"];
+    const shuffled: ("A" | "B")[] = random.shuffle(cards);
+    return { total: start };
+  },
   install(engine) {
     engine.on("engine:action", () => {});
   },
   moves: {
     add: {
-      validate: async (_, { points }) => points > 0,
-      apply: async ({ state }, { points }) => ({ total: state.total + points }),
+      validate: async (context, { points }) => {
+        const validation: MoveValidationContext<{ total: number }> = context;
+        // @ts-expect-error validation cannot draw randomness
+        context.random;
+        return points > 0;
+      },
+      apply: async (context, { points }) => {
+        const index: number = context.random.int(10);
+        // @ts-expect-error move application cannot replace its random source
+        context.random = context.random;
+        return { total: context.state.total + points };
+      },
     },
     reset: { apply: () => ({ total: 0 }) },
   },
@@ -198,7 +226,11 @@ const rules: GameDefinition<{ total: number }, Moves, { start: number }, View> =
 };
 async function play() {
   const game = defineGame(rules);
-  const match = await game.create({ start: 1 });
+  const createOptions: GameCreateOptions = { seed: 42, record: true };
+  const match = await game.create({ start: 1 }, createOptions);
+  const seed: number = match.seed;
+  // @ts-expect-error the host seed is read-only
+  match.seed = 7;
   const move: GameMove<Moves> = { type: "add", payload: { points: 2 } };
   await match.play("Ada", move);
   await match.play("Ada", { type: "reset" });
@@ -214,6 +246,33 @@ async function play() {
   }
   // @ts-expect-error checked moves enforce the same payload type
   await match.playChecked("Ada", { type: "add", payload: "two" });
+  const record: GameRecord<Moves> = match.exportRecord();
+  const recordVersion: 2 = record.version;
+  const initial: GameReplayCheckpoint = record.initial;
+  const entry: RecordedGameDecision<Moves> = record.decisions[0];
+  const after: GameReplayCheckpoint = entry.after;
+  const appliedRules: readonly string[] = entry.appliedRules;
+  const command: GameDecision<Moves> = { player: entry.player, move: entry.move };
+  // @ts-expect-error plain decisions do not expose replay evidence
+  command.after;
+  // @ts-expect-error recorded rule names are read-only
+  entry.appliedRules.push("cap");
+  const options: GameRecordValue | undefined = record.options;
+  // @ts-expect-error record metadata is read-only
+  record.seed = 7;
+  // @ts-expect-error the decision sequence is read-only
+  record.decisions.push(entry);
+  const input: unknown = JSON.parse(JSON.stringify(record));
+  const replayed = await game.replay(input).catch((error: unknown) => {
+    if (error instanceof GameReplayDivergenceError) {
+      const index: number | null = error.decisionIndex;
+      const component: "position" | "random" | "observations" | "rules" = error.component;
+    }
+    throw error;
+  });
+  const replayedMatch: typeof match = replayed;
+  // @ts-expect-error replay preserves the game's move payload types
+  await replayed.play("Ada", { type: "add", payload: "two" });
   const saved: GameSnapshot = match.snapshot();
   const branch = game.restore(saved).fork();
   const observed: PlayerObservation<View, Moves> = branch.observe("Ada");
@@ -221,8 +280,16 @@ async function play() {
   if (status.phase === "playing") await branch.play(observed.player, observed.legalMoves[0]);
   // @ts-expect-error the host position is not part of the player view
   observed.view.total;
+  // @ts-expect-error the player view does not include the host seed
+  observed.view.seed;
+  // @ts-expect-error the player view cannot draw randomness
+  observed.view.random;
   // @ts-expect-error the observation does not include the Engine
   observed.engine;
+  // @ts-expect-error the observation does not include the host seed
+  observed.seed;
+  // @ts-expect-error observations cannot draw randomness
+  observed.random;
   // @ts-expect-error choices are read-only
   observed.legalMoves.push(move);
   const session: PlayerSession<View, Moves> = branch.forPlayer("Ada");
@@ -238,6 +305,14 @@ async function play() {
   }
   // @ts-expect-error the player has no Engine access
   session.engine;
+  // @ts-expect-error the player has no access to the host seed
+  session.seed;
+  // @ts-expect-error the session cannot draw randomness
+  session.random;
+  // @ts-expect-error only the host can export a game record
+  session.exportRecord();
+  // @ts-expect-error a player session cannot replay a game record
+  await session.replay(input);
   // @ts-expect-error a session's identity is fixed
   session.player = "Bo";
   // @ts-expect-error observations cannot be requested for another player
@@ -298,7 +373,7 @@ async function play() {
   // @ts-expect-error reset takes no payload
   await match.play("Ada", { type: "reset", payload: { points: 1 } });
 
-  const inferred = await defineGame({
+  const inferredGame = defineGame({
     id: "inferred",
     setup: () => ({ total: 0 }),
     moves: { add: { apply: ({ state }, points: number) => ({ total: state.total + points }) } },
@@ -308,7 +383,9 @@ async function play() {
       view: ({ state }) => ({ visible: state.total }),
       legalMoves: ({ view }) => [{ type: "add", payload: view.visible + 2 }],
     },
-  }).create();
+  });
+  const inferred = await inferredGame.create();
+  await inferredGame.create(undefined, createOptions);
   const visible: number = inferred.observe("Ada").view.visible;
   const seat = inferred.forPlayer("Ada");
   const projected: number = seat.observe().view.visible;
@@ -335,6 +412,8 @@ async function play() {
 
   const smokeModule = join(temporaryDirectory, "package-smoke.mjs");
   await writeFile(smokeModule, `
+import { deepStrictEqual, rejects } from "node:assert/strict";
+
 const packageName = ${JSON.stringify(packageJson.name)};
 const pkg = await import(packageName);
 if (typeof pkg.Engine !== "function") throw new Error("root import did not export Engine");
@@ -386,6 +465,59 @@ if (refused.status !== "rejected" || refused.code !== "ILLEGAL_MOVE" || up.state
     failed.status !== "failed" || failed.stateMayHaveChanged || down.state.count !== -1) {
   throw new Error("unsuccessful move changed the position or returned the wrong outcome");
 }
+const drawGame = (offset = 0) => pkg.defineGame({
+  id: "seeded-draws",
+  setup: (_, { random }) => ({ draw: random.next() }),
+  moves: { draw: { apply: ({ random }) => ({ draw: random.next() + offset }) } },
+});
+const draws = drawGame();
+const seed = 42;
+const seeded = await draws.create(undefined, { seed, record: true });
+const twin = await draws.create(undefined, { seed });
+if (seeded.seed !== seed || twin.seed !== seed || seeded.state.draw !== twin.state.draw) {
+  throw new Error("equal match seeds did not produce equal setup draws");
+}
+await seeded.play("A", { type: "draw" });
+const previous = seeded.state.draw;
+const restored = draws.restore(JSON.parse(JSON.stringify(seeded.snapshot())));
+const forked = seeded.fork();
+await seeded.play("A", { type: "draw" });
+const next = seeded.state.draw;
+if (!(next >= 0 && next < 1) || next === previous) {
+  throw new Error("seeded moves did not advance the draw stream");
+}
+const record = JSON.parse(JSON.stringify(seeded.exportRecord()));
+if (record.format !== "hypertoken.game-record" || record.version !== 2 || record.gameId !== draws.id ||
+    record.gameVersion !== draws.version || record.seed !== seed || record.decisions.length !== 2) {
+  throw new Error("installed game exported an invalid record");
+}
+const isDrawCheckpoint = checkpoint =>
+  typeof checkpoint?.position === "string" && /^[0-9a-f]{16}$/.test(checkpoint.position) &&
+  Number.isInteger(checkpoint.cursor) && checkpoint.cursor >= 0 && checkpoint.cursor <= 0xffff_ffff &&
+  !Object.hasOwn(checkpoint, "observations");
+if (!isDrawCheckpoint(record.initial) || !record.decisions.every(entry => isDrawCheckpoint(entry.after))) {
+  throw new Error("installed game exported invalid replay checkpoints");
+}
+deepStrictEqual(record.decisions.map(({ after, ...decision }) => decision),
+  Array.from({ length: 2 }, () => ({ player: "A", move: { type: "draw" }, appliedRules: [] })),
+  "installed game exported invalid recorded decisions");
+const prefix = { ...record, decisions: record.decisions.slice(0, 1) };
+for (const match of [restored, forked]) {
+  deepStrictEqual(match.exportRecord(), prefix, "match reconstruction changed the recorded prefix");
+  await match.play("A", { type: "draw" });
+  if (match.seed !== seed || match.state.draw !== next) {
+    throw new Error("match reconstruction did not preserve the seeded draw stream");
+  }
+  deepStrictEqual(match.exportRecord(), record, "match reconstruction recorded different evidence for the next draw");
+}
+const replayedPrefix = await draws.replay(prefix);
+if (replayedPrefix.state.draw !== previous) throw new Error("record replay did not reproduce the decision prefix");
+deepStrictEqual(JSON.parse(JSON.stringify(replayedPrefix.exportRecord())), prefix, "prefix replay changed the record");
+const replayed = await draws.replay(record);
+deepStrictEqual(replayed.state, seeded.state, "record replay did not reproduce the next draw");
+await rejects(() => drawGame(1).replay(record), error =>
+  error instanceof pkg.GameReplayDivergenceError && error.decisionIndex === 0 && error.component === "position",
+  "replay did not identify the first divergent position for a changed definition with the same identity");
 const shared = await counter(1).create();
 const human = pkg.createHumanAdapter(shared.forPlayer("A"));
 const model = pkg.createMcpAdapter(shared.forPlayer("B"));

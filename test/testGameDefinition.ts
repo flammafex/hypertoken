@@ -14,7 +14,9 @@
  * limitations under the License.
  */
 
-import { defineGame, Engine } from "../core/index.js";
+import { deepStrictEqual } from "node:assert/strict";
+import { getHeads, inspectChange, stats } from "@automerge/automerge";
+import { Chronicle, defineGame, Engine } from "../core/index.js";
 import type { GameDefinition, GameMove, GameSnapshot, MoveOutcome } from "../core/index.js";
 import { MemoryAdapter } from "../core/storage/MemoryAdapter.js";
 import { Policy } from "../engine/Policy.js";
@@ -121,6 +123,123 @@ await test("one move records the submitted decision and runs one dispatch lifecy
   assert(match.state.pile.remaining === 2, "state reads should be detached from the Chronicle");
 });
 
+await test("a settled move reconciles nested maps and lists to the exact position", async () => {
+  const initial = {
+    retired: true,
+    table: {
+      reserve: 1,
+      phase: "waiting",
+      marker: { seat: 2 },
+      deck: [1, 2, 3, 4],
+      hands: [{ score: 1, stale: true, cards: [8] }, [3, 5]],
+    },
+  };
+  const next = {
+    ready: true,
+    table: {
+      pot: 2,
+      phase: { round: 1 },
+      marker: [2],
+      deck: [3, 1, 2],
+      hands: [{ score: 2, paid: false, cards: [8, 9] }, [5, 3], { score: 0, cards: [] }],
+    },
+  };
+  const match = await defineGame<typeof initial | typeof next, { advance: void }>({
+    id: "nested-position",
+    setup: () => initial,
+    moves: { advance: { apply: () => next } },
+  }).create();
+  await match.play("Alice", { type: "advance" });
+  deepStrictEqual(match.state, next);
+});
+
+await test("turns and front draws write one Automerge op each and an accepted no-op writes none", async () => {
+  const deck = Array.from({ length: 52 }, (_, card) => ({ rank: card % 13 + 1, suit: Math.floor(card / 13) }));
+  const initial = { table: { turn: 0, deck } };
+  const match = await defineGame<typeof initial, { advance: void; wait: void; draw: void }>({
+    id: "fixed-deck",
+    setup: () => initial,
+    moves: {
+      advance: { apply: ({ state }) => ({ table: { ...state.table, turn: state.table.turn + 1 } }) },
+      wait: { apply: ({ state }) => ({ ...state }) },
+      draw: { apply: ({ state }) => ({ table: { ...state.table, deck: state.table.deck.slice(1) } }) },
+    },
+  }).create();
+  for (let turn = 1; turn <= 5; turn++) {
+    const before = stats(match.engine.session.state);
+    await match.play("Alice", { type: "advance" });
+    const added = stats(match.engine.session.state).numOps - before.numOps;
+    assert(added === 1, `turn ${turn}: expected one Automerge op, got ${added}`);
+  }
+  const before = stats(match.engine.session.state);
+  const history = match.engine.history.length;
+  const result = await match.playChecked("Alice", { type: "wait" });
+  assert(result.status === "accepted", "the unchanged position should still be an accepted move");
+  const after = stats(match.engine.session.state);
+  assert(after.numOps === before.numOps && after.numChanges === before.numChanges,
+    "an unchanged position should not add Automerge ops or changes");
+  assert(match.engine.history.length === history + 1 && match.engine.history[history].type === "game:play",
+    "an accepted no-op should record exactly one action");
+  deepStrictEqual(match.state, { table: { turn: 5, deck } });
+  await match.play("Alice", { type: "draw" });
+  const doc = match.engine.session.state;
+  assert(stats(doc).numChanges === after.numChanges + 1, "a front draw should commit one change");
+  // stats().numOps doesn't count list deletion ops; inspect the committed change.
+  const [head] = getHeads(doc);
+  deepStrictEqual(inspectChange(doc, head)?.ops.map(op => op.action), ["del"],
+    "a front draw should remove one list member without rewriting the tail");
+  deepStrictEqual(match.state, { table: { turn: 5, deck: deck.slice(1) } });
+});
+
+await test("reconciliation rejects replace, patches and non-object values before writing", async () => {
+  const engine = new Engine();
+  await engine.dispatch("game:setState", { key: "position", value: { turn: 1 } });
+  const before = engine.session.saveToBase64();
+  const history = engine.history.length;
+  for (const [args, expected] of [
+    [{ value: { turn: 2 }, replace: true }, /replace or patches/],
+    [{ patches: [{ path: ["turn"], value: 2 }] }, /replace or patches/],
+    [{ value: 2 }, /JSON object/],
+  ] as const) {
+    const result = await engine.dispatchChecked("game:setState", { key: "position", reconcile: true, ...args });
+    assert(!result.ok && expected.test(result.error.message) && !result.error.stateMayHaveChanged,
+      `expected reconcile to reject ${JSON.stringify(args)}`);
+    assert(engine.session.saveToBase64() === before && engine.history.length === history,
+      "a rejected reconcile request must not change the document or enter history");
+  }
+});
+
+await test("a destination veto rolls back a reconciled write", async () => {
+  const next = { turn: 2 };
+  class VetoingChronicle extends Chronicle {
+    veto = false;
+
+    override change(message: string, write: Parameters<Chronicle["change"]>[1], source?: string): void {
+      super.change(message, doc => {
+        write(doc);
+        if (this.veto) {
+          deepStrictEqual(JSON.parse(JSON.stringify(doc.position)), next);
+          throw new Error("Destination vetoed the write");
+        }
+      }, source);
+    }
+  }
+  const session = new VetoingChronicle();
+  const engine = new Engine({ session });
+  await engine.dispatch("game:setState", { key: "position", value: { turn: 1, retired: true } });
+  const before = session.saveToBase64();
+  const history = engine.history.length;
+  let published = 0;
+  engine.on("state:updated", () => published++);
+  session.veto = true;
+  const result = await engine.dispatchChecked("game:setState", { key: "position", value: next, reconcile: true });
+  assert(!result.ok, "expected the destination to veto the write");
+  assert(result.error.message === "Destination vetoed the write" && !result.error.stateMayHaveChanged,
+    `expected the veto after staging the reconciled fields, got: ${result.error.message}`);
+  assert(session.saveToBase64() === before && engine.history.length === history && published === 0,
+    "the vetoed transaction must not change the document, enter history or notify state observers");
+});
+
 await test("invalid players, payloads and undeclared moves cannot change the position", async () => {
   const match = await defineGame(rules).create({ size: 2 });
   const before = match.engine.session.saveToBase64();
@@ -194,6 +313,7 @@ await test("automatic rules settle in priority order before publishing one posit
   const match = await game.create({ size: 5 });
   const other = await game.create({ size: 8 });
   const before = match.engine.session.saveToBase64();
+  const changes = stats(match.engine.session.state).numChanges;
   const history = match.engine.history.length;
   const seen: Position[] = [];
   match.engine.on("state:updated", () => seen.push(match.state));
@@ -215,8 +335,11 @@ await test("automatic rules settle in priority order before publishing one posit
   const result: MoveOutcome = await pending;
   assert(result.status === "accepted" && result.appliedRules.join() === "score,advance",
     "a later rule must be able to enable an earlier rule");
-  assert(match.engine.history.length === history + 1, "one decision must record one action");
+  assert(match.engine.history.length === history + 1 && match.engine.history[history].type === "game:play",
+    "one decision must record one game:play action");
   assert(match.engine.history[history].result === result, "the action must record the settled result");
+  assert(stats(match.engine.session.state).numChanges === changes + 1,
+    "the settled move and its consequences must commit in one Chronicle transaction");
   assert(seen.length === 1 && seen[0].pile.remaining === 3 && seen[0].bonus === 2 && seen[0].player === "Bob",
     "only the settled position should be visible, using the originally submitted payload");
 });
@@ -351,9 +474,9 @@ await test("fork, snapshot restore and storage resume continue the same executab
   const definition: GameDefinition<Position, Moves, { size: number }> = {
     ...rules,
     version: 2,
-    setup(options) {
+    setup(options, context) {
       setups++;
-      return rules.setup(options);
+      return rules.setup(options, context);
     },
     rules: [{
       name: "double",

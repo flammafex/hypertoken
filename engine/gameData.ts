@@ -21,7 +21,7 @@ export function isPlainObject(value: unknown): boolean {
 }
 
 // Freeze a detached copy, never the caller's data or the document itself.
-export function snapshot<T>(value: T): T {
+export function snapshot<T>(value: T, orderedKeys = false): T {
   const json = JSON.stringify(value, (_key, part) => {
     if (typeof part === "number" && !Number.isFinite(part)) {
       throw new TypeError("Game data requires finite numbers.");
@@ -32,8 +32,13 @@ export function snapshot<T>(value: T): T {
     }
     return part;
   });
-  return JSON.parse(json, (_key, part) =>
-    part !== null && typeof part === "object" ? Object.freeze(part) : part);
+  return JSON.parse(json, (_key, part) => {
+    if (part === null || typeof part !== "object") return part;
+    if (orderedKeys && !Array.isArray(part)) {
+      return Object.freeze(Object.fromEntries(Object.keys(part).sort().map(key => [key, part[key]])));
+    }
+    return Object.freeze(part);
+  });
 }
 
 /** Compare JSON snapshots by value. Object key order is insignificant; array order matters. */
