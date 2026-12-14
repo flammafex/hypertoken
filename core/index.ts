@@ -54,7 +54,13 @@ export type {
   MoveValidationContext,
 } from "../engine/GameDefinition.js";
 export type { GameRandom } from "../engine/GameRandom.js";
+export { simulateBatch, simulateMatch } from "../engine/GameSimulation.js";
+export type {
+  SimulationAgent, SimulationBatchOptions, SimulationBatchResult, SimulationBatchSummary,
+  SimulationCase, SimulationOptions, SimulationResult,
+} from "../engine/GameSimulation.js";
 export { GameReplayDivergenceError } from "../engine/GameRecord.js";
+export type { GameReplayDebugger } from "../engine/GameReplay.js";
 export type {
   GameDecision,
   GameRecord,

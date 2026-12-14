@@ -11,6 +11,13 @@ available via `git log`.
 ## [Unreleased]
 
 ### Added
+- `game.debugReplay()` steps through verified decision boundaries, shows the
+  host position and each seat's observation, and forks playable alternatives.
+- `simulateBatch()` runs reproducible ranges of independent matches, reports
+  results and win counts, and can retain replay records for unfinished cases.
+- `simulateMatch()` runs one match through checked moves with a decision
+  budget, private seat observations, and independent agent randomness.
+  `match.status()` reads public turn or outcome information without a seat.
 - Recorded matches keep their decision prefix across forks, snapshots, saves,
   and compaction. Replay checks setup and every accepted decision for
   divergence in the position, random cursor, observations, or rule outcome.

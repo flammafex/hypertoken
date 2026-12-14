@@ -154,7 +154,8 @@ for a complete example and recording limits.
 
 ## Player observations
 
-Use `match.observe(player)` to get one player's `view`, the public `status`,
+Use `match.status()` to read the public turn or result without projecting a
+private view. Use `match.observe(player)` to get one player's `view`, the public `status`,
 and their `legalMoves` from the same committed position. The host picks the
 player ID. Give the player the observation, keeping `match.state`, the Engine,
 history and saves on the host.
@@ -317,10 +318,155 @@ A private change invisible to the seat preserves its menu. A successful move
 consumes it, even when the visible position stays the same. IDs are local to
 one adapter; create fresh adapters for reconstructed matches.
 
+## Simulate a match
+
+`simulateMatch()` advances a match that defines player observations. Use the
+auction above to try a strategy on a fork:
+
+```ts
+import { simulateMatch, type SimulationAgent } from "hypertoken-monorepo";
+
+const liveAuction = await auction.create(undefined, { seed: 42, record: true });
+const trial = liveAuction.fork();
+const highest: SimulationAgent<BidView, Bids> = ({ view }) =>
+  view.hand.indexOf(Math.max(...view.hand));
+
+const result = await simulateMatch(trial, {
+  maxDecisions: 3,
+  agentSeed: 7,
+  agents: {
+    Ada: highest,
+    Bo: ({ legalMoves }, random) => random.int(legalMoves.length),
+    Cy: highest,
+  },
+});
+if (result.status === "finished") {
+  console.log(result.winners, result.decisionCount); // ["Cy"], 3
+}
+const verified = await auction.replay(trial.exportRecord());
+console.log(liveAuction.status()); // All three seats can still bid.
+```
+
+Each agent receives the same frozen observation as its player session and a
+separate random stream. Return the zero-based index of a legal move, directly
+or in a promise. The host takes the first seat in `activePlayers` with a
+nonempty menu, awaits its choice, and submits that command through
+`playChecked()`. After each accepted move it waits for any attached Rule
+Engine to settle before reading the next turn. For games with several
+eligible players, the order in `activePlayers` sets priority.
+
+`agentSeed` is an unsigned 32-bit integer (default `0`). Each invocation starts
+fresh streams by seat ID. Extra draws by one agent don't affect other agents or
+game randomness. Use the stream only during that agent's callback. To reproduce
+choices, use the same starting position, agent seed, and deterministic agents
+with fresh local state. To replay decisions from an external model, enable
+[recording](../concepts/deterministic-replay.md) when creating the match.
+
+`decisionCount` counts accepted moves in this call, including moves that leave
+the position unchanged. `maxDecisions` is a required nonnegative safe integer.
+It bounds the number of decisions; asynchronous callbacks must still settle.
+
+| `result.status` | Meaning |
+| --- | --- |
+| `finished` | `winners` lists the winning seats, or is empty for a draw. Finishing on the last allowed move counts as finished. |
+| `limit` | The game is still playing and the budget ran out. `activePlayers` identifies the current turn. |
+| `stalled` | No active seat has a legal move. `activePlayers` can be empty. |
+| `rejected` | A checked move was refused or the position changed while an agent was choosing. Inspect `player`, `move`, `code`, and `message`. |
+| `failed` | `stage` identifies an `observation`, `agent`, or `move` error. A missing agent or invalid index is an agent error. |
+
+The host gets the result on the first stop, without automatic retries. Keep
+diagnostics on the host. Only accepted decisions enter a recorded match.
+Starting with invalid options, a busy match, or another simulation already
+running on the match rejects the call. Use a separate fork for each trial.
+
+To [debug the replay](../concepts/deterministic-replay.md#step-through-a-record),
+inspect Cy's menu just before the final bid and try the lower card:
+
+```ts
+const debug = await auction.debugReplay(trial.exportRecord());
+try {
+  await debug.seek(2);
+  const cy = debug.observe("Cy");
+  console.log(cy.view.hand); // [1, 9]
+  const alternative = debug.fork();
+  await alternative.play(cy.player, cy.legalMoves[0]);
+  await debug.stepForward();
+  console.log(debug.status());       // { phase: "finished", winners: ["Cy"] }
+  console.log(alternative.status()); // { phase: "finished", winners: ["Ada"] }
+} finally {
+  await debug.close();
+}
+```
+
+## Simulate a batch
+
+Use `simulateBatch()` with the compiled game and the same setup inputs you
+would pass to `create()`. This experiment gives Ada the highest-card strategy
+from above and lets Bo and Cy choose at random:
+
+```ts
+import { simulateBatch, type SimulationBatchOptions } from "hypertoken-monorepo";
+
+const experiment: SimulationBatchOptions<BidView, Bids> = {
+  seed: 42,
+  count: 1_000,
+  maxDecisions: 3,
+  createAgents: () => ({
+    Ada: highest,
+    Bo: ({ legalMoves }, random) => random.int(legalMoves.length),
+    Cy: ({ legalMoves }, random) => random.int(legalMoves.length),
+  }),
+};
+const batch = await simulateBatch(auction, undefined, experiment);
+console.log(batch.summary.wins, batch.summary.draws);
+console.log(batch.summary.statusCounts, batch.summary.meanDecisions);
+
+// Rerun one case with recording enabled, without executing cases 0–416.
+const [entry] = (await simulateBatch(auction, undefined, {
+  ...experiment, startIndex: 417, count: 1, record: true,
+})).cases;
+if (entry.record) {
+  const replayed = await auction.replay(entry.record);
+  console.log(replayed.status());
+}
+```
+
+The batch seed and each absolute, zero-based index determine a game `seed`
+and an `agentSeed`. Running a range separately gives the same cases as taking
+that slice of a larger run. Keep the seed and range fixed to compare strategies
+on the same initial deals. `count` must be positive; the seed, count, first
+index and last index must fit in unsigned 32-bit integers.
+
+Each case creates a fresh match from a private copy of the supplied JSON
+inputs. The host calls `createAgents(index)` once after setup. Create any
+stateful strategies inside this factory so they start fresh for every case.
+Matches run one at a time and are closed before starting the next one.
+
+`batch.cases` is in index order. Each entry contains its `index`, both seeds,
+and its single-match `result`. Setup and install errors (`stage: "setup"`)
+leave no match to record. Agent factory or startup errors (`stage: "start"`)
+can leave an empty record. Both count as failed cases with zero decisions.
+The host closes any Engine it created before starting the next case. Invalid
+batch settings or non-JSON setup inputs reject the whole call before setup.
+
+`summary.statusCounts` counts each stop reason separately. `draws` counts
+finished matches with no winners. `wins` gives each winning seat one win per
+victory, including shared victories. `totalDecisions` and `meanDecisions`
+include accepted moves across all cases, including unfinished ones.
+
+Keep the report on the host. Recording is off by default. Set `record: true`
+to keep all available [replay records](../concepts/deterministic-replay.md)
+or `record: "unfinished"` to record during every match but retain only
+non-finished prefixes. The latter saves report space without rerunning agents.
+An invalidated journal produces `recordError` alongside the original result.
+Replay restores the accepted prefix; a refused or failed move is in the
+result, outside the record. Rerunning an agent requires deterministic agent
+code to reproduce its choice.
+
 ## Continue a match
 
-Only `game.create()` runs `setup`. A fork, a snapshot restore, and a storage
-resume each return a separate playable match at the captured position.
+A fork, a snapshot restore, and a storage resume each return a separate
+playable match at the captured position without rerunning `setup`.
 
 ```ts
 import { MemoryAdapter } from "hypertoken-monorepo/core/storage/MemoryAdapter.js";

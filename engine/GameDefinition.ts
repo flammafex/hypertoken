@@ -19,12 +19,13 @@ import type { StorageAdapter } from "../core/StorageAdapter.js";
 import { clone } from "../core/serialize.js";
 import type { HyperTokenState } from "../core/types.js";
 import { DispatchError, Engine } from "./Engine.js";
-import { createGameRandom, GAME_RANDOM_ALGORITHM, generateGameSeed, isUint32, type GameRandom } from "./GameRandom.js";
+import { createGameRandom, GAME_RANDOM_ALGORITHM, generateGameSeed, isUint32, runWithRandom, type GameRandom } from "./GameRandom.js";
 import {
-  assertReplayCheckpoint, copyRecordOptions, gameFingerprint, GameReplayDivergenceError, parseGameRecord, recordHeader,
-  type GameRecord, type GameRecordHeader, type GameReplayCheckpoint, type RecordedGameDecision,
+  assertReplayCheckpoint, copyRecordOptions, gameFingerprint, parseGameRecord, recordHeader,
+  type GameRecord, type GameReplayCheckpoint, type RecordedGameDecision, type StoredGameRecord,
 } from "./GameRecord.js";
-import { compileObservations, type ObservationDefinition, type PlayerObservation } from "./PlayerObservation.js";
+import { compileReplay } from "./GameReplay.js";
+import { compileObservations, type GameStatus, type ObservationDefinition, type PlayerObservation } from "./PlayerObservation.js";
 import { bindPlayer, type PlayerSession } from "./PlayerSession.js";
 import type { ActionHandler } from "./actions.js";
 import { isPlainObject, sameGameData, snapshot, synchronous } from "./gameData.js";
@@ -119,6 +120,8 @@ export interface GameInstance<State, Moves, View extends object = object> {
   readonly seed: number;
   /** Detached full game state for the host, not a player-specific view. */
   readonly state: State;
+  /** Public turn or outcome without choosing a seat or projecting a private view. */
+  status(): GameStatus;
   /** Read one player's detached observation. Requires a projection and a known player. */
   observe(player: string): PlayerObservation<View, Moves>;
   /** Grant access to one seat's current observations and moves. */
@@ -170,27 +173,7 @@ type GameDefinitionTag = {
   readonly random: GameRandomPosition;
 };
 
-/** Keep arbitrary JSON in portable text, outside Automerge's map and scalar encoding. */
-type StoredGameRecord = { readonly header: string; readonly decisions: string[] };
 const RECORDED_COMMIT_SOURCE = "game:recordedCommit";
-
-function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
-  return typeof (value as PromiseLike<T> | null | undefined)?.then === "function";
-}
-
-async function runWithRandom<T>(
-  cursor: number, run: (random: GameRandom) => MaybePromise<T>,
-): Promise<{ value: T; cursor: number }> {
-  const scope = createGameRandom(cursor);
-  try {
-    const result = run(scope.random);
-    // Do not yield for synchronous callbacks: their capability closes on return.
-    const value = isPromiseLike<T>(result) ? await result : result;
-    return { value, cursor: scope.cursor };
-  } finally {
-    scope.close();
-  }
-}
 
 const MAX_RULE_STEPS = 64;
 
@@ -492,8 +475,12 @@ export function defineGame<State extends object, Moves extends object, Options =
       return engine.dispatch("game:play", snapshot({ player, move }));
     }
 
+    function observationState() {
+      return snapshot(readPosition(engine.session.state).state, orderedObservationKeys);
+    }
+
     function readObservation(player: string) {
-      return observe(snapshot(readPosition(engine.session.state).state, orderedObservationKeys), player);
+      return observe(observationState(), player);
     }
 
     async function playChecked(player: string, move: GameMove<Moves>): Promise<MoveOutcome> {
@@ -516,6 +503,10 @@ export function defineGame<State extends object, Moves extends object, Options =
       engine,
       get seed() { return readPosition(engine.session.state).seed; },
       get state() { return clone(readPosition(engine.session.state).state); },
+      status() {
+        if (!project) throw new Error(`Game ${id} does not define player observations.`);
+        return project.status(observationState());
+      },
       observe: readObservation,
       forPlayer(player) {
         return bindPlayer(player, readObservation, playChecked);
@@ -570,49 +561,21 @@ export function defineGame<State extends object, Moves extends object, Options =
     } : undefined;
     const session = new Chronicle({ gameDefinition, ...(gameRecord && { gameRecord }) });
     const engine = new Engine({ session, localActions });
-    await engine.dispatch("game:setState", stateWrite(state));
-    return bind(engine, initialCheckpoint);
-  }
-
-  function requireReplayProgress(engine: Engine, decisionCount: number): StoredGameRecord {
-    const stored = requireRecording(engine);
-    if (stored.decisions.length !== decisionCount) {
-      throw new Error("Unexpected additional decisions during replay.");
+    try {
+      await engine.dispatch("game:setState", stateWrite(state));
+      return bind(engine, initialCheckpoint);
+    } catch (error) {
+      // An install hook may have acquired resources before the caller got a match.
+      await engine.shutdown();
+      throw error;
     }
-    return stored;
   }
 
   return Object.freeze({
     id,
     version,
     create,
-    async replay(record: unknown): Promise<GameInstance<State, Moves, View>> {
-      const parsed = parseGameRecord<Moves>(record, id, version);
-      const match = await create(parsed.options as Options, { seed: parsed.seed, record: true });
-      const header: GameRecordHeader = JSON.parse(requireReplayProgress(match.engine, 0).header);
-      assertReplayCheckpoint(parsed.initial, header.initial, null);
-      for (const [index, { player, move, after, appliedRules }] of parsed.decisions.entries()) {
-        // playChecked snapshots the submitted move; it never mutates the record.
-        const outcome = await match.playChecked(player, move as GameMove<Moves>);
-        if (outcome.status === "rejected") {
-          throw new Error(`Replay decision ${index} rejected (${outcome.code}): ${outcome.message}`);
-        }
-        if (outcome.status === "failed") {
-          throw new Error(`Replay decision ${index} failed: ${outcome.message}`);
-        }
-        let actual: RecordedGameDecision<Moves>;
-        try {
-          const stored = requireReplayProgress(match.engine, index + 1);
-          actual = JSON.parse(stored.decisions[index]);
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          throw new Error(`Replay decision ${index} failed: ${message}`, { cause: err });
-        }
-        assertReplayCheckpoint(after, actual.after, index);
-        if (!sameGameData(appliedRules, actual.appliedRules)) throw new GameReplayDivergenceError(index, "rules");
-      }
-      return match;
-    },
+    ...compileReplay(id, version, create, requireRecording),
     restore(saved: GameSnapshot): GameInstance<State, Moves, View> {
       if (saved?.gameId !== id || saved.version !== version) {
         throw new Error(`Incompatible game snapshot: expected ${id} version ${version}.`);

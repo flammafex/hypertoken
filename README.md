@@ -39,9 +39,13 @@ To write a game, use [`defineGame()`](docs/examples/custom-game.md) from the pac
 
 Try a move on `match.fork()` or [continue from a snapshot](docs/examples/custom-game.md#continue-a-match) with `game.restore(match.snapshot())`. Both retain the position and its [managed random stream](docs/examples/custom-game.md#managed-randomness). Use `game.create(options, { seed: 42 })` to reproduce draws from the start.
 
-To replay decisions rather than load a position, start with `{ record: true }` and pass the [exported JSON record](docs/concepts/deterministic-replay.md) to `game.replay()`. Replay reports the first step that no longer matches.
+To replay decisions rather than load a position, start with `{ record: true }` and pass the [exported JSON record](docs/concepts/deterministic-replay.md) to `game.replay()`. Replay reports the first step that no longer matches. Use [`game.debugReplay(record)`](docs/concepts/deterministic-replay.md#step-through-a-record) to inspect a player's options before that move or fork a different outcome.
 
 For hidden information, define [player observations](docs/examples/custom-game.md#player-observations). `match.observe(player)` returns that player's view, public game status, and legal moves. Give a UI or bot a [player session](docs/examples/custom-game.md#player-sessions) with `match.forPlayer("Ada")`.
+
+To [simulate a match](docs/examples/custom-game.md#simulate-a-match), call `await simulateMatch(match, { agents, maxDecisions: 100 })`. Each agent chooses from its own seat's legal moves. Pass a fork to try a strategy without advancing the live game.
+
+Use [`simulateBatch()`](docs/examples/custom-game.md#simulate-a-batch) to compare strategies across seeded matches, count wins and draws, and rerun an individual case by index.
 
 ## Three ways to play
 

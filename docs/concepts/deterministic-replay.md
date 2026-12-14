@@ -52,6 +52,57 @@ but array order does. They don't depend on Automerge actor IDs, document bytes,
 or timestamps. They detect divergence, not tampering or authorship. A
 successful replay returns a live match that can record more decisions.
 
+## Step through a record
+
+Open `game.debugReplay(record)` on the host to inspect a decision or try an
+alternative. With the stones record above, what if Bo had taken just one?
+
+```ts
+const debug = await game.debugReplay(JSON.parse(json));
+try {
+  await debug.stepForward();                // Ada took two.
+  console.log(debug.index, debug.state.stones); // 1, 3
+  console.log(debug.nextDecision?.player);  // Bo
+  const alternative = debug.fork();
+  await alternative.play("Bo", { type: "take", payload: { count: 1 } });
+  await alternative.play("Ada", { type: "take", payload: { count: 2 } });
+
+  await debug.seek(debug.length);           // Finish the original line.
+  console.log(debug.previousDecision?.appliedRules); // ["declare-winner"]
+  console.log(debug.state.winner, alternative.state.winner); // Bo, Ada
+  await debug.stepBack();                   // Back to Bo's choice.
+} finally {
+  await debug.close();
+}
+```
+
+`index` counts accepted decisions, including no-ops. Boundary `0` is setup;
+`length` is the end of the record, even if the game is still in progress.
+`seek(n)` accepts integers from `0` through `length`. Navigation returns
+`true` when the cursor moves and `false` when already at the requested
+boundary or stepping past an endpoint. Await each operation before reading
+the position, navigating again, forking, or closing.
+
+`state` is a frozen copy of the full host position. In games with
+[player observations](../examples/custom-game.md#player-observations),
+`status()` and `observe(player)` give the public turn and the seat's view and
+legal menu at this boundary. `checkpoint` is the verified evidence for the
+position. `previousDecision` and `nextDecision` are `null` at the respective
+ends. The next decision describes what the record **expects** to happen.
+
+Opening checks the entire record's structure and verifies setup. Moving
+forward verifies only the new decisions, using the same checks as `replay()`.
+If decision `i` fails or diverges, the debugger stops at boundary `i`, just
+before that decision. You can inspect `nextDecision` and fork the verified
+prefix. Moving backward or recovering from a committed mismatch replays the
+prefix from setup, so setup, install hooks and game callbacks may run again.
+If recovery itself fails, the debugger closes and raises an `AggregateError`
+with the original error as its cause.
+
+`fork()` returns an independent match with the verified decision prefix and
+random cursor. Continue playing and export its record as usual. Closing the
+debugger releases its internal match; forks remain playable.
+
 ## Boundaries
 
 Export after the move or compaction has finished. A document change outside
@@ -70,6 +121,11 @@ Determinism depends on the definition. Don't read wall time, use ambient
 randomness, or depend on mutable external state or network results in game
 callbacks. If such a value matters to the game, supply it as an explicit input.
 Replay uses the recorded decisions rather than asking agents to decide again.
+
+For a [simulation batch](../examples/custom-game.md#simulate-a-batch), use
+`startIndex` and `count: 1` to run one case again with its original agents.
+To inspect a recorded failure without calling them, replay `entry.record`
+and inspect `entry.result` for the reason it stopped.
 
 ## Lower-level Engine actions
 

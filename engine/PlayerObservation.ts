@@ -104,6 +104,9 @@ export function compileObservations<State, Moves, View extends object>(
   }
 
   return {
+    status(state: Readonly<State>): GameStatus {
+      return readStatus(state, readRoster(state));
+    },
     observe(state: Readonly<State>, player: string): PlayerObservation<View, Moves> | null {
       if (typeof player !== "string" || !player.trim()) return null;
       const roster = readRoster(state);

@@ -86,3 +86,21 @@ export function createGameRandom(initial: number) {
     close() { open = false; },
   };
 }
+
+function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
+  return typeof (value as PromiseLike<T> | null | undefined)?.then === "function";
+}
+
+/** Close the capability at callback exit, before yielding for a synchronous result. */
+export async function runWithRandom<T>(
+  cursor: number, run: (random: GameRandom) => T | PromiseLike<T>,
+): Promise<{ value: T; cursor: number }> {
+  const scope = createGameRandom(cursor);
+  try {
+    const result = run(scope.random);
+    const value = isPromiseLike<T>(result) ? await result : result;
+    return { value, cursor: scope.cursor };
+  } finally {
+    scope.close();
+  }
+}

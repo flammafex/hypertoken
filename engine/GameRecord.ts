@@ -58,6 +58,9 @@ export interface GameRecord<Moves> extends GameRecordHeader {
   readonly decisions: readonly RecordedGameDecision<Moves>[];
 }
 
+/** Keep arbitrary JSON in portable text, outside Automerge's map and scalar encoding. */
+export type StoredGameRecord = { readonly header: string; readonly decisions: string[] };
+
 export type GameReplayComponent = "position" | "random" | "observations" | "rules";
 
 /** An accepted step (or setup) no longer matches the recorded semantics. */

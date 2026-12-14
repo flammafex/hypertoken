@@ -39,6 +39,17 @@ npm run test:agent         # Agent system
 npm run test:policy        # Policy evaluation
 ```
 
+#### Simulation and verified replay
+```bash
+node test/run-all.js --filter Simulation  # Single matches, batches and interrupted games
+node test/run-all.js --filter GameReplay  # Record verification, replay debugger and branches
+npm run release:check                      # Strict types, full suite and isolated package consumer
+```
+
+The batch tests reproduce a failing case by its absolute index. They compare
+the accepted prefix and completed record across a debugger fork, a persisted
+simulation, and a match played through the human, MCP and RL adapters.
+
 #### Network Tests
 ```bash
 npm run test:sync          # CRDT synchronization

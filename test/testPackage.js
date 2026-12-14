@@ -59,6 +59,8 @@ const requiredFiles = [
   "package/dist/core/loaders/tokenSetLoader.js",
   "package/dist/engine/Engine.js",
   "package/dist/engine/GameDefinition.d.ts",
+  "package/dist/engine/GameReplay.d.ts",
+  "package/dist/engine/GameSimulation.d.ts",
   "package/dist/engine/PlayerObservation.d.ts",
   "package/dist/engine/PlayerSession.d.ts",
   "package/dist/engine/PlayerAdapter.d.ts",
@@ -139,10 +141,13 @@ try {
 import {
   Engine, GameReplayDivergenceError, defineGame, loadTokenSetJSON,
   createHumanAdapter, createMcpAdapter, createRLAdapter,
+  simulateMatch, type SimulationAgent, type SimulationOptions, type SimulationResult,
+  simulateBatch, type SimulationBatchOptions, type SimulationBatchResult, type SimulationBatchSummary, type SimulationCase,
   type PlayerAdapter, type PlayerMenu, type RLPlayerFrame,
   type GameDefinition, type GameMove, type GameRule, type GameSnapshot, type MoveOutcome, type MoveRejectionCode,
   type GameCreateOptions, type GameRandom, type GameSetupContext, type MoveValidationContext,
-  type GameRecord, type GameDecision, type GameRecordValue, type GameReplayCheckpoint, type RecordedGameDecision,
+  type GameRecord, type GameDecision, type GameRecordValue, type GameReplayCheckpoint, type GameReplayDebugger,
+  type RecordedGameDecision,
   type GameStatus, type ObservationDefinition, type PlayerObservation, type PlayerSession, type PlayerMoveOutcome,
 } from ${JSON.stringify(packageJson.name)};
 import { parseTokenSetObject } from ${JSON.stringify(`${packageJson.name}/core/loaders/tokenSetLoader.js`)};
@@ -273,8 +278,63 @@ async function play() {
   const replayedMatch: typeof match = replayed;
   // @ts-expect-error replay preserves the game's move payload types
   await replayed.play("Ada", { type: "add", payload: "two" });
+  const debug = await game.debugReplay(input);
+  const cursor: GameReplayDebugger<{ total: number }, Moves, View> = debug;
+  const changedPosition: boolean = await debug.stepForward();
+  const checkpoint: GameReplayCheckpoint = debug.checkpoint;
+  const prior: RecordedGameDecision<Moves> | null = debug.previousDecision;
+  const projectedScore: number = debug.observe("Ada").view.score;
+  const positionScore: number = debug.state.total;
+  const continuation: typeof match = debug.fork();
+  // @ts-expect-error debugger positions are read-only
+  debug.state.total = 2;
+  // @ts-expect-error change the cursor through navigation
+  debug.index = 0;
+  // @ts-expect-error the internal engine cannot be accessed
+  debug.engine;
+  // @ts-expect-error play only on a fork
+  await debug.play("Ada", move);
+  await debug.close();
   const saved: GameSnapshot = match.snapshot();
   const branch = game.restore(saved).fork();
+  const publicStatus: GameStatus = branch.status();
+  const agent: SimulationAgent<View, Moves> = async (observation, random) => {
+    const score: number = observation.view.score;
+    // @ts-expect-error simulation agents have no access to the host position
+    observation.state;
+    // @ts-expect-error the agent draws from its own stream, without a seed or cursor
+    random.cursor;
+    return random.int(observation.legalMoves.length);
+  };
+  const config: SimulationOptions<View, Moves> = { agents: { Ada: agent }, maxDecisions: 4, agentSeed: 1 };
+  const report: SimulationResult<Moves> = await simulateMatch(branch.fork(), config);
+  if (report.status === "finished") {
+    const winners: readonly string[] = report.winners;
+  } else if (report.status === "rejected") {
+    const code: MoveRejectionCode = report.code;
+    if (report.move.type === "add") {
+      const points: number = report.move.payload.points;
+    }
+  }
+  // @ts-expect-error agents choose a menu index rather than submitting their own payload
+  await simulateMatch(branch, { maxDecisions: 1, agents: { Ada: () => move } });
+  // @ts-expect-error a simulation needs a decision budget
+  await simulateMatch(branch, { agents: { Ada: agent } });
+  const experiment: SimulationBatchOptions<View, Moves> = {
+    seed: 42, count: 3, maxDecisions: 5, record: "unfinished",
+    createAgents: async index => ({ Ada: agent }),
+  };
+  const batch: SimulationBatchResult<Moves> = await simulateBatch(game, { start: 1 }, experiment);
+  const totals: SimulationBatchSummary = batch.summary;
+  const example: SimulationCase<Moves> = batch.cases[0];
+  const prefix: GameRecord<Moves> | undefined = example.record;
+  const failures: number = totals.statusCounts.failed;
+  // @ts-expect-error the batch uses the game's setup options
+  await simulateBatch(game, { start: "one" }, experiment);
+  // @ts-expect-error case summaries are immutable
+  batch.cases.push(example);
+  // @ts-expect-error start indices do not replace a required count
+  await simulateBatch(game, { start: 1 }, { seed: 1, startIndex: 5, maxDecisions: 1, createAgents: () => ({}) });
   const observed: PlayerObservation<View, Moves> = branch.observe("Ada");
   const status: GameStatus = observed.status;
   if (status.phase === "playing") await branch.play(observed.player, observed.legalMoves[0]);
@@ -313,6 +373,8 @@ async function play() {
   session.exportRecord();
   // @ts-expect-error a player session cannot replay a game record
   await session.replay(input);
+  // @ts-expect-error replay debugging is host-only
+  await session.debugReplay(input);
   // @ts-expect-error a session's identity is fixed
   session.player = "Bo";
   // @ts-expect-error observations cannot be requested for another player
@@ -385,8 +447,23 @@ async function play() {
     },
   });
   const inferred = await inferredGame.create();
+  await simulateBatch(inferredGame, undefined, {
+    count: 1, seed: 0, maxDecisions: 2,
+    createAgents: index => ({ Ada: ({ view, legalMoves }) => {
+      const score: number = view.visible;
+      const amount: number = legalMoves[0].payload;
+      // @ts-expect-error agents in a batch still receive only their projected view
+      view.total;
+      return index;
+    } }),
+  });
   await inferredGame.create(undefined, createOptions);
   const visible: number = inferred.observe("Ada").view.visible;
+  await simulateMatch(inferred.fork(), { maxDecisions: 2, agents: { Ada: ({ view, legalMoves }) => {
+    const points: number = view.visible;
+    const amount: number = legalMoves[0].payload;
+    return 0;
+  } } });
   const seat = inferred.forPlayer("Ada");
   const projected: number = seat.observe().view.visible;
   await seat.play({ type: "add", payload: 2 });
@@ -438,6 +515,43 @@ const counter = (step) => pkg.defineGame({
 });
 const up = await counter(1).create();
 const down = await counter(-1).create();
+const simulatedGame = counter(1);
+const trial = await simulatedGame.create(undefined, { seed: 42, record: true });
+const simulation = await pkg.simulateMatch(trial, {
+  maxDecisions: 2, agentSeed: 7,
+  agents: { A: async ({ view, legalMoves }, random) => {
+    if (!("own" in view) || "count" in view) throw new Error("invalid simulation view");
+    return random.int(legalMoves.length);
+  } },
+});
+deepStrictEqual(simulation, { status: "limit", decisionCount: 2, activePlayers: ["A", "B"] });
+deepStrictEqual(trial.status(), { phase: "playing", activePlayers: ["A", "B"] });
+deepStrictEqual(trial.state, { count: 3 });
+const simulatedReplay = await simulatedGame.replay(trial.exportRecord());
+deepStrictEqual(simulatedReplay.state, trial.state, "simulation did not record normal checked moves");
+const experiment = {
+  seed: 42, count: 4, maxDecisions: 3, record: "unfinished",
+  createAgents: index => ({ A: () => index === 2 ? -1 : 0 }),
+};
+const batch = await pkg.simulateBatch(simulatedGame, undefined, experiment);
+deepStrictEqual(batch.summary.statusCounts, { finished: 0, limit: 0, stalled: 0, rejected: 3, failed: 1 });
+const repeat = await pkg.simulateBatch(simulatedGame, undefined, { ...experiment, startIndex: 2, count: 1 });
+deepStrictEqual(repeat.cases, [batch.cases[2]], "individual batch case did not reproduce");
+const beforeRejection = await simulatedGame.replay(batch.cases[0].record);
+deepStrictEqual(beforeRejection.state, trial.state, "batch replay did not restore the accepted prefix");
+const debug = await simulatedGame.debugReplay(batch.cases[0].record);
+await debug.seek(debug.length);
+deepStrictEqual(debug.previousDecision.appliedRules, ["bonus"]);
+await debug.stepBack();
+deepStrictEqual(debug.state, { count: 1 });
+deepStrictEqual(debug.observe("B").view, { own: -1 });
+const alternative = debug.fork();
+await debug.stepForward();
+deepStrictEqual(debug.state, beforeRejection.state);
+await debug.close();
+await alternative.play("B", { type: "tick" });
+deepStrictEqual(alternative.exportRecord().decisions.map(d => d.player), ["A", "B"]);
+deepStrictEqual(batch.cases[0].record.decisions.map(d => d.player), ["A", "A"]);
 await Promise.all([up.play("A", { type: "tick" }), down.play("B", { type: "tick" })]);
 if (up.state.count !== 1 || down.state.count !== -1) throw new Error("game moves were not isolated");
 const { MemoryAdapter } = await import(packageName + "/core/storage/MemoryAdapter.js");
