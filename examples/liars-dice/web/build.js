@@ -20,7 +20,7 @@
  *
  *   node examples/liars-dice/web/build.js
  *
- * Bundles LiarsDiceGame, LiarsDiceBot and the HyperToken Engine from liars-dice-entry.js into:
+ * Bundles the game definition, seat adapters and bots from liars-dice-entry.js into:
  *   liars-dice.bundle.min.js  - what the page loads (minified, no sourcemap)
  *   liars-dice.bundle.js      - readable dev build with a sourcemap (not loaded)
  *   automerge.wasm      - Automerge's WASM, loaded by the page next to the bundle
@@ -30,7 +30,7 @@
  * which inlines the WASM as a 3.6 MB base64 string, it bundles the "slim"
  * entry point and ships the .wasm as its own file. That's about 25% less to
  * download, and the browser can compile the WASM while it streams in.
- * liars-dice-web.js calls initAutomerge() before creating an Engine.
+ * liars-dice-web.js calls initAutomerge() before opening a table.
  */
 import * as esbuild from 'esbuild';
 import { fileURLToPath } from 'url';

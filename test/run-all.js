@@ -53,7 +53,10 @@ const CATEGORIES = {
     { file: 'testRandom.ts' },
     { file: 'testProxyLeaks.ts' },
   ],
-  conformance: [{ file: 'testGameConformance.ts', timeoutMs: 180_000 }],
+  conformance: [
+    { file: 'testGameConformance.ts', timeoutMs: 180_000 },
+    { file: 'testLiarsDice.ts' },
+  ],
   safety: [
     { file: 'testDispatchOutcomes.ts' },
     { file: 'testAuthoritativeProjection.ts' },

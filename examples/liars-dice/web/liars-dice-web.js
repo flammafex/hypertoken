@@ -17,9 +17,8 @@
 /**
  * Liar's Dice: one person against 1 to 5 computer players on one device.
  *
- * Hidden information: everything on screen comes from
- * buildPlayerView(game, me). Each bot is given only its own
- * buildPlayerView(game, seat) and game.getValidActions(seat). Other players'
+ * Hidden information: everything on screen comes from the human adapter.
+ * Each bot is given only its own seat observation and random stream. Other players'
  * dice are drawn only from view.lastReveal, and only while a call is being
  * revealed; between reveals the seats hold a closed cup and a dice count.
  * The bid history is written from public moves (bids and calls) plus the
@@ -96,7 +95,7 @@ const S = {
   n: 0,
   me: 0,
   start: 5,
-  players: [], // { name, motif, color, style, call, end, tagline, human, bot }
+  players: [], // { name, motif, color, style, call, end, tagline, human }
   token: 0,
   /** idle | deal | human | bot | reveal | next | over */
   mode: 'idle',
@@ -105,7 +104,7 @@ const S = {
   waitNext: null,
   confirmLiar: false,
   pick: { q: 1, f: 2, userQ: 1 },
-  valid: new Set(),
+  menu: null,
   round: null, // { n, dice, opener, items: [] }
   rounds: [],
   reveal: null, // { lr, phase: 'call'|'lift'|'count'|'verdict', counted, eliminated }
@@ -206,7 +205,7 @@ function releasePause() {
 }
 
 function view() {
-  return S.mod.buildPlayerView(S.game, S.me);
+  return S.game.human.observe().view;
 }
 
 /** Seats after you, in turn order (they sit left to right across the table). */
@@ -237,7 +236,7 @@ function sortDice(dice) {
   return [...dice].sort((a, b) => a - b);
 }
 function matches(d, f) {
-  return d === f || d === 1;
+  return d === f || d === S.mod.WILD_FACE;
 }
 
 // ---------------------------------------------------------------------------
@@ -464,14 +463,16 @@ function render() {
 // Bid picker
 
 /** Smallest legal quantity for a face, or Infinity if none fits. */
-function minQFor(v, f) {
-  const b = v.currentBid;
-  let q = !b ? 1 : f > b.face ? b.quantity : b.quantity + 1;
-  while (q <= v.totalDiceInPlay && !S.valid.has(S.mod.formatBidAction(q, f))) q++;
-  return q <= v.totalDiceInPlay ? q : Infinity;
+function minQFor(f) {
+  const first = S.menu.choices.find(({ move }) => move.type === 'bid' && move.payload.face === f);
+  return first?.move.payload.quantity ?? Infinity;
 }
-function legal(q, f) {
-  return S.valid.has(S.mod.formatBidAction(q, f));
+function bidChoice(q, f) {
+  return S.menu.choices.find(({ move }) =>
+    move.type === 'bid' && move.payload.quantity === q && move.payload.face === f);
+}
+function challengeChoice() {
+  return S.menu.choices.find(({ move }) => move.type === 'liar');
 }
 function myCount(v, f) {
   return v.myDice.filter((d) => matches(d, f)).length;
@@ -481,21 +482,20 @@ function expected(v, f) {
   return myCount(v, f) + unseen / 3;
 }
 const faces = () => {
-  const R = S.mod.LIARS_DICE_RULES;
   const out = [];
-  for (let f = R.minBidFace; f <= R.maxBidFace; f++) out.push(f);
+  for (let f = S.mod.MIN_FACE; f <= S.mod.MAX_FACE; f++) out.push(f);
   return out;
 };
 
 /** The cheapest legal raise. Opening, it's one die of the number you hold most of. */
 function suggest(v) {
-  const fs = faces().filter((f) => minQFor(v, f) !== Infinity);
+  const fs = faces().filter((f) => minQFor(f) !== Infinity);
   if (!fs.length) return null;
   if (!v.currentBid) {
     const best = [...fs].sort((a, b) => myCount(v, b) - myCount(v, a) || b - a)[0];
     return { q: 1, f: best };
   }
-  return fs.map((f) => ({ q: minQFor(v, f), f })).sort((a, b) => a.q - b.q || a.f - b.f)[0];
+  return fs.map((f) => ({ q: minQFor(f), f })).sort((a, b) => a.q - b.q || a.f - b.f)[0];
 }
 
 function setPick(q, f, user) {
@@ -505,16 +505,14 @@ function setPick(q, f, user) {
 }
 
 function pickFace(f) {
-  const v = view();
-  const min = minQFor(v, f);
+  const min = minQFor(f);
   if (min === Infinity) return;
   setPick(Math.max(min, S.pick.userQ), f, false);
   render();
 }
 function stepQty(d) {
-  const v = view();
   const q = S.pick.q + d;
-  if (q < 1 || q > v.totalDiceInPlay || !legal(q, S.pick.f)) return;
+  if (!bidChoice(q, S.pick.f)) return;
   setPick(q, S.pick.f, true);
   render();
 }
@@ -535,16 +533,16 @@ function pickerHTML(v) {
     </div>`;
   }
   const { q, f } = S.pick;
-  const canBid = legal(q, f);
-  const anyBid = faces().some((x) => minQFor(v, x) !== Infinity);
+  const canBid = bidChoice(q, f);
+  const anyBid = faces().some((x) => minQFor(x) !== Infinity);
   const faceBtns = faces().map((x) => {
-    const ok = minQFor(v, x) !== Infinity;
+    const ok = minQFor(x) !== Infinity;
     const on = x === f && anyBid;
     return `<button class="face" type="button" data-slot="face-${x}" data-face="${x}" aria-pressed="${on}" aria-keyshortcuts="${x}"`
       + ` aria-label="${x}s${ok ? '' : ', no legal bid'}" ${ok ? '' : 'disabled'}>${faceIcon(x, 'face-die')}<span class="face-n" aria-hidden="true">${x}s</span></button>`;
   }).join('');
-  const less = q - 1 >= 1 && legal(q - 1, f);
-  const more = q + 1 <= v.totalDiceInPlay && legal(q + 1, f);
+  const less = bidChoice(q - 1, f);
+  const more = bidChoice(q + 1, f);
   const hint = anyBid
     ? `You hold <b>${myCount(v, f)}</b> that count as ${f}s · about <b>${fmtExp(expected(v, f))}</b> expected of ${v.totalDiceInPlay}`
     : 'No higher bid is possible. Call liar.';
@@ -628,9 +626,9 @@ el.actions.addEventListener('click', (e) => {
   switch (act) {
     case 'less': return stepQty(-1);
     case 'more': return stepQty(1);
-    case 'bid': return humanChoose(S.mod.formatBidAction(S.pick.q, S.pick.f));
+    case 'bid': return humanChoose(bidChoice(S.pick.q, S.pick.f));
     case 'liar': return askLiar();
-    case 'confirm': return humanChoose('liar');
+    case 'confirm': return humanChoose(challengeChoice());
     case 'back': return cancelLiar();
     case 'next': return continueRound();
     case 'again': return startGame();
@@ -640,7 +638,7 @@ el.actions.addEventListener('click', (e) => {
 });
 
 function askLiar() {
-  if (S.mode !== 'human' || !S.valid.has('liar')) return;
+  if (S.mode !== 'human' || !challengeChoice()) return;
   S.confirmLiar = true;
   render();
   restoreFocus('confirm');
@@ -652,12 +650,12 @@ function cancelLiar() {
   restoreFocus('liar');
 }
 
-function humanChoose(action) {
-  if (S.mode !== 'human' || !S.waitHuman || !S.valid.has(action)) return;
+function humanChoose(choice) {
+  if (S.mode !== 'human' || !S.waitHuman || !choice) return;
   const resolve = S.waitHuman;
   S.waitHuman = null;
   S.confirmLiar = false;
-  resolve(action);
+  resolve(choice);
 }
 
 function continueRound() {
@@ -758,20 +756,24 @@ async function startGame() {
 
   const n = S.setup.count + 1;
   const seed = FIXED_SEED !== null ? FIXED_SEED : randomSeed();
-  const game = new mod.LiarsDiceGame(new mod.Engine(), { numPlayers: n, startingDice: S.setup.dice, seed });
-  await game.ready;
-  if (!live(token)) return;
+  const me = FIXED_SEED !== null ? 0 : Math.floor(Math.random() * n);
+  const game = await mod.openTable({ startingDice: S.setup.dice, seed, me, styles: S.setup.styles.slice(0, n - 1) });
+  if (!live(token)) return game.close();
 
+  const previous = S.game;
   S.game = game;
+  S.menu = null;
+  if (previous) await previous.close();
+  if (!live(token)) return;
   S.n = n;
   S.start = S.setup.dice;
-  S.me = FIXED_SEED !== null ? 0 : Math.floor(Math.random() * n);
+  S.me = me;
   S.players = new Array(n).fill(null);
   S.players[S.me] = { name: 'You', human: true, color: 'var(--turq)' };
   seatOrder().forEach((seat, k) => {
     const r = RIVALS[k];
     const style = S.setup.styles[k];
-    S.players[seat] = { ...r, style, human: false, bot: mod.createLiarsDiceBot({ style, seed: (seed + 7919 * (k + 1)) >>> 0 }) };
+    S.players[seat] = { ...r, style, human: false };
   });
   S.mode = 'deal';
   S.thinking = null;
@@ -802,11 +804,10 @@ async function play(token) {
     if (v.winner !== null && v.winner !== undefined) { await finish(token, v); return; }
     const p = v.currentPlayer;
     if (p === null || p === undefined) return;
-    const action = p === S.me ? await humanTurn(v) : await botTurn(token, p);
-    if (!live(token) || action == null) return;
-    const ok = await submit(token, p, action);
+    const move = p === S.me ? await humanTurn(token, v) : await botTurn(token, p);
     if (!live(token)) return;
-    refused = ok === false ? refused + 1 : 0;
+    if (move) await showMove(token, p, v, move);
+    refused = move ? 0 : refused + 1;
     if (refused > 3) {
       S.mode = 'over';
       setStatus('Something went wrong with this game: a move was refused. Start a new one from the menu.');
@@ -844,9 +845,9 @@ async function startRound(token, v, prevLoser) {
   el.table.classList.remove('rolling');
 }
 
-function humanTurn(v) {
+async function humanTurn(token, v) {
   S.mode = 'human';
-  S.valid = new Set(S.game.getValidActions(S.me));
+  S.menu = S.game.human.observe();
   S.confirmLiar = false;
   const s = suggest(v);
   if (s) setPick(s.q, s.f, true);
@@ -860,7 +861,10 @@ function humanTurn(v) {
   S.event = '';
   S.eventKind = '';
   render();
-  return new Promise((resolve) => { S.waitHuman = resolve; });
+  const choice = await new Promise((resolve) => { S.waitHuman = resolve; });
+  if (!live(token)) return null;
+  const result = await S.game.human.play(S.menu.menuId, choice.index);
+  return result.status === 'accepted' ? choice.move : null;
 }
 
 async function botTurn(token, p) {
@@ -870,26 +874,13 @@ async function botTurn(token, p) {
   await delay(rand(750, 1400));
   await pauseGate();
   if (!live(token)) return null;
-  const botView = S.mod.buildPlayerView(S.game, p);
-  const valid = S.game.getValidActions(p);
-  let action = null;
-  try { action = S.players[p].bot.chooseAction(botView, valid); } catch { action = null; }
-  if (!valid.includes(action)) {
-    // A bot answer the engine wouldn't take. Fall back to the cheapest move.
-    action = valid.find((a) => a !== 'liar') || valid[0] || null;
-  }
   S.thinking = null;
-  return action;
+  return S.game.playBot(p);
 }
 
-async function submit(token, p, action) {
-  const before = view();
-  const res = await S.game.action(action);
-  if (!live(token)) return null;
-  if (!res || !res.success) return false;
-  const parsed = S.mod.parseLiarsDiceAction(action);
-  if (parsed && parsed.type === 'bid') {
-    const { quantity: q, face: f } = parsed;
+async function showMove(token, p, before, move) {
+  if (move.type === 'bid') {
+    const { quantity: q, face: f } = move.payload;
     const first = !before.currentBid;
     const persona = S.players[p];
     say(p, `${cap(bidWords(q, f))}${p === S.me ? '' : persona.end === '…' ? '…' : persona.end === '!' ? '!' : ''}`, 'bid');
@@ -903,11 +894,10 @@ async function submit(token, p, action) {
     S.thinking = next === S.me ? null : next;
     render();
     await delay(p === S.me ? 300 : 450);
-    return true;
+    return;
   }
   S.event = '';
   await reveal(token, p);
-  return true;
 }
 
 async function reveal(token, challenger) {
@@ -1224,13 +1214,13 @@ document.addEventListener('keydown', (e) => {
   }
   if (S.mode !== 'human') return;
   if (S.confirmLiar) {
-    if (key === 'l' || key === 'y') { e.preventDefault(); humanChoose('liar'); }
+    if (key === 'l' || key === 'y') { e.preventDefault(); humanChoose(challengeChoice()); }
     return;
   }
   if (/^[2-6]$/.test(key)) { e.preventDefault(); pickFace(Number(key)); restoreFocus(`face-${key}`); return; }
   if (key === 'arrowup' || key === '+' || key === '=') { e.preventDefault(); stepQty(1); return; }
   if (key === 'arrowdown' || key === '-' || key === '_') { e.preventDefault(); stepQty(-1); return; }
-  if (key === 'b') { e.preventDefault(); humanChoose(S.mod.formatBidAction(S.pick.q, S.pick.f)); return; }
+  if (key === 'b') { e.preventDefault(); humanChoose(bidChoice(S.pick.q, S.pick.f)); return; }
   if (key === 'l') { e.preventDefault(); askLiar(); }
 });
 

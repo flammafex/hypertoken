@@ -255,9 +255,9 @@ export abstract class AECEnvironment {
   abstract render(): void;
 
   /**
-   * Cleans up any resources used by the environment.
+   * Release the episode. Await this before reusing a host with async cleanup.
    */
-  abstract close(): void;
+  abstract close(): void | Promise<void>;
 
   // === Protected Helpers ===
 

@@ -19,18 +19,41 @@
 //
 // Automerge is bundled from its "slim" entry point, so its WASM is a separate
 // file (automerge.wasm, copied next to the bundle by build.js). Call
-// initAutomerge() once, and wait for it, before creating an Engine.
+// initAutomerge() once, and wait for it, before creating a match.
 import { initializeWasm, isWasmInitialized } from "@automerge/automerge";
+import { createHumanAdapter } from "hypertoken-monorepo";
+import { mulberry32 } from "hypertoken-monorepo/engine";
+import { liarsDice, seatId } from "../LiarsDiceGame.js";
+import { createLiarsDiceBot } from "../LiarsDiceBot.js";
 
-export { Engine } from "../../../engine/Engine.js";
-export { LiarsDiceGame } from "../LiarsDiceGame.js";
-export {
-  buildPlayerView,
-  createLiarsDiceBot,
-  formatBidAction,
-  parseLiarsDiceAction,
-  LIARS_DICE_RULES,
-} from "../LiarsDiceBot.js";
+export { MIN_FACE, MAX_FACE, WILD_FACE } from "../LiarsDiceGame.js";
+
+/** Keep the host position and the bots' private rolls out of the renderer. */
+export async function openTable({ startingDice, seed, me, styles }) {
+  const numPlayers = styles.length + 1;
+  const match = await liarsDice.create({ numPlayers, startingDice }, { seed });
+  const human = createHumanAdapter(match.forPlayer(seatId(me)));
+  const bots = new Map();
+  styles.forEach((style, i) => {
+    const seat = (me + i + 1) % numPlayers;
+    const session = match.forPlayer(seatId(seat));
+    const choose = createLiarsDiceBot(style);
+    const random = { next: mulberry32((seed + 7919 * (i + 1)) >>> 0) };
+    bots.set(seat, async () => {
+      const source = session.observe();
+      const move = source.legalMoves[choose(source, random)];
+      return (await session.play(move)).status === "accepted" ? move : null;
+    });
+  });
+  return {
+    human,
+    playBot: seat => bots.get(seat)(),
+    async close() {
+      await match.whenIdle();
+      await match.close();
+    },
+  };
+}
 
 /**
  * @param {Response | Promise<Response> | Uint8Array | ArrayBuffer} source

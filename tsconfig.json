@@ -5,6 +5,14 @@
     "moduleResolution": "NodeNext",
     "outDir": "./dist",
     "rootDir": "./",
+    // Run reference games against source before dist exists. Emitted imports
+    // use the same public package exports as an installed consumer.
+    "paths": {
+      "hypertoken-monorepo": ["./core/index.ts"],
+      "hypertoken-monorepo/engine": ["./engine/index.ts"],
+      "hypertoken-monorepo/storage": ["./core/storage/index.ts"],
+      "hypertoken-monorepo/rl": ["./ai/interface/index.ts"]
+    },
     "strict": true,            /* The most important setting for stability */
     "esModuleInterop": true,
     "skipLibCheck": true,

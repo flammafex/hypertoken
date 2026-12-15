@@ -48,6 +48,10 @@ Import the three environment classes and their types from `hypertoken-monorepo/r
 
 Call `await env.reset(seed)` before play. For a controlled run, keep policy randomness separate from game randomness and record the environment configuration, reset seed, and sequence of actions. For a turn-based policy, inspect `actionMask(agent)` on every turn; Cuttle's target action IDs, for example, depend on the current legal choices. AEC `last()` consumes only that agent's accrued reward, and `last(agent)` allows terminal reads after `agents` becomes empty.
 
+Use `await env.close()` when finished. An AEC environment can release resources
+asynchronously. For example, [Liar’s Dice](../examples/liars-dice.md#train-over-the-bridge)
+closes the old match on reset and binds every policy to a new player session.
+
 The example environments live in the checkout. After `npm run build`, run
 this example from the repository root:
 
@@ -65,7 +69,7 @@ try {
   }
   console.log(env.infos());
 } finally {
-  env.close();
+  await env.close();
 }
 ```
 

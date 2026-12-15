@@ -4,7 +4,7 @@
 // Images and fonts are cache-first. The game runs entirely in the page, so
 // there's no server traffic to leave alone beyond this folder.
 const CACHE_PREFIX = 'liars-dice-';
-const CACHE_NAME = 'liars-dice-v1';
+const CACHE_NAME = 'liars-dice-v2';
 // Exactly what index.html, styles.css and liars-dice-web.js load.
 const ASSETS_TO_CACHE = [
   './',

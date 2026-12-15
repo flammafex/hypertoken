@@ -138,7 +138,7 @@ async function main(): Promise<void> {
           deepStrictEqual(await aecEpisode(env, seed, invariant), await aecEpisode(env, seed, invariant));
         }
       } finally {
-        env.close();
+        await env.close();
       }
     });
   }

@@ -79,5 +79,43 @@ await test("bridge reset, step, terminal reward and independent connections", as
   }
 });
 
+await test("Liar's Dice: discover spaces before reset, challenge, close and replay an episode", async () => {
+  const server = new EnvServer({
+    port: 0, envType: "liars-dice", envOptions: { numPlayers: 2, startingDice: 1 }, apiToken: "smoke-test",
+  });
+  await server.start();
+  const socket = new WebSocket(`ws://127.0.0.1:${server.port}?token=smoke-test`);
+  try {
+    await once(socket, "open");
+    const meta = await request(socket, { cmd: "env_info" });
+    assert("observation_spaces" in meta, "environment metadata");
+    deepStrictEqual(meta.possible_agents, ["player_0", "player_1"]);
+    const [bidder, caller] = meta.possible_agents;
+    deepStrictEqual(meta.observation_spaces[bidder].shape, [19]);
+    strictEqual(meta.action_spaces[caller].n, 11);
+
+    deepStrictEqual(await request(socket, { cmd: "reset", seed: 61 }), { ok: true });
+    const opening = await request(socket, { cmd: "observe", agent: bidder });
+    assert("observation" in opening, "opening roll");
+    deepStrictEqual(opening.observation.slice(0, 6), [0, 0, 0, 1, 0, 0]);
+    deepStrictEqual(await request(socket, { cmd: "step", action: 0 }), { error: "Illegal action" });
+    deepStrictEqual(await request(socket, { cmd: "step", action: 1 }), { ok: true });
+    deepStrictEqual(await request(socket, { cmd: "agent_selection" }), { agent: caller });
+    const mask = await request(socket, { cmd: "action_mask", agent: caller });
+    assert("mask" in mask && mask.mask?.[0] && !mask.mask[1], "can challenge but cannot repeat the bid");
+    deepStrictEqual(await request(socket, { cmd: "step", action: 0 }), { ok: true });
+    deepStrictEqual(await request(socket, { cmd: "rewards" }), { rewards: { player_0: -1, player_1: 1 } });
+    deepStrictEqual(await request(socket, { cmd: "agents" }), { agents: [] });
+
+    deepStrictEqual(await request(socket, { cmd: "close" }), { ok: true });
+    assert("error" in await request(socket, { cmd: "observe", agent: bidder }), "closed episode");
+    deepStrictEqual(await request(socket, { cmd: "reset", seed: 0x1_0000_0000 + 61 }), { ok: true });
+    deepStrictEqual(await request(socket, { cmd: "observe", agent: bidder }), opening);
+  } finally {
+    socket.terminate();
+    server.stop();
+  }
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

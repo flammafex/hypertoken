@@ -45,7 +45,9 @@ npm run test:policy        # Policy evaluation
 node test/run-all.js --filter GameIntegrity # Data, atomicity, observer and lifecycle regressions
 node test/run-all.js --filter Simulation  # Single matches, batches and interrupted games
 node test/run-all.js --filter GameReplay  # Record verification, replay debugger and branches
-node test/run-all.js --only conformance   # Fixed v2 replay and 1,000 seeded cases
+node test/run-all.js --only conformance   # Fixed v2 replay, 1,000 seeded cases and Liar's Dice
+node test/run-all.js --filter LiarsDice   # Reference game only
+npm run test:liars-dice                   # Reveal and privacy stress checks, 420 seeded bot games
 npm run release:check                      # Strict types, full suite and isolated package consumer
 ```
 
@@ -73,6 +75,22 @@ window and the recovered game across runtimes.
   reproduce the prefix. A debugger fork, snapshot, save/resume and compaction
   must preserve that prefix. A fresh simulation and the three player adapters
   then complete the same five moves without exposing host data to players.
+
+#### Reference games
+
+`test/testLiarsDice.ts` runs in the default suite and again as an installed
+package consumer. `test/fixtures/liarsDice09.ts` captures the previous rules
+at `f539ba7`. Seeds 24 and 61 pin the dice, actor and winner before each
+move and at game end. `checks` is the first 20 hex digits of SHA-256 over
+the sorted-key JSON frame: every seat's view, ordered action IDs, numeric
+observations and masks, plus the AEC actor, rewards, infos and terminations.
+Three mixed-style bot games also pin every choice. Compare a mismatch to
+the original revision rather than regenerating fixtures from the new rules.
+
+The suite checks the same challenge after a fork, snapshot restore, storage
+resume and verified replay. `npm run test:rl:bridge` exercises discovery
+before reset and a complete WebSocket episode. See the
+[migration steps](api/migration.md#port-one-game-at-a-time).
 
 #### Network Tests
 ```bash
@@ -109,10 +127,13 @@ and exchanges a replay and save with the Node.js entry point.
 
 `test/packageGuides.js` extracts the JavaScript and TypeScript blocks from
 the README, [quick start](quick-start.md), [TypeScript tutorial](examples/custom-game.md),
+[Liar’s Dice](examples/liars-dice.md),
 [replay](concepts/deterministic-replay.md), [testing](testing-games.md) and
 [MCP](ai/mcp.md) guides. It compiles the TypeScript in strict NodeNext mode
 and runs the programs against the offline installation. A real stdio client
-observes Bo's hand, submits a bid and checks the winner.
+observes Bo's hand, submits a bid and checks the winner. The reference game
+and its conformance test are copied into the consumer as TypeScript, without
+the checkout's `tsconfig.json` paths, source loader or other examples.
 
 When editing these pages, put `// filename.ts` or `// filename.mjs` on the
 first line of each program block. Use `// filename.ts (continued)` to append

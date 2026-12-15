@@ -14,14 +14,11 @@
  * limitations under the License.
  */
 
-import { deepStrictEqual } from "node:assert";
-import { mulberry32 } from "../core/random.js";
-import { Engine } from "../engine/Engine.js";
+import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { mulberry32 } from "hypertoken-monorepo/engine";
 import {
-  LIARS_DICE_ACTIONS, LIARS_DICE_RULES, buildPlayerView, createLiarsDiceBot, formatBidAction,
-  parseLiarsDiceAction, LiarsDiceGame,
-  type LiarsDiceBot, type LiarsDiceBotStyle, type LiarsDiceGameState, type LiarsDicePlayerView,
-  type LiarsDiceRoundReveal,
+  createLiarsDiceBot, liarsDice, seatId, type LiarsDiceBot, type LiarsDiceBotStyle,
+  type LiarsDiceGameState, type LiarsDiceMatch, type LiarsDiceMove, type LiarsDiceRoundReveal,
 } from "../examples/liars-dice/index.js";
 
 let passed = 0;
@@ -42,26 +39,25 @@ async function test(name: string, fn: () => void | Promise<void>): Promise<void>
   }
 }
 
-function freezeJson<T>(value: T): T {
+function checkFrozen(value: unknown): void {
   if (value !== null && typeof value === "object") {
     const prototype = Array.isArray(value) ? Array.prototype : Object.prototype;
     assert(Object.getPrototypeOf(value) === prototype, "View contains a non-JSON object");
     assert(Object.getOwnPropertySymbols(value).length === 0, "View contains hidden object metadata");
-    for (const child of Object.values(value)) freezeJson(child);
-    Object.freeze(value);
+    assert(Object.isFrozen(value), "Observation is mutable");
+    for (const child of Object.values(value)) checkFrozen(child);
   }
-  return value;
 }
 
 function totalDice(state: LiarsDiceGameState): number {
-  return state.players.reduce((sum, player) => sum + player.diceCount, 0);
+  return state.diceByPlayer.reduce((sum, dice) => sum + dice.length, 0);
 }
 
 // Derive the public reveal independently from the full state just before a challenge.
 function expectedReveal(state: LiarsDiceGameState): LiarsDiceRoundReveal {
   const { currentBid: bid, lastBidder: bidder, currentPlayer: challenger, roundNumber } = state;
   assert(bid && bidder !== null, "A challenge requires an existing bid");
-  const diceByPlayer = state.players.map(({ dice }) => dice);
+  const diceByPlayer = state.diceByPlayer;
   const actualCount = diceByPlayer.flat().filter(die => die === bid.face || die === 1).length;
   const trueBid = actualCount >= bid.quantity;
   return {
@@ -71,14 +67,17 @@ function expectedReveal(state: LiarsDiceGameState): LiarsDiceRoundReveal {
   };
 }
 
-function checkView(game: LiarsDiceGame, playerIndex: number, state: LiarsDiceGameState,
-                   lastReveal: LiarsDiceRoundReveal | null): LiarsDicePlayerView {
-  const view = freezeJson(buildPlayerView(game, playerIndex));
+function checkView(game: LiarsDiceMatch, playerIndex: number, state: LiarsDiceGameState,
+                   lastReveal: LiarsDiceRoundReveal | null) {
+  const observation = game.observe(seatId(playerIndex));
+  const { view, legalMoves } = observation;
+  checkFrozen(observation);
+  strictEqual(legalMoves.length > 0, state.winner === null && playerIndex === state.currentPlayer);
   // Compare the whole shape, not just die values: different players can roll identical dice.
   deepStrictEqual(view, {
     playerIndex,
-    myDice: state.players[playerIndex].dice,
-    players: state.players.map(({ diceCount, alive }, i) => ({ playerIndex: i, diceCount, alive })),
+    myDice: state.diceByPlayer[playerIndex],
+    players: state.diceByPlayer.map((dice, i) => ({ playerIndex: i, diceCount: dice.length, alive: dice.length > 0 })),
     currentBid: state.currentBid,
     lastBidder: state.lastBidder,
     currentPlayer: state.winner === null ? state.currentPlayer : null,
@@ -88,140 +87,146 @@ function checkView(game: LiarsDiceGame, playerIndex: number, state: LiarsDiceGam
     lastReveal,
     winner: state.winner,
   });
-  return view;
+  return observation;
 }
 
-async function play(game: LiarsDiceGame, action: string): Promise<void> {
-  const result = await game.action(action);
-  assert(result.success, `${action}: ${result.message}`);
+const challenge = { type: "liar" } as const;
+const bid = (quantity: number, face: number): LiarsDiceMove => ({ type: "bid", payload: { quantity, face } });
+
+function firstTrueBid(state: LiarsDiceGameState): LiarsDiceMove {
+  const mine = state.diceByPlayer[state.currentPlayer];
+  return bid(1, mine.find(die => die !== 1) ?? 2);
 }
 
-function firstTrueBid(state: LiarsDiceGameState): string {
-  const mine = state.players[state.currentPlayer].dice;
-  return formatBidAction(1, mine.find(die => die !== 1) ?? 2);
-}
-
-await test("Action helpers match the engine and reject malformed bids", async () => {
-  const game = new LiarsDiceGame(new Engine(), { seed: 14 });
-  await game.ready;
-  deepStrictEqual(LIARS_DICE_RULES, { minBidFace: 2, maxBidFace: 6, wildFace: 1 });
-  deepStrictEqual(parseLiarsDiceAction(LIARS_DICE_ACTIONS.liar), { type: "liar" });
-  for (const action of game.getValidActions(0)) {
-    const bid = parseLiarsDiceAction(action);
-    assert(bid?.type === "bid", `Expected a bid for ${action}`);
-    assert(formatBidAction(bid.quantity, bid.face) === action, `Did not round-trip ${action}`);
-  }
-  for (const action of ["pass", "bid:0:2", "bid:1:1", "bid:1:7", "bid:2:3:4", "bid:01:2", "bid:1:2\n"]) {
-    assert(parseLiarsDiceAction(action) === null, `Accepted ${JSON.stringify(action)}`);
+await test("Unlisted bids and out-of-turn challenges cannot change the match", async () => {
+  const game = await liarsDice.create({}, { seed: 14, record: true });
+  try {
+    const opener = game.forPlayer(seatId(0));
+    const initial = game.exportRecord();
+    const illegal = { status: "rejected", code: "ILLEGAL_MOVE" };
+    for (const move of [challenge, bid(0, 2), bid(1, 1), bid(1, 7), bid(11, 2), bid(1.5, 4)]) {
+      deepStrictEqual(await opener.play(move), illegal);
+    }
+    deepStrictEqual(game.exportRecord(), initial);
+    deepStrictEqual(await opener.play(bid(2, 4)), { status: "accepted" });
+    const before = game.state;
+    deepStrictEqual(await opener.play(challenge), illegal);
+    const other = game.forPlayer(seatId(1));
+    for (const move of [bid(1, 6), bid(2, 4), bid(2, 3)]) deepStrictEqual(await other.play(move), illegal);
+    deepStrictEqual(game.state, before);
+    strictEqual(game.exportRecord().decisions.length, 1);
+  } finally {
+    await game.close();
   }
 });
 
-await test("Challenges publish the old roll, reason and loser, not the reroll; reset clears it", async () => {
-  const game = new LiarsDiceGame(new Engine(), { numPlayers: 3, startingDice: 2, seed: 24 });
-  await game.ready;
-  await play(game, firstTrueBid(game.getState()));
-  const first = game.getState();
-  checkView(game, 0, first, null);
-  const firstReveal = expectedReveal(first);
-  assert(firstReveal.reason === "bid-true" && firstReveal.loser === 1, "First bid should be true");
-  await play(game, LIARS_DICE_ACTIONS.liar);
-  const second = game.getState();
-  const revealed = checkView(game, 0, second, firstReveal);
-  assert(revealed.roundNumber === 2 && revealed.currentPlayer === 1, "Surviving loser should open the reroll");
-  assert(firstReveal.diceByPlayer[1].length === 2 && revealed.players[1].diceCount === 1,
-    "The reveal must include the lost die");
+await test("Challenges publish the old roll, reason and loser, not the reroll", async () => {
+  const game = await liarsDice.create({ numPlayers: 3, startingDice: 2 }, { seed: 24 });
+  try {
+    await game.play(seatId(0), firstTrueBid(game.state));
+    const first = game.state;
+    checkView(game, 0, first, null);
+    const firstReveal = expectedReveal(first);
+    assert(firstReveal.reason === "bid-true" && firstReveal.loser === 1, "First bid should be true");
+    await game.play(seatId(1), challenge);
+    const second = game.state;
+    const { view: revealed } = checkView(game, 0, second, firstReveal);
+    assert(revealed.roundNumber === 2 && revealed.currentPlayer === 1, "Surviving loser should open the reroll");
+    assert(firstReveal.diceByPlayer[1].length === 2 && revealed.players[1].diceCount === 1,
+      "The reveal must include the lost die");
 
-  const falseFace = second.players.flatMap(player => player.dice).find(die => die !== 1) === 2 ? 3 : 2;
-  await play(game, formatBidAction(totalDice(second), falseFace));
-  const secondReveal = expectedReveal(game.getState());
-  assert(secondReveal.reason === "bid-false" && secondReveal.loser === 1, "Second bid should be false");
-  checkView(game, 0, game.getState(), firstReveal);
-  await play(game, LIARS_DICE_ACTIONS.liar);
-  checkView(game, 0, game.getState(), secondReveal);
-  assert(revealed.lastReveal?.roundNumber === 1, "A later reveal must not rewrite existing views");
-
-  await game.reset(24);
-  checkView(game, 0, game.getState(), null);
+    const falseFace = second.diceByPlayer.flat().find(die => die !== 1) === 2 ? 3 : 2;
+    await game.play(seatId(1), bid(totalDice(second), falseFace));
+    const secondReveal = expectedReveal(game.state);
+    assert(secondReveal.reason === "bid-false" && secondReveal.loser === 1, "Second bid should be false");
+    checkView(game, 0, game.state, firstReveal);
+    await game.play(seatId(2), challenge);
+    checkView(game, 0, game.state, secondReveal);
+    assert(revealed.lastReveal?.roundNumber === 1, "A later reveal must not rewrite existing views");
+  } finally {
+    await game.close();
+  }
 });
 
 await test("Final challenge keeps its reveal but leaves no active turn", async () => {
-  const game = new LiarsDiceGame(new Engine(), { startingDice: 1, seed: 61 });
-  await game.ready;
-  await play(game, firstTrueBid(game.getState()));
-  const reveal = expectedReveal(game.getState());
-  await play(game, LIARS_DICE_ACTIONS.liar);
-  const state = game.getState();
-  const loserView = checkView(game, 1, state, reveal);
-  assert(loserView.currentPlayer === null && loserView.winner === 0, "Expected a completed game won by P0");
-  assert(loserView.myDice.length === 0 && loserView.lastReveal?.diceByPlayer[1].length === 1,
-    "Final reveal should retain the eliminated player's final die");
+  const game = await liarsDice.create({ startingDice: 1 }, { seed: 61 });
+  try {
+    await game.play(seatId(0), firstTrueBid(game.state));
+    const reveal = expectedReveal(game.state);
+    await game.play(seatId(1), challenge);
+    const { view } = checkView(game, 1, game.state, reveal);
+    assert(view.currentPlayer === null && view.winner === 0, "Expected a completed game won by P0");
+    assert(view.myDice.length === 0 && view.lastReveal?.diceByPlayer[1].length === 1,
+      "Final reveal should retain the eliminated player's final die");
+  } finally {
+    await game.close();
+  }
 });
 
 await test("Bots count wilds, apply style-specific challenges, and replay seeded choices", async () => {
-  const game = new LiarsDiceGame(new Engine(), { seed: 16 });
-  await game.ready;
-  const baseView = buildPlayerView(game, 0);
-  const legal = freezeJson(["liar", "bid:2:6", "bid:3:6"]);
-  const cautious = createLiarsDiceBot({ style: "cautious", seed: 33 });
-  const bold = createLiarsDiceBot({ style: "bold", seed: 33 });
-  const view = freezeJson({
-    ...baseView, myDice: [5, 6], totalDiceInPlay: 4, currentBid: { quantity: 2, face: 5 },
-  });
+  const game = await liarsDice.create({}, { seed: 16 });
+  const opening = game.observe(seatId(0));
+  await game.close();
+  const cautious = createLiarsDiceBot("cautious");
+  const bold = createLiarsDiceBot("bold");
+  const view = { ...opening.view, myDice: [5, 6], totalDiceInPlay: 4, currentBid: { quantity: 2, face: 5 } };
+  const source = { ...opening, view, legalMoves: [challenge, bid(2, 6), bid(3, 6)] };
   // With two unknown dice and one matching die, this bid is true with probability 5/9.
-  assert(cautious.chooseAction(view, legal) === "bid:2:6", "Cautious bot shouldn't challenge at 5/9");
-  assert(bold.chooseAction(view, legal) === "liar", "Bold bot should challenge at 5/9");
-  assert(bold.chooseAction({ ...view, myDice: [1, 5] }, legal) === "bid:2:6", "Wild one makes the bid true");
-
-  const first = createLiarsDiceBot({ style: "bold", seed: 34 });
-  const second = createLiarsDiceBot({ style: "bold", seed: 34 });
-  const opening = freezeJson(game.getValidActions(0));
-  freezeJson(baseView);
+  strictEqual(cautious(source, { next: mulberry32(33) }), 1, "Cautious bot shouldn't challenge at 5/9");
+  strictEqual(bold(source, { next: mulberry32(33) }), 0, "Bold bot should challenge at 5/9");
+  strictEqual(bold({ ...source, view: { ...view, myDice: [1, 5] } }, { next: mulberry32(33) }), 1);
+  const first = { next: mulberry32(34) };
+  const second = { next: mulberry32(34) };
   for (let i = 0; i < 20; i++) {
-    const action = first.chooseAction(baseView, opening);
-    assert(opening.includes(action), `Illegal choice ${action}`);
-    assert(action === second.chooseAction(baseView, opening), "Equal seeds should replay identical decisions");
+    const index = bold(opening, first);
+    assert(opening.legalMoves[index], `Illegal choice ${index}`);
+    strictEqual(index, bold(opening, second));
   }
 });
 
-type ChooseAction = LiarsDiceBot["chooseAction"];
+type ChooseAction = (source: Parameters<LiarsDiceBot>[0]) => number;
 const MAX_ACTIONS = 600;
 
+function seededBot(style: LiarsDiceBotStyle, seed: number): ChooseAction {
+  const choose = createLiarsDiceBot(style);
+  const random = { next: mulberry32(seed) };
+  return source => choose(source, random);
+}
+
 async function runGame(seed: number, bots: ChooseAction[]): Promise<{ winner: number; actions: number }> {
-  const game = new LiarsDiceGame(new Engine(), { numPlayers: bots.length, seed });
-  await game.ready;
-  let state = game.getState();
-  let reveal: LiarsDiceRoundReveal | null = null;
-  for (let step = 0; step <= MAX_ACTIONS; step++) {
-    const views = bots.map((_, seat) => checkView(game, seat, state, reveal));
-    if (state.winner !== null) {
-      assert(state.players.filter(player => player.alive).length === 1 && state.players[state.winner].alive,
-        `Seed ${seed}: winner should be the only survivor`);
-      return { winner: state.winner, actions: step };
-    }
-    if (step === MAX_ACTIONS) break;
+  const game = await liarsDice.create({ numPlayers: bots.length }, { seed });
+  try {
+    let state = game.state;
+    let reveal: LiarsDiceRoundReveal | null = null;
+    for (let step = 0; step <= MAX_ACTIONS; step++) {
+      const observations = bots.map((_, seat) => checkView(game, seat, state, reveal));
+      if (state.winner !== null) {
+        assert(state.diceByPlayer.filter(dice => dice.length).length === 1 && state.diceByPlayer[state.winner].length,
+          `Seed ${seed}: winner should be the only survivor`);
+        return { winner: state.winner, actions: step };
+      }
+      if (step === MAX_ACTIONS) break;
+      const seat = state.currentPlayer;
+      const source = observations[seat];
+      const move = source.legalMoves[bots[seat](source)];
+      assert(move, `Seed ${seed} P${seat}: illegal choice`);
+      const challenged = move.type === "liar";
+      if (challenged) reveal = expectedReveal(state);
+      await game.play(source.player, move);
 
-    const seat = state.currentPlayer;
-    const legal = freezeJson(game.getValidActions(seat));
-    const action = bots[seat](views[seat], legal);
-    assert(legal.includes(action), `Seed ${seed} P${seat}: illegal choice ${action}`);
-    const challenged = action === LIARS_DICE_ACTIONS.liar;
-    if (challenged) reveal = expectedReveal(state);
-    await play(game, action);
-
-    const next = game.getState();
-    assert(totalDice(next) === totalDice(state) - Number(challenged),
-      `Seed ${seed}: only a challenge should cost exactly one die (${action})`);
-    for (let player = 0; player < bots.length; player++) {
-      const after = next.players[player];
-      const lostDie = challenged && reveal?.loser === player;
-      assert(after.diceCount === state.players[player].diceCount - Number(lostDie),
-        `Seed ${seed}: wrong seat lost a die (${action})`);
-      assert(after.dice.length === after.diceCount && after.alive === (after.diceCount > 0),
-        `Seed ${seed}: inconsistent dice count or alive flag`);
+      const next = game.state;
+      strictEqual(totalDice(next), totalDice(state) - Number(challenged), `Seed ${seed}: incorrect dice total`);
+      for (let player = 0; player < bots.length; player++) {
+        const lostDie = challenged && reveal?.loser === player;
+        strictEqual(next.diceByPlayer[player].length, state.diceByPlayer[player].length - Number(lostDie),
+          `Seed ${seed}: wrong seat lost a die`);
+      }
+      state = next;
     }
-    state = next;
+    throw new Error(`Seed ${seed}: game did not finish in ${MAX_ACTIONS} actions`);
+  } finally {
+    await game.close();
   }
-  throw new Error(`Seed ${seed}: game did not finish in ${MAX_ACTIONS} actions`);
 }
 
 const styles: LiarsDiceBotStyle[] = ["cautious", "balanced", "bold"];
@@ -232,7 +237,7 @@ for (let numPlayers = 2; numPlayers <= 6; numPlayers++) {
     for (let i = 0; i < GAMES_PER_PLAYER_COUNT; i++) {
       const seed = 0x1da00 + numPlayers * 1000 + i;
       const bots = Array.from({ length: numPlayers }, (_, seat) =>
-        createLiarsDiceBot({ style: styles[(i + seat) % styles.length], seed: seed * 31 + seat }).chooseAction);
+        seededBot(styles[(i + seat) % styles.length], seed * 31 + seat));
       const { actions } = await runGame(seed, bots);
       longest = Math.max(longest, actions);
     }
@@ -245,9 +250,9 @@ await test("Balanced beats uniformly random legal play in 120 seeded head-to-hea
   let wins = 0;
   for (let i = 0; i < games; i++) {
     const seed = 0x2da00 + i;
-    const balanced = createLiarsDiceBot({ seed: seed * 17 }).chooseAction;
+    const balanced = seededBot("balanced", seed * 17);
     const roll = mulberry32(seed * 31);
-    const random: ChooseAction = (_, legal) => legal[Math.floor(roll() * legal.length)];
+    const random: ChooseAction = ({ legalMoves }) => Math.floor(roll() * legalMoves.length);
     const balancedSeat = i % 2;
     const { winner } = await runGame(seed, balancedSeat === 0 ? [balanced, random] : [random, balanced]);
     if (winner === balancedSeat) wins++;

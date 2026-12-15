@@ -22,26 +22,26 @@
 // OpenAI Gym interface (single-agent)
 export {
   GymEnvironment,
-  Observation,
-  ActionID,
-  StepResult,
-  Space,
+  type Observation,
+  type ActionID,
+  type StepResult,
+  type Space,
 } from "./Gym.js";
 
 export { createRLAdapter, type RLPlayerFrame, type RLPlayerOptions } from "./RLPlayer.js";
 
 // PettingZoo AEC interface (multi-agent, turn-based)
-export { AECEnvironment, AECStepResult } from "./PettingZoo.js";
+export { AECEnvironment, type AECStepResult } from "./PettingZoo.js";
 
 // PettingZoo Parallel interface (multi-agent, simultaneous)
 export {
   ParallelEnvironment,
-  ParallelStepResult,
+  type ParallelStepResult,
 } from "./PettingZooParallel.js";
 
 // ONNX inference agent (browser/Node.js)
 export {
   ONNXAgent,
-  ONNXAgentOptions,
-  ONNXMetadata,
+  type ONNXAgentOptions,
+  type ONNXMetadata,
 } from "./ONNXAgent.js";

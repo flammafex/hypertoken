@@ -316,7 +316,9 @@ export class EnvServer {
     ws.on("close", () => {
       this.clientIds.delete(ws);
       this.rateLimiter?.remove(clientId);
-      void pending.then(() => { if (initialized) env.close(); });
+      void pending.then(() => {
+        if (initialized) return env.close();
+      }).catch(error => console.error("[EnvServer] Environment cleanup failed:", error));
 
       if (this.options.verbose) {
         console.log(`[EnvServer] ${clientId} disconnected`);
@@ -401,7 +403,7 @@ export class EnvServer {
         return { ok: true };
 
       case "close":
-        env.close();
+        await env.close();
         return { ok: true };
 
       case "ping":

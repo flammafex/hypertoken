@@ -80,6 +80,8 @@ const requiredFiles = [
   "package/dist/examples/blackjack/game.js",
   "package/dist/examples/blackjack/token-sets/standard-deck.json",
   "package/dist/examples/cuttle/CuttleGame.js",
+  "package/dist/examples/liars-dice/LiarsDiceGame.js",
+  "package/dist/examples/liars-dice/LiarsDiceAEC.js",
   "package/LICENSE",
   "package/NOTICE",
   "package/README.md",

@@ -63,6 +63,13 @@ available via `git log`.
 - Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.
 
 ### Changed
+- Liar’s Dice now uses one `liarsDice` definition for browser play, bots,
+  player adapters, training and replay. Use `await liarsDice.create(options,
+  { seed })` and typed `bid` and `liar` moves in place of the example's
+  `LiarsDiceGame` class and action strings. Seeded rolls and RL action IDs
+  match the previous game.
+- AEC environments can release a match asynchronously. Await `env.close()`;
+  the bridge waits for cleanup before acknowledging `close`.
 - Defined games reject non-JSON data before it can be silently converted.
   Setup receives detached inputs even when recording is off.
 - `Engine.apply()` is now a protected dispatch hook. Each `game:play` must
@@ -81,6 +88,8 @@ available via `git log`.
   handlers without returning a value.
 
 ### Fixed
+- The `/rl` source entry point marks type-only exports explicitly so the
+  checkout's TypeScript loader can load the same imports as an installed game.
 - The offline package check now works after `npm ci` with a fresh cache.
   CI verifies the packed consumer, including the CLI and documented actions.
 - The stress test now fails on dispatch errors, lost cards or unbounded

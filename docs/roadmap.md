@@ -15,7 +15,19 @@ framework work; they are independent of the [versions inside saved data](api/mig
 | 0.7 | Deterministic continuation and [verified replay](concepts/deterministic-replay.md) |
 | 0.8 | [Simulation](examples/custom-game.md#simulate-a-match), reproducible batches and interactive replay debugging |
 | 0.9 | State integrity, a focused [game API](api/game-api.md), Node/browser packaging, conformance, performance checks and executable guides |
+| 0.10 | Validate the public API by migrating the existing games, starting with [Liar’s Dice](examples/liars-dice.md) |
 | 1.0 | Stable game-author contracts after release candidate verification |
+
+## 0.10: Reference games
+
+Phase 1 uses Liar’s Dice to check private rolls, public reveals, mixed
+players, seeded simulations and verified replay against a single definition.
+The [migration pattern](api/migration.md#port-one-game-at-a-time) includes
+fixtures from the previous game and an isolated package consumer.
+
+Next are Coup and Hanabi. Reassess the framework after those three games
+before tackling Poker, Prisoner’s Dilemma, Blackjack and Cuttle. Repeated
+adapter or rules work across games is evidence for a shared API change.
 
 ## Longer-term work
 

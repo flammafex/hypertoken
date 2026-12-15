@@ -21,30 +21,21 @@
  */
 
 export {
-  LiarsDiceGame,
+  liarsDice,
+  seatId,
   type LiarsDiceConfig,
   type LiarsDiceGameState,
+  type LiarsDiceMatch,
+  type LiarsDiceMove,
+  type LiarsDiceMoves,
+  type LiarsDicePlayerView,
   type Bid,
-  type PlayerState,
   type LiarsDiceRoundReveal,
-  getActionSpaceSize,
-  encodeBid,
-  decodeBid,
 } from "./LiarsDiceGame.js";
 
-export { LiarsDiceAEC, type LiarsDiceAECConfig } from "./LiarsDiceAEC.js";
+export { LiarsDiceAEC, liarsDiceActionId, liarsDiceRL, type LiarsDiceAECConfig } from "./LiarsDiceAEC.js";
 export {
-  LIARS_DICE_ACTIONS,
-  LIARS_DICE_RULES,
-  buildPlayerView,
   createLiarsDiceBot,
-  formatBidAction,
-  parseLiarsDiceAction,
-  type LiarsDiceAction,
-  type LiarsDiceBidAction,
-  type LiarsDiceBidFace,
   type LiarsDiceBot,
   type LiarsDiceBotStyle,
-  type LiarsDicePlayerView,
-  type ParsedLiarsDiceAction,
 } from "./LiarsDiceBot.js";

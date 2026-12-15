@@ -14,47 +14,30 @@
  * limitations under the License.
  */
 
-/**
- * Liar's Dice - Bluffing Bidding Game
- *
- * Players hide dice under cups and make increasingly bold claims
- * about the total dice showing a face value across ALL players.
- * Challenge a bid you think is false - but if you're wrong, you lose!
- *
- * Rules:
- * - Each player starts with N dice (default 5)
- * - Players bid: "There are at least X dice showing Y"
- * - Bids must increase (higher quantity OR same quantity + higher face)
- * - Ones are wild (count as any face value)
- * - Call "Liar!" to challenge the previous bid
- * - Loser of challenge loses one die
- * - Last player with dice wins
- *
- * Engine integration: public actions commit state through game:setState.
- * Use getObservation() rather than getState() for player-facing views.
- */
+import {
+  defineGame, type GameInstance, type GameMove, type GameRandom,
+} from "hypertoken-monorepo";
 
-import { mulberry32 } from "../../core/random.js";
-import { Engine } from "../../engine/Engine.js";
+export const MIN_FACE = 2;
+export const MAX_FACE = 6;
+export const WILD_FACE = 1;
 
-// ============================================================================
-// Types
-// ============================================================================
+export interface LiarsDiceConfig {
+  numPlayers?: number;
+  startingDice?: number;
+}
 
 export interface Bid {
   quantity: number;
-  face: number; // 2-6 (1s are wild)
+  face: number;
 }
 
-export interface PlayerState {
-  dice: number[]; // Values 1-6
-  diceCount: number;
-  alive: boolean;
-}
+export type LiarsDiceMoves = { bid: Bid; liar: void };
+export type LiarsDiceMove = GameMove<LiarsDiceMoves>;
 
 export interface LiarsDiceRoundReveal {
   roundNumber: number;
-  /** The challenged roll, before the loser gives up a die. Indexed by seat. */
+  /** The challenged roll, including the die about to be lost. */
   diceByPlayer: number[][];
   bid: Bid;
   bidder: number;
@@ -64,419 +47,143 @@ export interface LiarsDiceRoundReveal {
   reason: "bid-true" | "bid-false";
 }
 
+/** Host only. Empty cups are eliminated; counts and turn eligibility derive from the dice. */
 export interface LiarsDiceGameState {
-  players: PlayerState[];
+  diceByPlayer: number[][];
   currentPlayer: number;
   currentBid: Bid | null;
   lastBidder: number | null;
   roundNumber: number;
-  turnInRound: number;
   winner: number | null;
   lastAction: string | null;
   lastReveal: LiarsDiceRoundReveal | null;
-  phase: "bid" | "complete";
 }
 
-export interface LiarsDiceConfig {
-  numPlayers?: number;
-  startingDice?: number;
-  seed?: number | null;
+export interface LiarsDicePlayerView {
+  playerIndex: number;
+  myDice: number[];
+  players: { playerIndex: number; diceCount: number; alive: boolean }[];
+  currentBid: Bid | null;
+  lastBidder: number | null;
+  currentPlayer: number | null;
+  roundNumber: number;
+  totalDiceInPlay: number;
+  lastAction: string | null;
+  lastReveal: LiarsDiceRoundReveal | null;
+  winner: number | null;
 }
 
-// ============================================================================
-// Constants
-// ============================================================================
+export type LiarsDiceMatch = GameInstance<LiarsDiceGameState, LiarsDiceMoves, LiarsDicePlayerView>;
 
-export const DEFAULT_STARTING_DICE = 5;
-export const MIN_FACE = 2;
-export const MAX_FACE = 6;
-export const WILD_FACE = 1;
-
-// ============================================================================
-// Seeded Random
-// ============================================================================
-
-class SeededRandom {
-  private readonly next: () => number;
-
-  constructor(seed = Date.now()) {
-    this.next = mulberry32(seed);
+export function diceConfig({ numPlayers = 2, startingDice = 5 }: LiarsDiceConfig) {
+  if (!Number.isInteger(numPlayers) || numPlayers < 2 || numPlayers > 6) {
+    throw new RangeError("Liar's Dice requires 2–6 players");
   }
-
-  rollDie(): number {
-    return Math.floor(this.next() * 6) + 1;
+  if (!Number.isSafeInteger(startingDice) || startingDice < 1) {
+    throw new RangeError("Starting dice must be a positive integer");
   }
-
-  rollDice(count: number): number[] {
-    return Array.from({ length: count }, () => this.rollDie());
-  }
+  return { numPlayers, startingDice };
 }
 
-// ============================================================================
-// LiarsDiceGame Class
-// ============================================================================
+export function seatId(seat: number): string {
+  return `player_${seat}`;
+}
 
-export class LiarsDiceGame {
-  private config: Required<LiarsDiceConfig>;
-  private rng: SeededRandom;
-  readonly ready: Promise<void>;
-  readonly engine: Engine;
+function roll(random: GameRandom, count: number): number[] {
+  // Keep the original game's seed-to-die mapping and consume one word per die.
+  return Array.from({ length: count }, () => 1 + Math.floor(random.next() * MAX_FACE));
+}
 
-  constructor(engine: Engine, config: LiarsDiceConfig = {}) {
-    const numPlayers = config.numPlayers ?? 2;
-    if (numPlayers < 2 || numPlayers > 6) {
-      throw new Error("Liar's Dice requires 2-6 players");
-    }
+function nextSeat(cups: readonly (readonly number[])[], from: number): number {
+  let seat = from;
+  do seat = (seat + 1) % cups.length;
+  while (!cups[seat].length);
+  return seat;
+}
 
-    this.engine = engine;
-    this.config = {
-      numPlayers,
-      startingDice: config.startingDice ?? DEFAULT_STARTING_DICE,
-      seed: config.seed ?? null,
-    };
-
-    this.rng = new SeededRandom(this.config.seed ?? undefined);
-    this.ready = this._initState();
-  }
-
-  // ── CRDT state helpers ─────────────────────────────────────────────────────
-
-  private get state(): LiarsDiceGameState {
-    return this.engine.session.state.liarsDice as unknown as LiarsDiceGameState;
-  }
-
-  private async mergeState(updates: Partial<LiarsDiceGameState>): Promise<void> {
-    await this.engine.dispatch("game:setState", { key: "liarsDice", value: updates });
-  }
-
-  private async updateState(update: (draft: LiarsDiceGameState) => void): Promise<void> {
-    const draft = this.getState();
-    update(draft);
-    await this.mergeState(draft);
-  }
-
-  // ── Initialization ─────────────────────────────────────────────────────────
-
-  private async _initState(): Promise<void> {
-    const players: PlayerState[] = [];
-    for (let i = 0; i < this.config.numPlayers; i++) {
-      players.push({
-        dice: this.rng.rollDice(this.config.startingDice),
-        diceCount: this.config.startingDice,
-        alive: true,
-      });
-    }
-
-    await this.engine.dispatch("game:setState", { key: "liarsDice", replace: true, value: {
-        players,
-        currentPlayer: 0,
-        currentBid: null,
-        lastBidder: null,
-        roundNumber: 1,
-        turnInRound: 0,
-        winner: null,
-        lastAction: null,
-        lastReveal: null,
-        phase: "bid",
-    }});
-
-    // Create engine agents (one per player) — coins via resources, status via meta
-    for (let i = 0; i < this.config.numPlayers; i++) {
-      await this.engine.dispatch("agent:create", { name: `player-${i}`, meta: { playerIndex: i } });
-      await this.engine.dispatch("agent:giveResource", {
-        name: `player-${i}`,
-        resource: "dice",
-        amount: this.config.startingDice,
-      });
-    }
-
-    await this.engine.dispatch("game:loopInit", { maxTurns: 1000 });
-    await this.engine.dispatch("game:loopStart");
-  }
-
-  async reset(seed?: number): Promise<void> {
-    await this.ready;
-    if (seed !== undefined) {
-      this.rng = new SeededRandom(seed);
-    } else if (this.config.seed !== null) {
-      this.rng = new SeededRandom(this.config.seed!);
-    } else {
-      this.rng = new SeededRandom();
-    }
-
-    // Remove existing agents before re-creating
-    for (let i = 0; i < this.config.numPlayers; i++) {
-      await this.engine.dispatch("agent:remove", { name: `player-${i}` });
-    }
-
-    await this._initState();
-  }
-
-  // ── Public API ─────────────────────────────────────────────────────────────
-
-  getState(): LiarsDiceGameState {
-    return JSON.parse(JSON.stringify(this.state));
-  }
-
-  /**
-   * Get observation for a player — only own dice and the previous public reveal.
-   */
-  getObservation(playerIndex: number) {
-    const s = this.state;
-    const player = s.players[playerIndex];
-    const reveal = s.lastReveal;
-
+export const liarsDice = defineGame<LiarsDiceGameState, LiarsDiceMoves, LiarsDiceConfig, LiarsDicePlayerView>({
+  id: "liars-dice",
+  version: 1,
+  setup(options, { random }) {
+    const { numPlayers, startingDice } = diceConfig(options);
     return {
-      myDice: [...player.dice],
-      myDiceCount: player.diceCount,
-      myAlive: player.alive,
-      otherPlayers: s.players
-        .map((p, i) => ({ playerIndex: i, diceCount: p.diceCount, alive: p.alive }))
-        .filter((_, i) => i !== playerIndex),
-      totalDiceInPlay: this.getTotalDice(),
-      currentBid: s.currentBid,
-      lastBidder: s.lastBidder,
-      currentPlayer: s.currentPlayer,
-      roundNumber: s.roundNumber,
-      winner: s.winner,
-      lastAction: s.lastAction,
-      lastReveal: reveal ? {
-        roundNumber: reveal.roundNumber,
-        diceByPlayer: reveal.diceByPlayer.map(dice => [...dice]),
-        bid: { quantity: reveal.bid.quantity, face: reveal.bid.face },
-        bidder: reveal.bidder,
-        challenger: reveal.challenger,
-        actualCount: reveal.actualCount,
-        loser: reveal.loser,
-        reason: reveal.reason,
-      } satisfies LiarsDiceRoundReveal : null,
+      diceByPlayer: Array.from({ length: numPlayers }, () => roll(random, startingDice)),
+      currentPlayer: 0, currentBid: null, lastBidder: null, roundNumber: 1,
+      winner: null, lastAction: null, lastReveal: null,
     };
-  }
-
-  private getTotalDice(): number {
-    return this.state.players.reduce((sum, p) => sum + p.diceCount, 0);
-  }
-
-  get numPlayers(): number {
-    return this.config.numPlayers;
-  }
-
-  get startingDice(): number {
-    return this.config.startingDice;
-  }
-
-  /**
-   * Get valid actions for a player.
-   */
-  getValidActions(playerIndex: number): string[] {
-    const s = this.state;
-    if (playerIndex !== s.currentPlayer) return [];
-    if (!s.players[playerIndex].alive) return [];
-    if (s.winner !== null) return [];
-
-    const actions: string[] = [];
-    const totalDice = this.getTotalDice();
-
-    if (s.currentBid) {
-      actions.push("liar");
-    }
-
-    const minQuantity = s.currentBid ? s.currentBid.quantity : 1;
-
-    for (let qty = minQuantity; qty <= totalDice; qty++) {
-      for (let face = MIN_FACE; face <= MAX_FACE; face++) {
-        if (this.isValidBid(qty, face)) {
-          actions.push(`bid:${qty}:${face}`);
+  },
+  observations: {
+    players: state => state.diceByPlayer.map((_, i) => seatId(i)),
+    status: state => state.winner === null
+      ? { phase: "playing", activePlayers: [seatId(state.currentPlayer)] }
+      : { phase: "finished", winners: [seatId(state.winner)] },
+    view({ state, player }) {
+      const playerIndex = state.diceByPlayer.findIndex((_, i) => seatId(i) === player);
+      const players = state.diceByPlayer.map((dice, i) => ({
+        playerIndex: i, diceCount: dice.length, alive: dice.length > 0,
+      }));
+      return {
+        playerIndex, myDice: state.diceByPlayer[playerIndex], players,
+        totalDiceInPlay: players.reduce((sum, p) => sum + p.diceCount, 0),
+        currentBid: state.currentBid, lastBidder: state.lastBidder,
+        currentPlayer: state.winner === null ? state.currentPlayer : null,
+        roundNumber: state.roundNumber, winner: state.winner,
+        lastAction: state.lastAction, lastReveal: state.lastReveal,
+      };
+    },
+    // HyperToken rechecks this menu on submission and gives waiting seats no moves.
+    legalMoves({ view: { currentBid, totalDiceInPlay } }) {
+      const moves: LiarsDiceMove[] = [];
+      if (currentBid) moves.push({ type: "liar" });
+      for (let quantity = currentBid?.quantity ?? 1; quantity <= totalDiceInPlay; quantity++) {
+        const first = quantity === currentBid?.quantity ? currentBid.face + 1 : MIN_FACE;
+        for (let face = first; face <= MAX_FACE; face++) {
+          moves.push({ type: "bid", payload: { quantity, face } });
         }
       }
-    }
+      return moves;
+    },
+  },
+  moves: {
+    bid: {
+      apply({ state }, bid) {
+        const bidder = state.currentPlayer;
+        return {
+          ...state, currentBid: bid, lastBidder: bidder,
+          currentPlayer: nextSeat(state.diceByPlayer, bidder),
+          lastAction: `Player ${bidder} bids: ${bid.quantity}x ${bid.face}s`,
+        };
+      },
+    },
+    liar: {
+      apply({ state, random, reject }) {
+        const { currentBid: bid, lastBidder: bidder, currentPlayer: challenger, diceByPlayer, roundNumber } = state;
+        if (!bid || bidder === null) return reject("No bid to challenge");
+        const actualCount = diceByPlayer.flat().filter(die => die === bid.face || die === WILD_FACE).length;
+        const trueBid = actualCount >= bid.quantity;
+        const loser = trueBid ? challenger : bidder;
+        const lastReveal = {
+          roundNumber, diceByPlayer, bid, bidder, challenger, actualCount, loser,
+          reason: trueBid ? "bid-true" : "bid-false",
+        } as const;
+        const lastAction = trueBid
+          ? `Player ${challenger} calls LIAR! But there were ${actualCount}x ${bid.face}s (needed ${bid.quantity}). Challenger loses!`
+          : `Player ${challenger} calls LIAR! Only ${actualCount}x ${bid.face}s (claimed ${bid.quantity}). Bidder loses!`;
 
-    return actions;
-  }
-
-  private isValidBid(quantity: number, face: number): boolean {
-    const bid = this.state.currentBid;
-    if (quantity < 1 || face < MIN_FACE || face > MAX_FACE) return false;
-    if (!bid) return true;
-    if (quantity > bid.quantity) return true;
-    if (quantity === bid.quantity && face > bid.face) return true;
-    return false;
-  }
-
-  /**
-   * Execute an action string ("liar" or "bid:qty:face").
-   */
-  async action(actionStr: string): Promise<{ success: boolean; message: string }> {
-    await this.ready;
-    const playerIndex = this.state.currentPlayer;
-    const valid = this.getValidActions(playerIndex);
-
-    if (!valid.includes(actionStr)) {
-      return { success: false, message: `Invalid action: ${actionStr}` };
-    }
-
-    if (actionStr === "liar") {
-      return this.handleChallenge(playerIndex);
-    }
-
-    const [, qtyStr, faceStr] = actionStr.split(":");
-    return this.handleBid(playerIndex, parseInt(qtyStr), parseInt(faceStr));
-  }
-
-  private async handleBid(player: number, quantity: number, face: number): Promise<{ success: boolean; message: string }> {
-    const message = `Player ${player} bids: ${quantity}x ${face}s`;
-    await this.mergeState({
-      currentBid: { quantity, face },
-      lastBidder: player,
-      turnInRound: this.state.turnInRound + 1,
-      lastAction: message,
-    });
-    await this.advancePlayer();
-    await this.engine.dispatch("game:nextTurn", { agentCount: this.config.numPlayers });
-    return { success: true, message };
-  }
-
-  private async handleChallenge(challenger: number): Promise<{ success: boolean; message: string }> {
-    const s = this.state;
-    const bid = s.currentBid!;
-    const bidder = s.lastBidder!;
-
-    // Snapshot the challenged roll before removing a die or rolling the next round.
-    const diceByPlayer = s.players.map(player => player.alive ? [...player.dice] : []);
-    const actualCount = diceByPlayer.flat().filter(die => die === bid.face || die === WILD_FACE).length;
-
-    const bidWasValid = actualCount >= bid.quantity;
-    const loser = bidWasValid ? challenger : bidder;
-    const reveal: LiarsDiceRoundReveal = {
-      roundNumber: s.roundNumber,
-      diceByPlayer,
-      bid: { quantity: bid.quantity, face: bid.face },
-      bidder,
-      challenger,
-      actualCount,
-      loser,
-      reason: bidWasValid ? "bid-true" : "bid-false",
-    };
-
-    let message = bidWasValid
-      ? `Player ${challenger} calls LIAR! But there were ${actualCount}x ${bid.face}s (needed ${bid.quantity}). Challenger loses!`
-      : `Player ${challenger} calls LIAR! Only ${actualCount}x ${bid.face}s (claimed ${bid.quantity}). Bidder loses!`;
-
-    const newDiceCount = s.players[loser].diceCount - 1;
-    const loserEliminated = newDiceCount <= 0;
-
-    await this.updateState(draft => {
-      const player = draft.players[loser];
-      player.diceCount = newDiceCount;
-      player.alive = !loserEliminated;
-      player.dice.length = newDiceCount;
-    });
-
-    // Sync agent resource
-    await this.engine.dispatch("agent:takeResource", { name: `player-${loser}`, resource: "dice", amount: 1 });
-    if (loserEliminated) {
-      await this.engine.dispatch("agent:setMeta", { name: `player-${loser}`, key: "status", value: "eliminated" });
-      await this.engine.dispatch("agent:setActive", { name: `player-${loser}`, active: false });
-    }
-
-    // Re-read state after the loss to get the updated players list.
-    const alivePlayers = this.state.players.filter(p => p.alive);
-
-    if (alivePlayers.length === 1) {
-      const winnerIndex = this.state.players.findIndex(p => p.alive);
-      message += ` Player ${winnerIndex} wins!`;
-      await this.mergeState({ winner: winnerIndex, phase: "complete", lastAction: message, lastReveal: reveal });
-      await this.engine.dispatch("game:end", { winner: `player-${winnerIndex}`, reason: "last_standing" });
-      await this.engine.dispatch("game:loopStop", { phase: "complete" });
-    } else {
-      await this.startNewRound(reveal, message);
-    }
-
-    return { success: true, message };
-  }
-
-  private async startNewRound(reveal: LiarsDiceRoundReveal, message: string): Promise<void> {
-    const s = this.state;
-    const loserStartsNext = reveal.loser;
-    const freshPlayers: PlayerState[] = s.players.map(p => ({
-      ...p,
-      dice: p.alive ? this.rng.rollDice(p.diceCount) : [],
-    }));
-
-    const nextPlayer = freshPlayers[loserStartsNext].alive
-      ? loserStartsNext
-      : this.findNextAlivePlayer(loserStartsNext, freshPlayers);
-
-    await this.updateState(draft => {
-      draft.players = freshPlayers;
-      draft.currentBid = null;
-      draft.lastBidder = null;
-      draft.roundNumber = (draft.roundNumber ?? 1) + 1;
-      draft.turnInRound = 0;
-      draft.currentPlayer = nextPlayer;
-      draft.lastAction = message;
-      draft.lastReveal = reveal;
-    });
-  }
-
-  private async advancePlayer(): Promise<void> {
-    const next = this.findNextAlivePlayer(this.state.currentPlayer, this.state.players);
-    await this.mergeState({ currentPlayer: next });
-  }
-
-  private findNextAlivePlayer(from: number, players: PlayerState[] = this.state.players): number {
-    let next = (from + 1) % this.config.numPlayers;
-    while (!players[next].alive && next !== from) {
-      next = (next + 1) % this.config.numPlayers;
-    }
-    return next;
-  }
-
-  render(): void {
-    const s = this.state;
-    console.log("\n" + "=".repeat(50));
-    console.log("LIAR'S DICE");
-    console.log("=".repeat(50));
-    console.log(`Round: ${s.roundNumber} | Turn: ${s.turnInRound}`);
-    console.log(`Total dice in play: ${this.getTotalDice()}`);
-
-    if (s.currentBid) {
-      console.log(`Current bid: ${s.currentBid.quantity}x ${s.currentBid.face}s (by Player ${s.lastBidder})`);
-    } else {
-      console.log("No bid yet");
-    }
-
-    console.log("\nPlayers:");
-    for (let i = 0; i < this.config.numPlayers; i++) {
-      const p = s.players[i];
-      const marker = i === s.currentPlayer ? "→ " : "  ";
-      const status = p.alive ? "" : " [OUT]";
-      const dice = p.dice.map(d => `[${d}]`).join(" ");
-      console.log(`${marker}Player ${i}: ${p.diceCount} dice ${dice}${status}`);
-    }
-
-    if (s.lastAction) console.log(`\nLast: ${s.lastAction}`);
-    if (s.winner !== null) console.log(`\n*** PLAYER ${s.winner} WINS ***`);
-  }
-}
-
-// ============================================================================
-// Action Encoding (unchanged — used by LiarsDiceAEC)
-// ============================================================================
-
-export function getActionSpaceSize(maxDice: number): number {
-  // "liar" = 1, bids: quantity (1 to maxDice) × face (2-6) = maxDice * 5
-  return 1 + maxDice * 5;
-}
-
-export function encodeBid(quantity: number, face: number, _maxDice: number): number {
-  return 1 + (quantity - 1) * 5 + (face - 2);
-}
-
-export function decodeBid(action: number, _maxDice: number): { type: "liar" } | { type: "bid"; quantity: number; face: number } {
-  if (action === 0) return { type: "liar" };
-  const bidIndex = action - 1;
-  const quantity = Math.floor(bidIndex / 5) + 1;
-  const face = (bidIndex % 5) + 2;
-  return { type: "bid", quantity, face };
-}
+        // The reveal, loss and any reroll commit together. A final challenge
+        // keeps the winning cup intact and consumes no more random numbers.
+        const cups = diceByPlayer.map((dice, i) => i === loser ? dice.slice(0, -1) : dice);
+        if (cups.filter(dice => dice.length).length === 1) {
+          const winner = cups.findIndex(dice => dice.length);
+          return { ...state, diceByPlayer: cups, winner, lastReveal, lastAction: `${lastAction} Player ${winner} wins!` };
+        }
+        return {
+          diceByPlayer: cups.map(dice => roll(random, dice.length)),
+          currentPlayer: cups[loser].length ? loser : nextSeat(cups, loser),
+          currentBid: null, lastBidder: null, roundNumber: roundNumber + 1,
+          winner: null, lastReveal, lastAction,
+        };
+      },
+    },
+  },
+});

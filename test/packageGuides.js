@@ -15,8 +15,8 @@
  */
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 
@@ -60,7 +60,7 @@ export async function checkPackageGuides(root, directory, run) {
 
   const files = new Map();
   for (const page of [
-    "README.md", "docs/quick-start.md", "docs/examples/custom-game.md",
+    "README.md", "docs/quick-start.md", "docs/examples/custom-game.md", "docs/examples/liars-dice.md",
     "docs/concepts/deterministic-replay.md", "docs/testing-games.md", "docs/ai/mcp.md",
   ]) {
     const markdown = await readPage(page);
@@ -73,7 +73,19 @@ export async function checkPackageGuides(root, directory, run) {
     }
   }
 
-  const typescript = [...files.keys()].filter(name => name.endsWith(".ts"));
+  // Treat the reference game as application source. A private repository
+  // import would fail here even if it passed the checkout's source loader.
+  const referenceFiles = [
+    "examples/liars-dice/LiarsDiceGame.ts", "examples/liars-dice/LiarsDiceBot.ts",
+    "examples/liars-dice/LiarsDiceAEC.ts", "examples/liars-dice/index.ts",
+    "test/fixtures/liarsDice09.ts", "test/testLiarsDice.ts",
+  ];
+  await Promise.all(referenceFiles.map(async name => {
+    const destination = join(work, name);
+    await mkdir(dirname(destination), { recursive: true });
+    await copyFile(join(root, name), destination);
+  }));
+  const typescript = [...files.keys(), ...referenceFiles].filter(name => name.endsWith(".ts"));
   await Promise.all([...files].map(([name, code]) => writeFile(join(work, name), code)));
   run(join(root, "node_modules", ".bin", "tsc"), [
     "--strict", "--target", "ES2022", "--module", "NodeNext", "--outDir", "out", ...typescript,
@@ -84,6 +96,8 @@ export async function checkPackageGuides(root, directory, run) {
   const firstGame = output("first-game.mjs");
   deepStrictEqual(firstGame, ["Take 1 or Take 2", "Bo won in 2 moves."]);
   deepStrictEqual(output("out/play.js"), ["declare-winner", "Bo"]);
+  deepStrictEqual(output("out/play-dice.js"), ["2, 6", "player_0 won in 16 moves."]);
+  output("out/test/testLiarsDice.js");
   deepStrictEqual(output("out/seats.js"), ["7", "null"]);
   deepStrictEqual(output("out/continue.js"), ["Bo 3", "Bo", "2"]);
   strictEqual(output("out/replay.js").at(-1), "Bo Ada");
@@ -91,7 +105,7 @@ export async function checkPackageGuides(root, directory, run) {
     output(`out/${name}.js`);
   }
   await playMcpSeat(work);
-  console.log(`Package guides passed: ${documented.length} actions, README, quick start, TypeScript games, MCP stdio, replay, privacy and recovery.`);
+  console.log(`Package guides passed: ${documented.length} actions, README, quick start, TypeScript games, Liar's Dice conformance, MCP stdio, replay, privacy and recovery.`);
 
   const browser = await readPage("docs/browser/index.md");
   const html = /^```html\n([\s\S]*?)^```$/m.exec(browser)?.[1];
