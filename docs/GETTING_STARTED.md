@@ -1,6 +1,8 @@
 # Getting Started with HyperToken
 
-Get up and running in 5 minutes.
+To write a game, start with the [one-file quick start](quick-start.md).
+It covers the checkout and a [separate installed project](quick-start.md#install-in-a-separate-project).
+This page covers repository examples and the lower-level Engine.
 
 ## Prerequisites
 
@@ -29,7 +31,7 @@ npm install
 npm run build
 ```
 
-This compiles TypeScript and prepares examples. Takes ~30 seconds.
+This compiles TypeScript, builds the browser module and prepares the examples.
 
 ### 3. Play a Game
 
@@ -51,7 +53,7 @@ Place your bet (1-1000, or 'q' to quit):
 ### 4. Explore More Games
 
 ```bash
-npm run help              # See all available commands
+npm run help              # See common checkout commands
 
 # Other games to try:
 npm run cuttle            # Card combat game
@@ -65,24 +67,20 @@ Run the quick test suite to confirm everything works:
 npm run test:quick
 ```
 
-Expected output (should take ~10 seconds):
-```
-✓ Stack operations
-✓ Space operations
-✓ Engine dispatch
-...
-All tests passed!
-```
+For the installed-package check, including the runnable guides, run
+`npm run test:package`. See [Testing](TESTING.md) for browser verification.
 
 ## What's Next?
 
 ### Build Your First Game
 
-Ready to create something? Follow the [First Game Tutorial](./FIRST_GAME.md) to build a complete card game in 15 minutes.
+Follow [Write a TypeScript game](examples/custom-game.md) to define moves,
+give each player a private hand and simulate a match. For a standalone
+deck using the low-level classes, see [High Card](FIRST_GAME.md).
 
 ### Understand the Architecture
 
-Read the [Architecture Guide](./ARCHITECTURE.md) to learn how HyperToken's components (Token, Stack, Space, Engine, Chronicle) work together.
+Read the [Architecture Guide](architecture/index.md) to learn how matches, the Engine and Chronicle work together.
 
 ### Try the Examples
 
@@ -94,14 +92,13 @@ Read the [Architecture Guide](./ARCHITECTURE.md) to learn how HyperToken's compo
 ### Build Something
 
 ```javascript
-import { Token, Stack, Engine } from './core/index.js';
-import { Chronicle } from './core/Chronicle.js';
+import { Token, Stack, Engine, Chronicle } from 'hypertoken-monorepo/engine';
 
 // Create a simple deck
 const cards = [];
 for (const suit of ['hearts', 'diamonds', 'clubs', 'spades']) {
   for (const rank of ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K']) {
-    cards.push(Token.create({ suit, rank }));
+    cards.push(new Token({ id: `${rank}-${suit}`, meta: { suit, rank } }));
   }
 }
 
@@ -114,8 +111,8 @@ const engine = new Engine({
 });
 
 // Shuffle and draw
-engine.dispatch('shuffle');
-const hand = engine.dispatch('draw', { count: 5 });
+await engine.dispatch('stack:shuffle', { seed: 42 });
+const hand = await engine.dispatch('stack:draw', { count: 5 });
 console.log('Your hand:', hand);
 ```
 
@@ -164,7 +161,7 @@ npm run test:quick   # Run minimal test suite
 
 ### Need Help?
 
-- Run `npm run help` to see all commands
+- Run `npm run help` to see common checkout commands
 - Check the [README](../README.md) for detailed documentation
 - See [ACTIONS.md](../engine/ACTIONS.md) for the complete action reference
 
@@ -185,7 +182,7 @@ hypertoken/
 # Development
 npm run build          # Compile TypeScript
 npm run clean          # Reset build artifacts
-npm run help           # Show all commands
+npm run help           # Show common checkout commands
 
 # Testing
 npm run test:quick     # Fast core tests (~10s)

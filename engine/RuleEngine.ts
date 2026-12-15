@@ -44,17 +44,9 @@ export class RuleEngine {
     this.rules = [];
     this.debug = false;
 
-    // Initialize CRDT state directly: construction is not a public action
-    // lifecycle and must not add rule initialization to Engine history.
-    if (!this.engine.session.state.rules) {
-      this.engine.session.change("init rules", (doc: any) => {
-        doc.rules = { fired: {} };
-      });
-    }
-
-    // Attach post-action evaluation hook
-    // @ts-ignore
-    this.engine?.on("engine:action", (e: any) => this.evaluate(e?.payload?.payload || e?.payload));
+    // Observing must not write the document. The first successful once claim
+    // creates rules.fired inside the rule:markFired transaction.
+    engine.on("engine:action", event => this.evaluate(event.payload.payload ?? event.payload));
   }
 
   addRule(name: string, condition: RuleCondition, sequence: RuleSequence, { priority = 0, once = false } = {}): this {

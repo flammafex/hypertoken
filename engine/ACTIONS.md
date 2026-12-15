@@ -1,19 +1,24 @@
 # HyperToken Action Reference
 
-Complete documentation for all 81 built-in actions in the HyperToken engine.
+The [action reference](../docs/action-reference/index.md) lists all 81
+built-in Engine actions. For player decisions, use the [game API](../docs/api/game-api.md).
 
 ---
 
 ## Quick Reference
 
+Import `Engine` and the registry utilities from `hypertoken-monorepo/engine`.
+Await each dispatch, including handlers that return no value. The examples
+below assume an Engine with the relevant containers attached.
+
 ### By Category
 
 | Category | Count | Documentation |
 |----------|-------|---------------|
-| **Stack** | 11 | [Stack Actions](./actions/stack.md) |
-| **Space** | 14 | [Space Actions](./actions/TABLE.md) |
-| **Source** | 7 | [Source Actions](./actions/SHOE.md) |
-| **Agent** | 17 | [Agent Actions](./actions/PLAYER.md) |
+| **Stack** | 11 | [Stack Actions](../docs/action-reference/stack-actions.md) |
+| **Space** | 14 | [Space Actions](../docs/action-reference/space-actions.md) |
+| **Source** | 7 | [Source Actions](./actions/SOURCE.md) |
+| **Agent** | 17 | [Agent Actions](../docs/action-reference/agent-actions.md) |
 | **Game** | 9 | [Game Actions](./actions/GAME.md) |
 | **GameLoop** | 7 | Game loop lifecycle (loopInit, loopStart, loopStop, nextTurn, setPhase, setMaxTurns, setActiveAgent) |
 | **Rules** | 2 | Rule engine state (markFired, initRules) |
@@ -28,7 +33,7 @@ Complete documentation for all 81 built-in actions in the HyperToken engine.
 
 ## Action Categories
 
-### 🎴 [Stack Actions](./actions/stack.md) (11)
+### 🎴 [Stack Actions](../docs/action-reference/stack-actions.md) (11)
 Operations on the primary card stack.
 
 **Actions:** shuffle, draw, reset, burn, peek, cut, insertAt, removeAt, swap, reverse, discard
@@ -37,7 +42,7 @@ Operations on the primary card stack.
 
 ---
 
-### 🎯 [Space Actions](./actions/TABLE.md) (14)
+### 🎯 [Space Actions](../docs/action-reference/space-actions.md) (14)
 Operations on the game space and zones.
 
 **Actions:** place, clear, move, flip, remove, createZone, deleteZone, clearZone, shuffleZone, transferZone, fanZone, stackZone, spreadZone, lockZone
@@ -46,7 +51,7 @@ Operations on the game space and zones.
 
 ---
 
-### 👟 [Source Actions](./actions/SHOE.md) (7)
+### 👟 [Source Actions](./actions/SOURCE.md) (7)
 Operations on multi-stack containers.
 
 **Actions:** draw, shuffle, burn, reset, addStack, removeStack, inspect
@@ -55,7 +60,7 @@ Operations on multi-stack containers.
 
 ---
 
-### 👥 [Agent Actions](./actions/PLAYER.md) (17)
+### 👥 [Agent Actions](../docs/action-reference/agent-actions.md) (17)
 Agent management and agent-to-agent interactions.
 
 **Actions:** create, remove, setActive, giveResource, takeResource, addToken, removeToken, drawCards, discardCards, get, getAll, transferResource, transferToken, stealResource, stealToken, trade, setMeta
@@ -82,13 +87,13 @@ High-level game state management and lifecycle.
 
 ```javascript
 // Whole-key write
-engine.dispatch("game:setState", { key: "myGame", value: { pieces: {}, turn: 1 } });
+await engine.dispatch("game:setState", { key: "myGame", value: { pieces: {}, turn: 1 } });
 
 // Replace an existing key outright
-engine.dispatch("game:setState", { key: "cuttle", value: { phase: "recruit" }, replace: true });
+await engine.dispatch("game:setState", { key: "cuttle", value: { phase: "recruit" }, replace: true });
 
 // Batch nested field-level writes
-engine.dispatch("game:setState", {
+await engine.dispatch("game:setState", {
   key: "myGame",
   patches: [
     { path: ["pieces", "p1", "owner"], value: "Alice" },
@@ -125,11 +130,12 @@ Game loop lifecycle management. These actions manage turn-based flow and are use
 **Use cases:** Starting/stopping game loops, advancing turns, phase transitions, setting the active agent
 
 ```javascript
-engine.dispatch("game:loopStart", {});
-engine.dispatch("game:nextTurn", {});
-engine.dispatch("game:setPhase", { phase: "betting" });
-engine.dispatch("game:setActiveAgent", { index: 0 });
-engine.dispatch("game:loopStop", { phase: "complete" });
+await engine.dispatch("game:loopInit");
+await engine.dispatch("game:loopStart");
+await engine.dispatch("game:nextTurn");
+await engine.dispatch("game:setPhase", { phase: "betting" });
+await engine.dispatch("game:setActiveAgent", { index: 0 });
+await engine.dispatch("game:loopStop", { phase: "complete" });
 ```
 
 ---
@@ -142,21 +148,21 @@ Rule engine state tracking.
 **Use cases:** Recording which rules have fired, initializing rule state in the CRDT
 
 ```javascript
-engine.dispatch("rule:initRules", {});
-engine.dispatch("rule:markFired", { name: "low-health-warning", timestamp: Date.now() });
+await engine.dispatch("rule:initRules");
+await engine.dispatch("rule:markFired", { name: "low-health-warning", timestamp: Date.now() });
 ```
 
 ---
 
 ### 🐞 Debug Actions (1)
-Debug helpers for the legacy JSON dispatch system.
+Debug logging for Engine actions.
 
 **Actions:** log
 
 **Use cases:** Logging payloads when `engine.debug` is enabled.
 
 ```javascript
-engine.dispatch("debug:log", { message: "turn started" });
+await engine.dispatch("debug:log", { message: "turn started" });
 ```
 
 ---
@@ -168,20 +174,23 @@ engine.dispatch("debug:log", { message: "turn started" });
 **Starting a Card Game**
 ```javascript
 // 1. Setup
-engine.dispatch("game:start");
-engine.dispatch("agent:create", { name: "Alice" });
-engine.dispatch("agent:create", { name: "Bob" });
+await engine.dispatch("game:start");
+await engine.dispatch("agent:create", { name: "Alice" });
+await engine.dispatch("agent:create", { name: "Bob" });
 
 // 2. Shuffle and deal
-engine.dispatch("stack:shuffle");
-engine.dispatch("agent:drawCards", { name: "Alice", count: 5 });
-engine.dispatch("agent:drawCards", { name: "Bob", count: 5 });
+await engine.dispatch("stack:shuffle", { seed: 42 });
+await engine.dispatch("agent:drawCards", { name: "Alice", count: 5 });
+await engine.dispatch("agent:drawCards", { name: "Bob", count: 5 });
 ```
 
 **Agent Trading**
 ```javascript
+await engine.dispatch("agent:giveResource", { name: "Alice", resource: "gold", amount: 250 });
+await engine.dispatch("agent:giveResource", { name: "Bob", resource: "wood", amount: 200 });
+
 // Direct resource transfer
-engine.dispatch("agent:transferResource", {
+await engine.dispatch("agent:transferResource", {
   from: "Alice",
   to: "Bob",
   resource: "gold",
@@ -189,7 +198,7 @@ engine.dispatch("agent:transferResource", {
 });
 
 // Atomic trade
-engine.dispatch("agent:trade", {
+await engine.dispatch("agent:trade", {
   agent1: "Alice",
   agent2: "Bob",
   offer1: { resource: "gold", amount: 100 },
@@ -199,33 +208,28 @@ engine.dispatch("agent:trade", {
 
 **Token Relationships**
 ```javascript
-// Equip weapon
-engine.dispatch("token:attach", {
-  host: character,
-  attachment: sword,
-  attachmentType: "weapon"
+// Each action returns a new token value.
+const equipped = await engine.dispatch("token:attach", {
+  host: { id: "runner" },
+  attachment: { id: "boots" },
+  attachmentType: "footwear"
 });
 
-// Power up
-engine.dispatch("token:transform", {
-  token: character,
-  properties: { meta: { strength: 15 } }
+const faster = await engine.dispatch("token:transform", {
+  token: equipped,
+  properties: { meta: { speed: 15 } }
 });
 ```
 
 **Batch Operations**
 ```javascript
-// Find all red cards
-const redCards = engine.dispatch("tokens:filter", {
-  source: "hand",
-  predicate: (token) => token.meta.color === "red"
-});
+const tokens = [
+  { id: "a", group: "gold", rev: true },
+  { id: "b", group: "silver", rev: false },
+];
 
-// Count resources
-const goldCount = engine.dispatch("tokens:count", {
-  source: "agent-inventory",
-  predicate: (token) => token.meta.type === "gold"
-});
+const reversed = await engine.dispatch("tokens:filter", { tokens, predicate: "reversed" });
+const goldCount = await engine.dispatch("tokens:count", { tokens, predicate: "group:gold" });
 ```
 
 ---
@@ -265,11 +269,12 @@ engine.on("engine:action", (e) => {
 
 ## Error Handling
 
-Actions throw descriptive errors:
+Await `dispatch()` inside `try` to catch a refusal. For example, after
+the trade above Alice has 100 gold:
 
 ```javascript
 try {
-  engine.dispatch("agent:transferResource", {
+  await engine.dispatch("agent:transferResource", {
     from: "Alice",
     to: "Bob",
     resource: "gold",
@@ -277,7 +282,6 @@ try {
   });
 } catch (error) {
   console.error(error.message);
-  // "Agent 'Alice' has 100 gold but 1000 requested"
 }
 ```
 
@@ -292,7 +296,7 @@ moves, rejections and execution failures. To add [local actions](../docs/action-
 directly, pass a handler table to the Engine:
 
 ```javascript
-import { Engine } from 'hypertoken-monorepo';
+import { Engine } from 'hypertoken-monorepo/engine';
 
 const engine = new Engine({
   localActions: {
@@ -303,8 +307,8 @@ await engine.dispatch("custom:announce", { text: "ready" });
 ```
 
 Local handlers take precedence over the shared registry in both `dispatch()`
-and `context.mutate()`. `registerAction()` in `engine/actions.ts` still registers
-a handler process-wide.
+and `context.mutate()`. Import `registerAction()` from `hypertoken-monorepo/engine`
+to register a handler process-wide.
 
 ---
 
@@ -356,38 +360,11 @@ npm test
 
 ---
 
-## Documentation Structure
-
-Each category file includes:
-- ✅ Complete action signatures
-- ✅ Parameter descriptions
-- ✅ Return values
-- ✅ Code examples
-- ✅ Use cases
-- ✅ Related events
-- ✅ Notes and gotchas
-
----
-
 ## Navigation
 
-📖 **Action Categories:**
-- [Stack Actions](./actions/stack.md)
-- [Space Actions](./actions/TABLE.md)
-- [Source Actions](./actions/SHOE.md)
-- [Agent Actions](./actions/PLAYER.md)
-- [Game Actions](./actions/GAME.md)
-- [Token Actions](./actions/TOKEN.md)
-- [Batch Actions](./actions/BATCH.md)
-
-📚 **Other Documentation:**
+- [All action categories](#by-category)
+- [Engine API](../docs/api/engine-api.md)
+- [Custom actions](../docs/action-reference/custom-actions.md)
 - [Main README](../README.md)
 - [Examples](../examples/)
 - [Patterns](../patterns/)
-- [Plugins](../plugins/)
-
----
-
-**Total: 81 actions in the TS ActionRegistry — 100% complete and documented**
-
-**Note:** Counts reflect the TypeScript `ActionRegistry` via `listActions()` (81 actions), including the 8 `tokens:*` Batch actions. Local and shared handlers use the same Engine dispatch lifecycle.

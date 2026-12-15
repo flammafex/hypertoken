@@ -1,18 +1,25 @@
-# Replay with seeds
+# Recording and verified replay
 
 ## Record and replay a match
 
-Opt in when creating a match from [`defineGame()`](../examples/custom-game.md).
-For example, using the stones definition from that recipe:
+Use a **seed** to reproduce random draws, a [save](../persistence/save-load.md)
+to continue from a position, and a **record** to verify how you got there.
+Save the following file next to [stones.ts](../examples/custom-game.md#define-and-play)
+and run it with the [TypeScript instructions](../examples/custom-game.md#run-the-typescript-examples).
 
 ```ts
+// replay.ts
+import { game } from "./stones.js";
+
 const match = await game.create({ size: 5 }, { seed: 42, record: true });
 await match.play("Ada", { type: "take", payload: { count: 2 } });
 await match.play("Bo", { type: "take", payload: { count: 3 } });
 
 const json = JSON.stringify(match.exportRecord());
+await match.close();
 const replayed = await game.replay(JSON.parse(json));
 console.log(replayed.state.winner); // Bo
+await replayed.close();
 ```
 
 The record is host-only. It may contain secret setup options, the seed, and
@@ -58,6 +65,7 @@ Open `game.debugReplay(record)` on the host to inspect a decision or try an
 alternative. With the stones record above, what if Bo had taken just one?
 
 ```ts
+// replay.ts (continued)
 const debug = await game.debugReplay(JSON.parse(json));
 try {
   await debug.stepForward();                // Ada took two.
@@ -70,6 +78,7 @@ try {
   await debug.seek(debug.length);           // Finish the original line.
   console.log(debug.previousDecision?.appliedRules); // ["declare-winner"]
   console.log(debug.state.winner, alternative.state.winner); // Bo, Ada
+  await alternative.close();
   await debug.stepBack();                   // Back to Bo's choice.
 } finally {
   await debug.close();
@@ -105,11 +114,12 @@ debugger releases its internal match; forks remain playable.
 
 ## Boundaries
 
-Export after the move or compaction has finished. A document change outside
-`game:play` invalidates a recording rather than omitting that change from the log.
-This includes an `install` hook that writes to the document, host writes,
-undo, and incoming sync changes. A recorded match must have a valid journal
-to fork, take a snapshot, or save through the match API.
+Export after `await match.whenIdle()`. Installing a Rule Engine or running
+read-only observers preserves the record. A document change outside `game:play`
+invalidates it. Examples include an `install` hook, observer, or policy that
+writes to the document, a `once` rule's fired marker, undo, and incoming sync
+changes. A recorded match needs a valid journal to fork, take a snapshot,
+compact, or save through the match API.
 
 Forks, snapshot restores, and storage resumes retain the record up to the
 captured point. Each continuation appends to its own copy; playing a fork

@@ -16,4 +16,9 @@ Pick a game to play in the terminal or browser, hand to an LLM, or use for agent
 
 ## Build your own
 
-[Custom Game](custom-game.md) shows how to add a move. [Collaborative Canvas](collaborative-canvas.md), [Virtual Tabletop](virtual-tabletop.md), and [Planning Board](planning-board.md) are design recipes, not shipped games.
+The [TypeScript tutorial](custom-game.md) uses a stone-taking game to teach
+move validation and scoring, then a three-seat auction to teach private
+views, mixed players and simulations. [Test the auction](../testing-games.md)
+by comparing what Bo sees after two different bids by Ada.
+
+[Collaborative Canvas](collaborative-canvas.md), [Virtual Tabletop](virtual-tabletop.md), and [Planning Board](planning-board.md) are design recipes, not shipped games.

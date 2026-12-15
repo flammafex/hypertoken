@@ -21,14 +21,16 @@ import type { HyperTokenState } from "../core/types.js";
 import { DispatchError, Engine } from "./Engine.js";
 import { createGameRandom, GAME_RANDOM_ALGORITHM, generateGameSeed, isUint32, runWithRandom, type GameRandom } from "./GameRandom.js";
 import {
-  assertReplayCheckpoint, copyRecordOptions, gameFingerprint, parseGameRecord, recordHeader,
+  assertReplayCheckpoint, copySetupOptions, gameFingerprint, parseGameRecord, recordHeader,
   type GameRecord, type GameReplayCheckpoint, type RecordedGameDecision, type StoredGameRecord,
 } from "./GameRecord.js";
-import { compileReplay } from "./GameReplay.js";
+import { compileReplay, type GameReplayDebugger } from "./GameReplay.js";
 import { compileObservations, type GameStatus, type ObservationDefinition, type PlayerObservation } from "./PlayerObservation.js";
 import { bindPlayer, type PlayerSession } from "./PlayerSession.js";
 import type { ActionHandler } from "./actions.js";
-import { isPlainObject, sameGameData, snapshot, synchronous } from "./gameData.js";
+import {
+  isPlainObject, MoveRejection, sameGameData, snapshot, synchronous, type DeepReadonly, type Synchronous,
+} from "./gameData.js";
 import { reconcileValue, type JsonValue } from "./stateReconciliation.js";
 import type { IEngineSnapshot } from "./types.js";
 
@@ -46,7 +48,7 @@ export interface GameSetupContext {
 }
 
 export interface MoveValidationContext<State> {
-  readonly state: Readonly<State>;
+  readonly state: DeepReadonly<State>;
   readonly player: string;
   /** Stop this move with an ILLEGAL_MOVE rejection, including during rule resolution. */
   readonly reject: (message: string) => never;
@@ -58,18 +60,22 @@ export interface MoveContext<State> extends MoveValidationContext<State> {
 
 export interface MoveDefinition<State, Payload> {
   /** If supplied, must return true before apply runs. */
-  readonly validate?: (context: MoveValidationContext<State>, payload: Payload) => MaybePromise<boolean>;
+  readonly validate?: (context: MoveValidationContext<State>, payload: Payload | DeepReadonly<Payload>) => MaybePromise<boolean>;
   /** Return the complete next position, using only the supplied inputs. */
-  readonly apply: (context: MoveContext<State>, payload: Payload) => MaybePromise<State>;
+  readonly apply: (context: MoveContext<State>, payload: Payload | DeepReadonly<Payload>) => MaybePromise<DeepReadonly<State>>;
 }
 
 type MoveName<Moves> = Extract<keyof Moves, string>;
 
+// When an apply handler omits its payload parameter, inference produces unknown.
+// Normalize it to the same type used by explicitly declared payload-free moves.
+type DeclaredMoves<Moves> = { [Name in keyof Moves]: unknown extends Moves[Name] ? void : Moves[Name] };
+
 /** A command for one of the declared move names. Use void for a move without a payload. */
 export type GameMove<Moves> = {
   [Name in MoveName<Moves>]: undefined extends Moves[Name]
-    ? { type: Name; payload?: Moves[Name] }
-    : { type: Name; payload: Moves[Name] };
+    ? { readonly type: Name; readonly payload?: DeepReadonly<Exclude<DeclaredMoves<Moves>[Name], void>> }
+    : { readonly type: Name; readonly payload: DeepReadonly<Moves[Name]> };
 }[MoveName<Moves>];
 
 export interface GameRule<State, Moves> {
@@ -77,22 +83,36 @@ export interface GameRule<State, Moves> {
   /** Return a new position to fire the rule, or undefined to skip it. */
   readonly resolve: (
     context: MoveContext<State> & { readonly move: GameMove<Moves> },
-  ) => MaybePromise<State | undefined>;
+  ) => MaybePromise<DeepReadonly<State> | undefined>;
 }
 
 /** State is a plain JSON object; Moves maps move names to their payload types. */
-export interface GameDefinition<State extends object, Moves extends object, Options = void, View extends object = object> {
+export type GameDefinition<State extends object, Moves extends object, Options = void, View extends object = never> = {
   readonly id: string;
   /** Increase when previously saved positions are no longer compatible. Defaults to 1. */
   readonly version?: number;
-  readonly setup: (options: Options, context: GameSetupContext) => State;
+  readonly setup: (options: Options, context: GameSetupContext) => Synchronous<State>;
   readonly moves: { readonly [Name in keyof Moves]: MoveDefinition<State, Moves[Name]> };
   /** Required consequences, in priority order. Rechecked from the start after each change. */
   readonly rules?: readonly GameRule<State, Moves>[];
-  /** Opt in to player views and a finite menu of permitted moves for each active player. */
-  readonly observations?: ObservationDefinition<State, Moves, View>;
   /** Synchronously register fresh policies and observers after each Engine has its position. */
-  readonly install?: (engine: Engine) => void;
+  readonly install?: (engine: Engine) => void | undefined;
+} & (
+  | { readonly observations: ObservationDefinition<State, Moves, View> }
+  | ([View] extends [never] ? { readonly observations?: undefined } : never)
+);
+
+/** Executable definition. Replay runs setup again and verifies the recorded decisions. */
+export interface CompiledGame<State, Moves, Options = void, View extends object = never> {
+  readonly id: string;
+  readonly version: number;
+  create(options: Options, config: GameCreateOptions & { record: true }): Promise<GameInstance<State, Moves, View, true>>;
+  create(options: Options, config?: GameCreateOptions & { record?: false }): Promise<GameInstance<State, Moves, View, false>>;
+  create(options: Options, config?: GameCreateOptions): Promise<GameInstance<State, Moves, View>>;
+  restore(saved: DeepReadonly<GameSnapshot>): GameInstance<State, Moves, View>;
+  resume(storage: StorageAdapter, name?: string): Promise<GameInstance<State, Moves, View> | null>;
+  replay(input: unknown): Promise<GameInstance<State, Moves, View, true>>;
+  debugReplay(input: unknown): Promise<GameReplayDebugger<State, Moves, View>>;
 }
 
 /** A detached Engine snapshot, tagged with the definition needed to run it. */
@@ -110,51 +130,74 @@ export type MoveRejectionCode =
   | "STALE_POSITION";
 
 export type MoveOutcome =
-  | { status: "accepted"; appliedRules: readonly string[] }
+  | { readonly status: "accepted"; readonly appliedRules: readonly string[] }
   | { status: "rejected"; code: MoveRejectionCode; message: string }
   | { status: "failed"; message: string; stateMayHaveChanged: boolean };
 
-export interface GameInstance<State, Moves, View extends object = object> {
+export interface GameObservations<View, Moves> {
+  /** Public turn or outcome without choosing a seat or projecting a private view. */
+  status(): GameStatus;
+  /** Read one known player's detached observation. */
+  observe(player: string): PlayerObservation<View, Moves>;
+}
+
+interface PlayerAccess<View, Moves> extends GameObservations<View, Moves> {
+  /** Grant access to one seat's current observations and moves. */
+  forPlayer(player: string): PlayerSession<View, Moves>;
+}
+
+interface GameHost<State, Moves> {
   readonly engine: Engine;
   /** Original match seed, available only on the host match. */
   readonly seed: number;
   /** Detached full game state for the host, not a player-specific view. */
   readonly state: State;
-  /** Public turn or outcome without choosing a seat or projecting a private view. */
-  status(): GameStatus;
-  /** Read one player's detached observation. Requires a projection and a known player. */
-  observe(player: string): PlayerObservation<View, Moves>;
-  /** Grant access to one seat's current observations and moves. */
-  forPlayer(player: string): PlayerSession<View, Moves>;
   /** Resolves after the game:play dispatch. Invalid moves reject before the state write. */
   play(player: string, move: GameMove<Moves>): Promise<void>;
   /** Same dispatch as play(), with a structured result instead of a rejected promise. */
   playChecked(player: string, move: GameMove<Moves>): Promise<MoveOutcome>;
-  /** Start an independent line of play with a fresh local action log. */
-  fork(): GameInstance<State, Moves, View>;
   /** Capture the document and local action history for game.restore(). */
   snapshot(): GameSnapshot;
-  /** Capture the seed, setup options and accepted decisions of a settled, recorded match. */
-  exportRecord(): GameRecord<Moves>;
   /** Attach storage and save the document for game.resume(). */
   persist(storage: StorageAdapter, name?: string, description?: string): Promise<void>;
+  /** Wait for the current dispatch and any attached post-commit rule cascade. */
+  whenIdle(): Promise<void>;
+  /** Discard local document history at a settled boundary, preserving the position and record. */
+  compact(): void;
+  /** Release this settled match once. Independent forks remain playable. */
+  close(): Promise<void>;
 }
 
-class MoveRejection extends Error {
-  constructor(readonly code: MoveRejectionCode, message: string) {
-    super(message);
-  }
+/** A restored or resumed match can be narrowed with `if (match.recording)`. */
+export type GameInstance<State, Moves, View extends object = never, Recorded extends boolean = boolean> =
+  GameHost<State, Moves> &
+  ([View] extends [never] ? {} : PlayerAccess<View, Moves>) &
+  (Recorded extends true ? {
+    readonly recording: true;
+    exportRecord(): GameRecord<Moves>;
+    fork(): GameInstance<State, Moves, View, true>;
+  } : {
+    readonly recording: false;
+    fork(): GameInstance<State, Moves, View, false>;
+  });
+
+// JavaScript callers still get explicit diagnostics on unsupported operations.
+// The public CompiledGame type exposes only the capabilities selected by the host.
+export interface BoundMatch<State, Moves, View> extends GameHost<State, Moves>, PlayerAccess<View, Moves> {
+  readonly recording: boolean;
+  exportRecord(): GameRecord<Moves>;
+  fork(): BoundMatch<State, Moves, View>;
 }
 
 function reject(message: string): never {
   throw new MoveRejection("ILLEGAL_MOVE", message);
 }
 
-function position<State extends object>(state: State, orderedKeys = false): State {
-  if (!isPlainObject(state) || ("toJSON" in state && typeof state.toJSON === "function")) {
+function position<State extends object>(state: State | DeepReadonly<State>, orderedKeys = false): DeepReadonly<State> {
+  if (!isPlainObject(state)) {
     throw new TypeError("Game setup, moves and rules must return a plain state object.");
   }
-  return snapshot(state, orderedKeys);
+  return snapshot<State>(state, { source: "position", orderedKeys, label: "Game position" });
 }
 
 function stateWrite(state: object) {
@@ -178,7 +221,7 @@ const RECORDED_COMMIT_SOURCE = "game:recordedCommit";
 const MAX_RULE_STEPS = 64;
 
 async function settle<State extends object, Moves>(
-  rules: readonly GameRule<State, Moves>[], state: State, cursor: number, player: string, move: GameMove<Moves>,
+  rules: readonly GameRule<State, Moves>[], state: DeepReadonly<State>, cursor: number, player: string, move: GameMove<Moves>,
 ) {
   const appliedRules: string[] = [];
   let index = 0;
@@ -189,7 +232,7 @@ async function settle<State extends object, Moves>(
     if (appliedRules.length === MAX_RULE_STEPS) {
       throw new Error(`Game rules did not settle after ${MAX_RULE_STEPS} steps (next: ${name}).`);
     }
-    state = position(next.value);
+    state = position<State>(next.value);
     cursor = next.cursor;
     appliedRules.push(name);
     index = 0;
@@ -198,12 +241,13 @@ async function settle<State extends object, Moves>(
 }
 
 /** Compile a game once. Each create() runs setup against a fresh Engine. */
-export function defineGame<State extends object, Moves extends object, Options = void, View extends object = object>(
+export function defineGame<State extends object, Moves extends object, Options = void, View extends object = never>(
   definition: GameDefinition<State, Moves, Options, View>,
-) {
+): CompiledGame<State, DeclaredMoves<Moves>, Options, View> {
   const { id, version = 1, setup, moves: table, install } = definition;
   if (typeof id !== "string" || !id.trim()) throw new TypeError("Game id is required.");
   if (!Number.isSafeInteger(version) || version < 1) throw new TypeError("Game version must be a positive integer.");
+  snapshot({ id, version }, { source: "position", label: "Game identity" });
   if (typeof setup !== "function") throw new TypeError("Game setup is required.");
   if (install !== undefined && typeof install !== "function") throw new TypeError("Game install must be a function.");
   if (!table || typeof table !== "object" || Array.isArray(table)) throw new TypeError("Game moves are required.");
@@ -225,7 +269,7 @@ export function defineGame<State extends object, Moves extends object, Options =
     : compileObservations(definition.observations, type => moves.has(type));
   const orderedObservationKeys = project !== undefined;
 
-  function observe(state: Readonly<State>, player: string): PlayerObservation<View, Moves> {
+  function observe(state: DeepReadonly<State>, player: string): PlayerObservation<View, Moves> {
     if (!project) throw new Error(`Game ${id} does not define player observations.`);
     const observation = project.observe(state, player);
     if (!observation) throw new MoveRejection("INVALID_PLAYER", "Unknown player.");
@@ -234,7 +278,7 @@ export function defineGame<State extends object, Moves extends object, Options =
 
   // Pass detached, frozen state with ordered keys when computing observations.
   // A callback must see the same map order before and after Chronicle materializes it.
-  function checkpoint(state: Readonly<State>, cursor: number): GameReplayCheckpoint {
+  function checkpoint(state: DeepReadonly<State>, cursor: number): GameReplayCheckpoint {
     const position = gameFingerprint(state);
     return project
       ? { position, cursor, observations: gameFingerprint(project.all(state)) }
@@ -314,7 +358,8 @@ export function defineGame<State extends object, Moves extends object, Options =
         }
         if (!recording.armed && source === "epoch") {
           try {
-            if (sameGameData(snapshot(recording.tip), snapshot(doc))) {
+            const previous = snapshot(recording.tip, { source: "document" });
+            if (sameGameData(previous, snapshot(doc, { source: "document" }))) {
               recording.tip = doc;
               return;
             }
@@ -331,14 +376,15 @@ export function defineGame<State extends object, Moves extends object, Options =
   type PositionCommit = {
     guard: typeof commitGuard;
     before: HyperTokenState;
-    previous: State;
-    next: State;
+    previous: DeepReadonly<State>;
+    next: DeepReadonly<State>;
     previousCursor: number;
     cursor: number;
     decision?: RecordedGameDecision<Moves>;
   };
   const commitPosition: ActionHandler = (engine, commit?: PositionCommit) => {
     if (commit?.guard !== commitGuard) throw new Error("game:commitPosition is an internal action.");
+    requireOpen(engine);
     const { session } = engine;
     // A separate host action or sync may have advanced the document during an await.
     if (session.state !== commit.before) {
@@ -364,64 +410,61 @@ export function defineGame<State extends object, Moves extends object, Options =
     }
   };
 
-  // The same handler serves separate matches and forks. Lock only the Engine
-  // whose position is being resolved, including low-level game:play calls.
-  const resolving = new WeakSet<Engine>();
+  // Dispatch owns the command snapshot and the lock through post-commit publication.
   type PlayCommand = { readonly player: string; readonly move: GameMove<Moves> };
-  const play: ActionHandler = async (engine, { player, move: submitted }: PlayCommand, context) => {
-    if (resolving.has(engine)) throw new MoveRejection("BUSY", "A move is already resolving.");
+  const play: ActionHandler = async (engine, { player, move }: PlayCommand, context) => {
     if (typeof player !== "string" || !player.trim()) throw new MoveRejection("INVALID_PLAYER", "Player is required.");
-    resolving.add(engine);
-    try {
-      const before = engine.session.state;
-      const move = submitted && snapshot(submitted);
-      const start = readPosition(before);
-      const input = Object.freeze({ state: snapshot(start.state, orderedObservationKeys), player, reject });
-      // Check current membership before distinguishing declared and unknown moves.
-      const observation = project && observe(input.state, player);
-      const handler = moves.get(move?.type);
-      if (!handler) throw new MoveRejection("UNKNOWN_MOVE", `Unknown move for ${id}: ${move?.type}`);
-      const { validate, apply } = handler;
-      if (observation && !observation.legalMoves.some(choice => sameGameData(choice, move))) {
-        reject(`Illegal move for ${id}: ${move.type}`);
-      }
-      const payload = move.payload as Payload;
-      if (validate) {
-        const valid = await validate(input, payload);
-        if (typeof valid !== "boolean") throw new TypeError("Move validation must return a boolean.");
-        if (!valid) reject(`Illegal move for ${id}: ${move.type}`);
-      }
-      const next = await runWithRandom(start.cursor, random => apply(Object.freeze({ ...input, random }), payload));
-      const result = await settle(rules, position(next.value), next.cursor, player, move);
-      if (engine.session.state !== before) {
-        throw new MoveRejection("STALE_POSITION", "The position changed while resolving the move.");
-      }
-      const decision: RecordedGameDecision<Moves> | undefined = activeRecording(engine) && {
-        player,
-        move,
-        after: checkpoint(orderedObservationKeys ? snapshot(result.state, true) : result.state, result.cursor),
-        appliedRules: [...result.appliedRules],
-      };
-      await context!.mutate("game:commitPosition", {
-        guard: commitGuard,
-        before,
-        previous: input.state,
-        next: result.state,
-        previousCursor: start.cursor,
-        cursor: result.cursor,
-        decision,
-      } satisfies PositionCommit);
-      return Object.freeze({ status: "accepted", appliedRules: Object.freeze(result.appliedRules) });
-    } finally {
-      resolving.delete(engine);
+    const before = engine.session.state;
+    const start = readPosition(before);
+    const state = snapshot(start.state, { source: "document", orderedKeys: orderedObservationKeys });
+    const input = Object.freeze({ state, player, reject });
+    // Check current membership before distinguishing declared and unknown moves.
+    const observation = project && observe(state, player);
+    const handler = moves.get(move?.type);
+    if (!handler) throw new MoveRejection("UNKNOWN_MOVE", `Unknown move for ${id}: ${move?.type}`);
+    const { validate, apply } = handler;
+    if (observation && !observation.legalMoves.some(choice => sameGameData(choice, move))) {
+      reject(`Illegal move for ${id}: ${move.type}`);
     }
+    const payload = move.payload as DeepReadonly<Payload>;
+    if (validate) {
+      const valid = await validate(input, payload);
+      if (typeof valid !== "boolean") throw new TypeError("Move validation must return a boolean.");
+      if (!valid) reject(`Illegal move for ${id}: ${move.type}`);
+    }
+    const next = await runWithRandom(start.cursor, random => apply(Object.freeze({ ...input, random }), payload));
+    const result = await settle(rules, position<State>(next.value), next.cursor, player, move);
+    if (engine.session.state !== before) {
+      throw new MoveRejection("STALE_POSITION", "The position changed while resolving the move.");
+    }
+    const decision: RecordedGameDecision<Moves> | undefined = activeRecording(engine) && {
+      player,
+      move,
+      after: checkpoint(orderedObservationKeys ? snapshot<State>(result.state, { orderedKeys: true }) : result.state, result.cursor),
+      appliedRules: [...result.appliedRules],
+    };
+    await context!.mutate("game:commitPosition", {
+      guard: commitGuard,
+      before,
+      previous: state,
+      next: result.state,
+      previousCursor: start.cursor,
+      cursor: result.cursor,
+      decision,
+    } satisfies PositionCommit);
+    return Object.freeze({ status: "accepted", appliedRules: Object.freeze(result.appliedRules) });
   };
 
   const localActions = { "game:play": play, "game:commitPosition": commitPosition };
 
+  function requireOpen(engine: Engine) {
+    if (engine.isClosed) throw new Error("Match is closed.");
+  }
+
   function requireSettled(engine: Engine) {
-    if (resolving.has(engine) || engine.isDispatching || (engine.ruleEngine && !engine.ruleEngine.isIdle)) {
-      throw new Error("Cannot capture a match while actions or rules are in flight.");
+    requireOpen(engine);
+    if (!engine.isIdle) {
+      throw new Error("Cannot capture, compact or close a match while actions or rules are in flight.");
     }
   }
 
@@ -448,14 +491,16 @@ export function defineGame<State extends object, Moves extends object, Options =
     }
   }
 
-  function bind(engine: Engine, freshCheckpoint?: GameReplayCheckpoint): GameInstance<State, Moves, View> {
+  function bind(engine: Engine, freshCheckpoint?: GameReplayCheckpoint): BoundMatch<State, Moves, View> {
     const doc = engine.session.state;
     const current = readPosition(doc);
+    const state = snapshot(current.state, {
+      source: "document", orderedKeys: doc.gameRecord !== undefined && orderedObservationKeys && !freshCheckpoint,
+    });
     if (doc.gameRecord !== undefined) {
       const record = readRecord(doc);
       if (record.seed !== current.seed) throw new TypeError("Game record seed does not match the document.");
       const index = record.decisions.length - 1;
-      const state = snapshot(current.state, orderedObservationKeys && freshCheckpoint === undefined);
       // Creation already projected this position. Verify the stored state and
       // cursor without running the observation callbacks a second time.
       const actual = freshCheckpoint
@@ -470,13 +515,15 @@ export function defineGame<State extends object, Moves extends object, Options =
       trackRecording(engine, doc);
     }
     synchronous(install?.(engine), "Game install");
+    requireOpen(engine);
 
     function submit(player: string, move: GameMove<Moves>): Promise<MoveOutcome> {
-      return engine.dispatch("game:play", snapshot({ player, move }));
+      return engine.dispatch("game:play", { player, move });
     }
 
     function observationState() {
-      return snapshot(readPosition(engine.session.state).state, orderedObservationKeys);
+      requireOpen(engine);
+      return snapshot(readPosition(engine.session.state).state, { source: "document", orderedKeys: orderedObservationKeys });
     }
 
     function readObservation(player: string) {
@@ -501,8 +548,12 @@ export function defineGame<State extends object, Moves extends object, Options =
 
     return {
       engine,
-      get seed() { return readPosition(engine.session.state).seed; },
-      get state() { return clone(readPosition(engine.session.state).state); },
+      get recording() { return recordings.has(engine); },
+      get seed() { requireOpen(engine); return readPosition(engine.session.state).seed; },
+      get state() {
+        requireOpen(engine);
+        return snapshot(readPosition(engine.session.state).state, { source: "document", mutable: true });
+      },
       status() {
         if (!project) throw new Error(`Game ${id} does not define player observations.`);
         return project.status(observationState());
@@ -517,11 +568,11 @@ export function defineGame<State extends object, Moves extends object, Options =
       playChecked,
       fork() {
         requireCapture(engine);
-        return bind(engine.fork());
+        return reconstruct(engine.fork());
       },
       snapshot() {
         requireCapture(engine);
-        return { gameId: id, version, engine: clone(engine.snapshot()) };
+        return { gameId: id, version, engine: snapshot(engine.snapshot(), { mutable: true, label: "Game snapshot" }) };
       },
       exportRecord() {
         requireRecording(engine);
@@ -531,18 +582,43 @@ export function defineGame<State extends object, Moves extends object, Options =
         requireCapture(engine);
         await engine.useStorage(storage).persist(name, description);
       },
+      whenIdle: () => engine.whenIdle(),
+      compact() {
+        requireCapture(engine);
+        engine.compact();
+      },
+      async close() {
+        if (engine.isClosed) return;
+        requireSettled(engine);
+        await engine.shutdown();
+      },
     };
+  }
+
+  // Preserve the original load, verification or installation error even if a
+  // partially installed transport fails to disconnect.
+  function discard(engine: Engine) {
+    return engine.shutdown().catch(err => { engine.emit("engine:error", { payload: { err } }); });
+  }
+
+  // Fork and restore are synchronous. Shutdown releases resources before returning.
+  function reconstruct(engine: Engine, saved?: DeepReadonly<IEngineSnapshot>) {
+    try {
+      if (saved) engine.restore(saved);
+      return bind(engine);
+    } catch (error) {
+      void discard(engine);
+      throw error;
+    }
   }
 
   async function create(
     options: Options, { seed: suppliedSeed, record }: GameCreateOptions = {},
-  ): Promise<GameInstance<State, Moves, View>> {
+  ): Promise<BoundMatch<State, Moves, View>> {
     const seed = suppliedSeed === undefined ? generateGameSeed() : suppliedSeed;
     if (!isUint32(seed)) throw new TypeError("Game seed must be an unsigned 32-bit integer (uint32).");
-    const recordedOptions = record === true ? copyRecordOptions(options) : undefined;
-    const setupOptions = record === true
-      ? (recordedOptions === undefined ? undefined : clone(recordedOptions)) as Options
-      : options;
+    const inputs = copySetupOptions(options);
+    const setupOptions = (inputs === undefined ? undefined : clone(inputs)) as Options;
     const scope = createGameRandom(seed);
     let initial: State;
     try {
@@ -556,7 +632,7 @@ export function defineGame<State extends object, Moves extends object, Options =
     const state = position(initial, record === true && orderedObservationKeys);
     const initialCheckpoint = record === true ? checkpoint(state, scope.cursor) : undefined;
     const gameRecord: StoredGameRecord | undefined = initialCheckpoint ? {
-      header: JSON.stringify(recordHeader(id, version, seed, recordedOptions, initialCheckpoint)),
+      header: JSON.stringify(recordHeader(id, version, seed, inputs, initialCheckpoint)),
       decisions: [],
     } : undefined;
     const session = new Chronicle({ gameDefinition, ...(gameRecord && { gameRecord }) });
@@ -565,8 +641,7 @@ export function defineGame<State extends object, Moves extends object, Options =
       await engine.dispatch("game:setState", stateWrite(state));
       return bind(engine, initialCheckpoint);
     } catch (error) {
-      // An install hook may have acquired resources before the caller got a match.
-      await engine.shutdown();
+      await discard(engine);
       throw error;
     }
   }
@@ -576,20 +651,28 @@ export function defineGame<State extends object, Moves extends object, Options =
     version,
     create,
     ...compileReplay(id, version, create, requireRecording),
-    restore(saved: GameSnapshot): GameInstance<State, Moves, View> {
-      if (saved?.gameId !== id || saved.version !== version) {
+    restore(saved: DeepReadonly<GameSnapshot>): BoundMatch<State, Moves, View> {
+      const input = snapshot(saved, { label: "Game snapshot" });
+      if (input?.gameId !== id || input.version !== version) {
         throw new Error(`Incompatible game snapshot: expected ${id} version ${version}.`);
       }
-      const data = saved.engine;
+      const data = input.engine;
       if (typeof data?.crdt !== "string" || !data.crdt || !Array.isArray(data.history) ||
           data.history.some(action => typeof action?.type !== "string" || !action.type)) {
         throw new TypeError("Invalid game snapshot.");
       }
-      return bind(new Engine({ localActions }).restore(clone(data)));
+      return reconstruct(new Engine({ localActions }), data);
     },
-    async resume(storage: StorageAdapter, name?: string): Promise<GameInstance<State, Moves, View> | null> {
-      const engine = new Engine({ localActions }).useStorage(storage);
-      return await engine.resume(name) ? bind(engine) : null;
+    async resume(storage: StorageAdapter, name?: string): Promise<BoundMatch<State, Moves, View> | null> {
+      const engine = new Engine({ localActions });
+      try {
+        if (await engine.useStorage(storage).resume(name)) return bind(engine);
+      } catch (error) {
+        await discard(engine);
+        throw error;
+      }
+      await engine.shutdown();
+      return null;
     },
-  });
+  }) as CompiledGame<State, DeclaredMoves<Moves>, Options, View>;
 }

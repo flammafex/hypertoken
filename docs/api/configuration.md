@@ -8,6 +8,7 @@
 |---|---|
 | `session` | Existing `IChronicle`/Chronicle session |
 | `stack`, `space`, `source` | Facades that must share the canonical session |
+| `localActions` | [Action handlers](../action-reference/custom-actions.md) scoped to the Engine and its forks |
 | `autoConnect` | URL passed to `connect()` during construction |
 | `useWebRTC` | Selects the hybrid network manager when connecting |
 | `networkOptions` | Codec, reconnect, and message-buffer settings |
@@ -53,5 +54,4 @@ retry count, and codec.
 
 `FilesystemAdapter` accepts `{ dir? }`; `IndexedDBAdapter` accepts `{ dbName? }`.
 `MemoryAdapter` has no constructor options. All adapter methods are Promise
-based. TODO: maintainer review of package-level deep-import and export policy
-for network/storage classes.
+based. See the [package imports](index.md#package-imports) for each adapter.

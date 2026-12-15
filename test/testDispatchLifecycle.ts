@@ -57,15 +57,18 @@ await test("constructor initialization is state-only and leaves history empty", 
   assert(engine.history.length === 0, "new Engine should not record game-loop initialization");
   assert(engine.session.state.gameLoop, "game-loop state should still be initialized");
 
+  const before = engine.session.state;
   const rules = new RuleEngine(engine);
-  assert(rules !== undefined, "rule engine should initialize");
   assert(engine.history.length === 0, "rule initialization should not enter history");
-  assert(engine.session.state.rules, "rule state should still be initialized");
+  assert(engine.session.state === before && !engine.session.state.rules, "installing an observer wrote rule state");
+  assert(!Object.keys(rules.toJSON().fired).length, "missing rule state must read as empty");
 });
 
 await test("context.mutate groups registry state writes under one outer lifecycle", async () => {
+  let escaped!: () => void;
   await withAction("test:contextOuter", async (engine: Engine, _payload: unknown, context: any) => {
     assert(Object.isFrozen(context), "execution context should be frozen");
+    escaped = () => context.mutate("game:setState", { key: "late", value: true });
     await context.mutate("game:setState", {
       key: "lifecycle",
       value: { committed: true },
@@ -92,6 +95,9 @@ await test("context.mutate groups registry state writes under one outer lifecycl
     assert(policyEvaluations === 1, "nested mutate must not evaluate policies");
     assert(ruleEvaluations === 1, "nested mutate must not evaluate rules");
     assert((engine.session.state as any).lifecycle.committed === true, "nested state write should commit");
+    let rejected = false;
+    try { escaped(); } catch { rejected = true; }
+    assert(rejected && engine.session.state.late === undefined, "a saved context wrote outside its dispatch");
   });
 });
 

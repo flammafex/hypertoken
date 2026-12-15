@@ -4,7 +4,20 @@ This page records intended direction, not a commitment or release schedule.
 Items are provisional and may change as implementation and security review
 clarify priorities.
 
-## Intended direction
+## Framework stabilization
+
+The goal for 1.0 is a stable path from a single definition to human play,
+LLM tools, training, simulation and verified replay. The milestones describe
+framework work; they are independent of the [versions inside saved data](api/migration.md#check-saved-data-and-records).
+
+| Milestone | Focus |
+| --- | --- |
+| 0.7 | Deterministic continuation and [verified replay](concepts/deterministic-replay.md) |
+| 0.8 | [Simulation](examples/custom-game.md#simulate-a-match), reproducible batches and interactive replay debugging |
+| 0.9 | State integrity, a focused [game API](api/game-api.md), Node/browser packaging, conformance, performance checks and executable guides |
+| 1.0 | Stable game-author contracts after release candidate verification |
+
+## Longer-term work
 
 - Improve documentation and examples around CRDT conflict modeling,
   authoritative projections, persistence, and bounded document growth.

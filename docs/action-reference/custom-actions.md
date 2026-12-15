@@ -6,7 +6,7 @@ The Engine copies the table and looks there first for both `dispatch()` and
 `context.mutate()`. Other Engines still use their own handlers.
 
 ```js
-import { Engine } from "hypertoken-monorepo";
+import { Engine } from "hypertoken-monorepo/engine";
 
 const engine = new Engine({
   localActions: {
@@ -22,11 +22,13 @@ await engine.dispatch("custom:score", { points: 2 });
 ```
 
 `context.mutate()` invokes another handler under the outer action's history,
-events, and policy evaluation. Validate before writing: multiple mutations
+events, and policy evaluation. Use it only while that handler is running.
+Submit player decisions through `match.play()` or `match.playChecked()`;
+`game:play` cannot be a nested mutation. Validate before writing: multiple mutations
 are not a transaction. Forks inherit local handlers, so use the `engine`
 argument to access the current branch. Handler functions aren't saved in
 the document.
 
 For process-wide registration, `registerAction(type, handler)` and
-`unregisterAction(type)` are available from `hypertoken-monorepo/engine/actions.js`.
+`unregisterAction(type)` are available from `hypertoken-monorepo/engine`.
 Registering an existing global type overwrites it with a warning.

@@ -1,4 +1,8 @@
-# Build Your First Game
+# High Card with the low-level deck API
+
+For the game-author API, start with the [quick start](quick-start.md) or
+[TypeScript tutorial](examples/custom-game.md). This standalone example uses
+`Stack` directly and keeps scores outside the document.
 
 This tutorial walks you through building a complete game with HyperToken. You'll create **High Card**, a simple two-player card game where the highest card wins.
 
@@ -28,9 +32,7 @@ Add the basic imports:
 
 ```javascript
 // examples/high-card/high-card.js
-import { Token } from '../../core/Token.js';
-import { Stack } from '../../core/Stack.js';
-import { Chronicle } from '../../core/Chronicle.js';
+import { Token, Stack, Chronicle } from 'hypertoken-monorepo/engine';
 import * as readline from 'readline';
 ```
 
@@ -236,20 +238,10 @@ main().catch(console.error);
 
 ## Step 6: Run Your Game
 
-Add a script to `package.json`:
-
-```json
-{
-  "scripts": {
-    "high-card": "node examples/high-card/high-card.js"
-  }
-}
-```
-
-Run it:
+Run from the built checkout:
 
 ```bash
-npm run high-card
+node examples/high-card/high-card.js
 ```
 
 You should see:
@@ -273,9 +265,7 @@ Here's the full `high-card.js`:
 
 ```javascript
 // examples/high-card/high-card.js
-import { Token } from '../../core/Token.js';
-import { Stack } from '../../core/Stack.js';
-import { Chronicle } from '../../core/Chronicle.js';
+import { Token, Stack, Chronicle } from 'hypertoken-monorepo/engine';
 import * as readline from 'readline';
 
 // Create a standard 52-card deck
@@ -421,7 +411,7 @@ function awardWinner(game, winner) {
 Use Space to manage card positions:
 
 ```javascript
-import { Space } from '../../core/Space.js';
+import { Space } from 'hypertoken-monorepo/engine';
 
 const board = new Space(session, 'game-board');
 board.createZone('player-area');
@@ -441,7 +431,7 @@ board.move('player-area', 'discard', placement.id);
 Connect two players over the network:
 
 ```javascript
-import { Engine } from '../../engine/Engine.js';
+import { Engine } from 'hypertoken-monorepo/engine';
 
 const engine = new Engine({ stack: deck });
 engine.connect('ws://localhost:8080');
@@ -463,7 +453,7 @@ const engine = new Engine({ stack: deck });
 
 // Use actions
 await engine.dispatch('stack:shuffle');
-const card = await engine.dispatch('stack:draw');
+const [card] = await engine.dispatch('stack:draw');
 
 // Listen for events
 engine.on('state:updated', () => {

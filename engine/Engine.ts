@@ -23,6 +23,7 @@ import { Space } from "../core/Space.js";
 import { Source } from "../core/Source.js";
 import { Action } from "./Action.js";
 import { ActionExecutionContext, ActionRegistry, type ActionHandler } from "./actions.js";
+import { MoveRejection, snapshot, type DeepReadonly } from "./gameData.js";
 import { IActionPayload } from "../core/types.js";
 import { Chronicle } from "../core/Chronicle.js";
 import type { IChronicle } from '../core/IChronicle.js';
@@ -442,8 +443,10 @@ export class Engine extends Emitter {
   private _checkpointAttester: CheckpointAttester | null;
   private _policyDepth = 0;
   private _postCommitReported = new WeakSet<object>();
-  private _activeDispatchActions = new WeakSet<object>();
+  readonly #executions = new WeakMap<Action, "pending" | "running">();
   private _activePublicDispatches = 0;
+  private _idleWaiters: Array<() => void> = [];
+  private _closed = false;
   private _suppressStateRelay = false;
   private static readonly MAX_POLICY_DEPTH = 10;
 
@@ -489,6 +492,10 @@ export class Engine extends Emitter {
 
   /** Includes the interval between a document write and recording its action. */
   get isDispatching(): boolean { return this._activePublicDispatches > 0; }
+
+  get isIdle(): boolean { return !this.isDispatching && this.ruleEngine?.isIdle !== false; }
+
+  get isClosed(): boolean { return this._closed; }
 
   get network(): EngineNetworkConnection | undefined { return this.net.network; }
   get sync(): ConsensusCore | undefined { return this.net.sync; }
@@ -582,12 +589,28 @@ export class Engine extends Emitter {
 
   // ── Lifecycle ──────────────────────────────────────────────────────────────
 
+  /** Wait for public dispatches and any cascades on the attached RuleEngine. */
+  async whenIdle(): Promise<void> {
+    while (!this.isIdle) {
+      if (this.isDispatching) {
+        await new Promise<void>(resolve => this._idleWaiters.push(resolve));
+      } else if (this.ruleEngine) {
+        await this.ruleEngine.whenIdle();
+      }
+    }
+  }
+
   async shutdown(): Promise<void> {
-    this.net.disconnect();
-    this.disableAutoSave();
-    this._policies.clear();
-    this.historyManager.clear();
-    this.emit('engine:shutdown');
+    if (this._closed) return;
+    this._closed = true;
+    try {
+      this.net.disconnect();
+    } finally {
+      this.disableAutoSave();
+      this._policies.clear();
+      this.historyManager.clear();
+      this.emit('engine:shutdown');
+    }
   }
 
   // ── Policies ───────────────────────────────────────────────────────────────
@@ -626,81 +649,46 @@ export class Engine extends Emitter {
     }
   }
 
-  private _dispatchAction(action: Action): Promise<any> {
+  private async _dispatchAction(action: Action): Promise<unknown> {
     if (this.debug) console.log("🧩 dispatch:", action.type, action.payload);
 
     const hasOtherPublicDispatch = this._activePublicDispatches > 0;
-    this._activeDispatchActions.add(action);
     this._activePublicDispatches++;
     const stateBefore = this.session.state;
 
-    // Only snapshot at checkpoint intervals (fixes O(n²) memory + CPU). A
-    // candidate is captured only by an otherwise-idle public dispatch.
-    let checkpointCandidate: CheckpointCandidate | null = null;
     try {
-      if (!hasOtherPublicDispatch && this.network === undefined && this.sync === undefined && this.historyManager.shouldCheckpoint()) {
-        checkpointCandidate = this.historyManager.captureCheckpointCandidate(this.session.saveToBase64());
-      }
-    } catch (err) {
-      this._endDispatchExecution(action);
+      let checkpointCandidate: CheckpointCandidate | null = null;
+      let result: unknown;
       try {
-        return Promise.reject(this._handleDispatchFailure(action, err, stateBefore));
-      } finally {
-        this._finishPublicDispatch();
-      }
-    }
-    const context = this._createActionExecutionContext();
-
-    let result: unknown;
-    try {
-      // Keep the public hook overridable for existing Engine subclasses. The
-      // base implementation receives the outer context and the internal
-      // mutate path remains lifecycle-free.
-      result = this.apply(action, context);
-    } catch (err) {
-      this._endDispatchExecution(action);
-      try {
-        return Promise.reject(this._handleDispatchFailure(action, err, stateBefore));
-      } finally {
-        this._finishPublicDispatch();
-      }
-    }
-
-    if (this._isPromiseLike(result)) {
-      return Promise.resolve(result).then(
-        resolved => {
-          this._endDispatchExecution(action);
-          try {
-            return this._recordSuccessfulAction(action, checkpointCandidate, resolved);
-          } finally {
-            this._finishPublicDispatch();
+        if (this._closed) throw new Error("Engine is closed.");
+        if (action.type === "game:play" && Object.hasOwn(this._localActions, action.type)) {
+          // Reserve the entire public lifecycle, including publication to listeners.
+          if (hasOtherPublicDispatch || this.ruleEngine?.isIdle === false) {
+            throw new MoveRejection("BUSY", "A move, action or rule is already resolving.");
           }
-        },
-        err => {
-          this._endDispatchExecution(action);
-          try {
-            return Promise.reject(this._handleDispatchFailure(action, err, stateBefore));
-          } finally {
-            this._finishPublicDispatch();
-          }
-        },
-      );
-    }
-
-    this._endDispatchExecution(action);
-    try {
-      return Promise.resolve(this._recordSuccessfulAction(action, checkpointCandidate, result));
+          // History, observers and the handler must all see the same detached command.
+          action.payload = snapshot(action.payload);
+        }
+        // Capture only at checkpoint intervals on an otherwise-idle local Engine.
+        if (!hasOtherPublicDispatch && this.network === undefined && this.sync === undefined && this.historyManager.shouldCheckpoint()) {
+          checkpointCandidate = this.historyManager.captureCheckpointCandidate(this.session.saveToBase64());
+        }
+        this.#executions.set(action, "pending");
+        result = this.apply(action);
+        // Synchronous handlers still publish before dispatch() returns.
+        if (this._isPromiseLike(result)) result = await result;
+      } catch (err) {
+        this.#executions.delete(action);
+        return this._handleDispatchFailure(action, err, stateBefore);
+      }
+      this.#executions.delete(action);
+      return this._recordSuccessfulAction(action, checkpointCandidate, result);
     } finally {
-      this._finishPublicDispatch();
+      this._activePublicDispatches--;
+      if (!this.isDispatching && this._idleWaiters.length) {
+        for (const resolve of this._idleWaiters.splice(0)) resolve();
+      }
     }
-  }
-
-  private _endDispatchExecution(action: Action): void {
-    this._activeDispatchActions.delete(action);
-  }
-
-  private _finishPublicDispatch(): void {
-    this._activePublicDispatches--;
   }
 
   private _recordSuccessfulAction(action: Action, candidate: CheckpointCandidate | null, result: unknown): unknown {
@@ -739,34 +727,25 @@ export class Engine extends Emitter {
     return result;
   }
 
-  apply(action: Action, executionContext?: ActionExecutionContext): any {
-    try {
-      const result = this._applyAction(action, executionContext ?? this._createActionExecutionContext());
-      if (this._isPromiseLike(result)) {
-        return Promise.resolve(result).catch(err => {
-          if (!this._activeDispatchActions.has(action)) {
-            this.emit("engine:error", {
-              payload: { action, err: (err as any)?.cause ?? err },
-            });
-          }
-          throw err;
-        });
-      }
-      return result;
-    } catch (err) {
-      if (!this._activeDispatchActions.has(action)) {
-        this.emit("engine:error", {
-          payload: { action, err: (err as any)?.cause ?? err },
-        });
-      }
-      throw err;
+  /** Subclass hook. Only dispatch can authorize one execution of this exact Action. */
+  protected apply(action: Action): unknown {
+    if (this.#executions.get(action) !== "pending") {
+      throw new Error("Engine.apply requires an active dispatch. Use dispatch() or dispatchChecked().");
     }
+    this.#executions.set(action, "running");
+    return this._applyAction(action, this._createActionExecutionContext(action));
   }
 
-  private _createActionExecutionContext(): ActionExecutionContext {
+  private _createActionExecutionContext(action: Action): ActionExecutionContext {
     let context!: ActionExecutionContext;
     context = Object.freeze({
-      mutate: (type: string, payload: IActionPayload = {}) => this._applyHandler(type, payload, context),
+      mutate: (type: string, payload: IActionPayload = {}) => {
+        if (this._closed || this.#executions.get(action) !== "running") {
+          throw new Error("Action mutations require an active dispatch.");
+        }
+        if (type === "game:play") throw new Error("game:play requires its own public dispatch.");
+        return this._applyHandler(type, payload, context);
+      },
     });
     return context;
   }
@@ -880,12 +859,7 @@ export class Engine extends Emitter {
   // ── Undo / Redo ────────────────────────────────────────────────────────────
 
   undo(): Action | null {
-    if (this.network !== undefined || this.sync !== undefined) {
-      throw new Error("Cannot undo while network or sync is attached; disconnect first.");
-    }
-    if (this.isDispatching) {
-      throw new Error("Cannot undo while a public dispatch is in flight.");
-    }
+    this._assertTimelineChangeAllowed("undo");
     const action = this.historyManager.undo(this.session);
     if (!action) return null;
     this.emit("engine:undo", { payload: action });
@@ -904,8 +878,8 @@ export class Engine extends Emitter {
 
   toJSON(): IEngineSnapshot { return this.snapshot(); }
 
-  restore(snapshot: IEngineSnapshot): this {
-    this._assertDocumentLoadAllowed("restore");
+  restore(snapshot: DeepReadonly<IEngineSnapshot>): this {
+    this._assertTimelineChangeAllowed("restore");
     if (!snapshot) return this;
     if (snapshot.crdt) {
       this._loadAndRehydrate(snapshot.crdt, false);
@@ -918,10 +892,13 @@ export class Engine extends Emitter {
     return this;
   }
 
-  private _assertDocumentLoadAllowed(operation: string): void {
+  private _assertTimelineChangeAllowed(operation: string): void {
+    if (this._closed) throw new Error("Engine is closed.");
     if (this.network !== undefined || this.sync !== undefined) {
       throw new Error(`Cannot ${operation} while network or sync is attached; disconnect first.`);
     }
+    if (this.isDispatching) throw new Error(`Cannot ${operation} while a public dispatch is in flight.`);
+    if (this.ruleEngine?.isIdle === false) throw new Error(`Cannot ${operation} while rules are in flight.`);
   }
 
   /** Rebind all document-backed facades without writing initialization state. */
@@ -967,10 +944,7 @@ export class Engine extends Emitter {
    * Use this at game-phase boundaries or when document size becomes problematic.
    */
   compact(): void {
-    if (this.network !== undefined || this.sync !== undefined) {
-      throw new Error("Cannot compact while network or sync is attached; disconnect first.");
-    }
-
+    this._assertTimelineChangeAllowed("compact");
     this.session.newEpoch();
     // Clear history — old snapshots are invalid after compaction
     this.historyManager.clear();
@@ -1095,15 +1069,18 @@ export class Engine extends Emitter {
    * @returns true if a save was found and loaded, false if no save exists
    */
   async resume(name: string = 'autosave'): Promise<boolean> {
-    this._assertDocumentLoadAllowed("resume");
+    this._assertTimelineChangeAllowed("resume");
     if (!this._storageAdapter) throw new Error('No storage adapter attached. Call engine.useStorage(adapter) first.');
+    const before = this.session.state;
+    const generation = this.historyManager.timelineGeneration;
     const saved = await this._storageAdapter.load(name);
-    // A connection may have been attached while storage was awaiting I/O.
-    this._assertDocumentLoadAllowed("resume");
+    this._assertTimelineChangeAllowed("resume");
     if (!saved) return false;
-    // Keep the guard immediately adjacent to document application and facade
-    // rehydration so a loaded document is never applied to a live sync.
-    this._assertDocumentLoadAllowed("resume");
+    // A no-op can advance history without changing the document. Never
+    // overwrite either kind of progress made while the adapter awaited I/O.
+    if (this.session.state !== before || this.historyManager.timelineGeneration !== generation) {
+      throw new Error("Cannot resume: the document or action history changed while loading.");
+    }
     this._loadAndRehydrate(saved.data, false);
     // A resumed document has no relationship to the current action log or
     // checkpoint snapshots. Keep the loaded state, but discard stale history.

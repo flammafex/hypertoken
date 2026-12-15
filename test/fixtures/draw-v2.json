@@ -1,0 +1,56 @@
+{
+  "format": "hypertoken.game-record",
+  "version": 2,
+  "gameId": "consolidated-draw",
+  "gameVersion": 1,
+  "seed": 0,
+  "initial": { "position": "315ec600327238ad", "cursor": 1071847749, "observations": "fe67a0591a8d1d4d" },
+  "options": { "secret": "legacy-deal" },
+  "decisions": [
+    {
+      "player": "A", "move": { "type": "draw", "payload": 0 },
+      "after": { "position": "2b56a4fe95a22894", "cursor": 440012079, "observations": "30946d94716e44f8" },
+      "appliedRules": ["award"]
+    },
+    {
+      "player": "B", "move": { "type": "draw", "payload": 1 },
+      "after": { "position": "35898f811778b288", "cursor": 4103143705, "observations": "8bd0bbdf9cf8aa79" },
+      "appliedRules": ["award"]
+    },
+    {
+      "player": "C", "move": { "type": "draw", "payload": 0 },
+      "after": { "position": "6d58287cf0c5e7d5", "cursor": 3471308035, "observations": "ee3b9fa630dbfae9" },
+      "appliedRules": ["award"]
+    },
+    {
+      "player": "A", "move": { "type": "draw", "payload": 1 },
+      "after": { "position": "483821b5460a0467", "cursor": 2839472365, "observations": "dea9b62f2140967b" },
+      "appliedRules": ["award"]
+    },
+    {
+      "player": "B", "move": { "type": "draw", "payload": 0 },
+      "after": { "position": "a22be082d602c7f2", "cursor": 2207636695, "observations": "facc4c830b88c9df" },
+      "appliedRules": ["award"]
+    },
+    {
+      "player": "C", "move": { "type": "draw", "payload": 1 },
+      "after": { "position": "92e91d38250a8ad2", "cursor": 1575801025, "observations": "3c114303c09323e0" },
+      "appliedRules": ["award"]
+    },
+    {
+      "player": "A", "move": { "type": "draw", "payload": 0 },
+      "after": { "position": "2b44bc5cae0a7474", "cursor": 943965355, "observations": "785f546fb3cf4cea" },
+      "appliedRules": ["award"]
+    },
+    {
+      "player": "B", "move": { "type": "draw", "payload": 1 },
+      "after": { "position": "e808414286642083", "cursor": 312129685, "observations": "a416c0f12c7f2e7a" },
+      "appliedRules": ["award"]
+    },
+    {
+      "player": "C", "move": { "type": "draw", "payload": 0 },
+      "after": { "position": "c29a86b5f70f6ff8", "cursor": 3975261311, "observations": "c3ea568aca3b5e5c" },
+      "appliedRules": ["award"]
+    }
+  ]
+}

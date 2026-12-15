@@ -4,6 +4,11 @@ site_description: TypeScript toolkit for card and board games that humans, LLMs,
 docs_dir: docs
 site_dir: site
 strict: true
+validation:
+  nav:
+    omitted_files: warn
+  links:
+    anchors: warn
 exclude_docs: |
   ARCHITECTURE.md
   BROWSER.md
@@ -65,7 +70,23 @@ markdown_extensions:
 
 nav:
   - Home: index.md
-  - Quick Start: quick-start.md
+  - Build a Game:
+      - Quick Start: quick-start.md
+      - Write a TypeScript Game: examples/custom-game.md
+      - Record and Replay: concepts/deterministic-replay.md
+      - Test and Debug: testing-games.md
+      - Migrate an Existing Game: api/migration.md
+  - API:
+      - Overview: api/index.md
+      - Game API: api/game-api.md
+      - Engine API: api/engine-api.md
+      - Token API: api/token-api.md
+      - Stack API: api/stack-api.md
+      - Space API: api/space-api.md
+      - Agent API: api/agent-api.md
+      - Storage API: api/storage-api.md
+      - Network API: api/network-api.md
+      - Configuration: api/configuration.md
   - Concepts:
       - Overview: concepts/index.md
       - Tokens: concepts/tokens.md
@@ -88,13 +109,11 @@ nav:
       - Coup: examples/coup.md
       - Liar's Dice: examples/liars-dice.md
       - Prisoner's Dilemma: examples/prisoners-dilemma.md
-      - Custom Game: examples/custom-game.md
       - Collaborative Canvas: examples/collaborative-canvas.md
       - Virtual Tabletop: examples/virtual-tabletop.md
       - Planning Board: examples/planning-board.md
   - "Advanced: state, sync & multiplayer":
       - Game State (Automerge): concepts/crdt-state.md
-      - Replay with Seeds: concepts/deterministic-replay.md
       - Branching (fork/merge): concepts/forkable-worlds.md
       - Offline-First Sync: concepts/offline-first-sync.md
       - Provenance: concepts/provenance.md
@@ -160,16 +179,6 @@ nav:
       - Static Hosting: browser/static-hosting.md
       - Service Workers: browser/service-workers.md
       - Debugging: browser/debugging.md
-  - API:
-      - Overview: api/index.md
-      - Engine API: api/engine-api.md
-      - Token API: api/token-api.md
-      - Stack API: api/stack-api.md
-      - Space API: api/space-api.md
-      - Agent API: api/agent-api.md
-      - Storage API: api/storage-api.md
-      - Network API: api/network-api.md
-      - Configuration: api/configuration.md
   - Design:
       - Overview: design/index.md
       - Modeling Games: design/modeling-games.md

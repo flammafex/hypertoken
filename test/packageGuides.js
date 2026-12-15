@@ -1,0 +1,100 @@
+/*
+ * Copyright 2025 The Carpocratian Church of Commonality and Equality, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+
+async function playMcpSeat(work) {
+  const client = new Client({ name: "guide-test", version: "1.0.0" });
+  async function call(name, args = {}) {
+    const reply = await client.callTool({ name, arguments: args });
+    strictEqual(reply.isError, false, `${name} failed: ${JSON.stringify(reply.content)}`);
+    return reply.structuredContent;
+  }
+  try {
+    await client.connect(new StdioClientTransport({
+      command: process.execPath, args: ["out/server.js"], cwd: work,
+    }));
+    const menu = await call("game_observe");
+    deepStrictEqual(menu.view, { hand: [3, 6], bid: null });
+    deepStrictEqual(menu.choices.map(choice => choice.label), ["Bid 3", "Bid 6"]);
+    deepStrictEqual(await call("game_play", { menuId: menu.menuId, index: 0 }), { status: "accepted" });
+    const after = await call("game_observe");
+    deepStrictEqual(after.status, { phase: "finished", winners: ["Bo"] });
+    deepStrictEqual(after.choices, []);
+  } finally {
+    await client.close();
+  }
+}
+
+// Copy the reader's files verbatim. No injected imports, aliases or source loader.
+export async function checkPackageGuides(root, directory, run) {
+  const work = join(directory, "guides");
+  await mkdir(work);
+  const readPage = async page => (await readFile(join(root, page), "utf8")).replaceAll("\r\n", "\n");
+  const reference = await readPage("docs/action-reference/index.md");
+  const builtins = reference.split("## Built-in types")[1]?.split("## Dispatch examples")[0];
+  ok(builtins, "Missing built-in action reference");
+  const documented = [...builtins.matchAll(/`([a-z]+:[a-zA-Z]+)`/g)].map(match => match[1]);
+  const registered = run(process.execPath, ["--input-type=module", "-e", `
+    import { listActions } from "hypertoken-monorepo/engine";
+    console.log(JSON.stringify(listActions()));
+  `], work);
+  deepStrictEqual(documented.sort(), JSON.parse(registered).sort(), "Action reference differs from installed registry");
+
+  const files = new Map();
+  for (const page of [
+    "README.md", "docs/quick-start.md", "docs/examples/custom-game.md",
+    "docs/concepts/deterministic-replay.md", "docs/testing-games.md", "docs/ai/mcp.md",
+  ]) {
+    const markdown = await readPage(page);
+    for (const [, code] of markdown.matchAll(/^```(?:js|ts|javascript|typescript)\n([\s\S]*?)^```$/gm)) {
+      const header = /^\/\/ ([a-z][a-z-]*\.(?:ts|mjs))( \(continued\))?\n/.exec(code);
+      ok(header, `Missing example filename in ${page}: ${code.split("\n")[0]}`);
+      const [, name, continuation] = header;
+      strictEqual(files.has(name), !!continuation, `${page}: check the continuation marker for ${name}`);
+      files.set(name, (files.get(name) ?? "") + code);
+    }
+  }
+
+  const typescript = [...files.keys()].filter(name => name.endsWith(".ts"));
+  await Promise.all([...files].map(([name, code]) => writeFile(join(work, name), code)));
+  run(join(root, "node_modules", ".bin", "tsc"), [
+    "--strict", "--target", "ES2022", "--module", "NodeNext", "--outDir", "out", ...typescript,
+  ], work);
+
+  const output = name => run(process.execPath, [name], work).trim().split(/\r?\n/);
+  deepStrictEqual(output("draw.mjs"), ["Dealt: King of hearts"]);
+  const firstGame = output("first-game.mjs");
+  deepStrictEqual(firstGame, ["Take 1 or Take 2", "Bo won in 2 moves."]);
+  deepStrictEqual(output("out/play.js"), ["declare-winner", "Bo"]);
+  deepStrictEqual(output("out/seats.js"), ["7", "null"]);
+  deepStrictEqual(output("out/continue.js"), ["Bo 3", "Bo", "2"]);
+  strictEqual(output("out/replay.js").at(-1), "Bo Ada");
+  for (const name of ["dice", "observe", "adapters", "simulate", "batch", "test-game", "recover"]) {
+    output(`out/${name}.js`);
+  }
+  await playMcpSeat(work);
+  console.log(`Package guides passed: ${documented.length} actions, README, quick start, TypeScript games, MCP stdio, replay, privacy and recovery.`);
+
+  const browser = await readPage("docs/browser/index.md");
+  const html = /^```html\n([\s\S]*?)^```$/m.exec(browser)?.[1];
+  ok(html, "Missing browser quick start");
+  return { html, game: files.get("first-game.mjs"), outcome: firstGame.at(-1) };
+}

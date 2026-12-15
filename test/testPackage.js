@@ -16,11 +16,15 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { checkPackageConformance } from "./packageConformance.js";
+import { checkPackageGuides } from "./packageGuides.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const packageJson = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
@@ -56,6 +60,7 @@ function assert(condition, message) {
 const requiredFiles = [
   "package/dist/core/index.js",
   "package/dist/core/index.d.ts",
+  "package/dist/core/browser.js",
   "package/dist/core/loaders/tokenSetLoader.js",
   "package/dist/engine/Engine.js",
   "package/dist/engine/GameDefinition.d.ts",
@@ -83,11 +88,17 @@ const requiredFiles = [
 
 let temporaryDirectory;
 try {
+  const publicPaths = [
+    ".", "./engine", "./storage", "./storage/filesystem", "./storage/indexeddb",
+    "./network", "./mcp", "./rl", "./browser",
+  ];
+  assert(Object.keys(packageJson.exports).sort().join() === publicPaths.sort().join(),
+    "the public package entry points changed");
   // npm pack runs prepack with lifecycle scripts enabled. The sentinel proves
   // that prepack's clean build runs before npm inspects the package contents.
   await mkdir(dirname(staleSentinel), { recursive: true });
   await writeFile(staleSentinel, "stale package smoke artifact\n");
-  temporaryDirectory = await mkdtemp(join(tmpdir(), "hypertoken-package-") );
+  temporaryDirectory = await mkdtemp(join(tmpdir(), "hypertoken-package-"));
 
   const packJson = run("npm", [
     "pack",
@@ -101,6 +112,10 @@ try {
   assert(metadataStart >= 0, "npm pack did not return JSON metadata");
   const packMetadata = JSON.parse(packJson.slice(metadataStart))[0];
   const tarball = join(temporaryDirectory, packMetadata.filename);
+  const integrity = "sha512-" + createHash("sha512").update(await readFile(tarball)).digest("base64");
+  assert(packMetadata.name === packageJson.name && packMetadata.version === packageJson.version,
+    "npm pack returned a different package or version");
+  assert(integrity === packMetadata.integrity, "tarball does not match npm pack integrity");
   const entries = run("tar", ["-tzf", tarball])
     .split("\n")
     .map(entry => entry.trim())
@@ -114,6 +129,7 @@ try {
     entry.includes("/test/") ||
     entry.startsWith("package/test/") ||
     entry.includes("/browser/") ||
+    entry.includes("/benchmark/") ||
     entry.includes("/web/") ||
     entry.endsWith(".map") ||
     (entry.endsWith(".ts") && !entry.endsWith(".d.ts")) ||
@@ -124,39 +140,84 @@ try {
   );
   assert(forbidden.length === 0, `package contains forbidden files: ${forbidden.join(", ")}`);
 
-  await writeFile(join(temporaryDirectory, "package.json"), JSON.stringify({ private: true }, null, 2));
+  // A fresh npm ci caches locked tarballs but need not fetch registry metadata.
+  // Seed resolution from the lock, not the checkout manifest or node_modules:
+  // the packed package must still declare everything this consumer needs.
+  await copyFile(join(root, "package-lock.json"), join(temporaryDirectory, "package-lock.json"));
+  await writeFile(join(temporaryDirectory, "package.json"), JSON.stringify({ private: true, type: "module" }, null, 2));
   run("npm", [
     "install",
     "--ignore-scripts",
     "--offline",
     "--no-audit",
     "--no-fund",
-    "--no-package-lock",
+    "--omit=dev",
     "--no-save",
     tarball,
   ], temporaryDirectory);
+  for (const tool of ["typescript", "esbuild", "@roamhq/wrtc"]) {
+    assert(!existsSync(join(temporaryDirectory, "node_modules", tool)), `consumer installed dev tool: ${tool}`);
+  }
+
+  // Resolve the installed package as a web application, without the repository's
+  // aliases, polyfills, source loader, or any special handling of .wasm files.
+  const web = await build({
+    absWorkingDir: temporaryDirectory,
+    stdin: {
+      contents: `
+        export * from "${packageJson.name}";
+        export { defineGame as browserGame } from "${packageJson.name}/browser";
+        export { MemoryAdapter } from "${packageJson.name}/storage";
+        export { IndexedDBAdapter } from "${packageJson.name}/storage/indexeddb";
+      `,
+      resolveDir: temporaryDirectory,
+    },
+    platform: "browser",
+    format: "esm",
+    bundle: true,
+    metafile: true,
+    outfile: "web.mjs",
+  });
+  const webInputs = Object.keys(web.metafile.inputs);
+  assert(webInputs.some(file => file.endsWith("/dist/core/browser.js")), "browser condition was not selected");
+  assert(!webInputs.some(file => /FilesystemAdapter|@modelcontextprotocol|\/cli\/|\/examples\//.test(file)),
+    "web app imported server code");
+  assert(Object.values(web.metafile.outputs).every(output => !output.imports.length), "web app has unresolved imports");
 
   const consumerTypecheck = join(temporaryDirectory, "package-typecheck.ts");
   await writeFile(consumerTypecheck, `
 import {
-  Engine, GameReplayDivergenceError, defineGame, loadTokenSetJSON,
+  GameReplayDivergenceError, defineGame, type CompiledGame, type DeepReadonly,
   createHumanAdapter, createMcpAdapter, createRLAdapter,
   simulateMatch, type SimulationAgent, type SimulationOptions, type SimulationResult,
   simulateBatch, type SimulationBatchOptions, type SimulationBatchResult, type SimulationBatchSummary, type SimulationCase,
-  type PlayerAdapter, type PlayerMenu, type RLPlayerFrame,
+  type PlayerAdapter, type PlayerMenu, type RLPlayerFrame, type McpAdapter, type McpObserveResult, type McpPlayResult,
   type GameDefinition, type GameMove, type GameRule, type GameSnapshot, type MoveOutcome, type MoveRejectionCode,
   type GameCreateOptions, type GameRandom, type GameSetupContext, type MoveValidationContext,
   type GameRecord, type GameDecision, type GameRecordValue, type GameReplayCheckpoint, type GameReplayDebugger,
   type RecordedGameDecision,
   type GameStatus, type ObservationDefinition, type PlayerObservation, type PlayerSession, type PlayerMoveOutcome,
 } from ${JSON.stringify(packageJson.name)};
-import { parseTokenSetObject } from ${JSON.stringify(`${packageJson.name}/core/loaders/tokenSetLoader.js`)};
-import { MemoryAdapter } from ${JSON.stringify(`${packageJson.name}/core/storage/MemoryAdapter.js`)};
-import type { StorageAdapter } from ${JSON.stringify(`${packageJson.name}/core/StorageAdapter.js`)};
-import { createPlayerMcpServer } from ${JSON.stringify(`${packageJson.name}/mcp/PlayerServer.js`)};
-import type { StepResult } from ${JSON.stringify(`${packageJson.name}/ai/interface/Gym.js`)};
+import { Engine, parseTokenSetObject, loadTokenSetJSON, type EngineOptions } from "${packageJson.name}/engine";
+import { MemoryAdapter, type StorageAdapter } from "${packageJson.name}/storage";
+import { FilesystemAdapter } from "${packageJson.name}/storage/filesystem";
+import { IndexedDBAdapter } from "${packageJson.name}/storage/indexeddb";
+import { PeerConnection, type SyncTransport } from "${packageJson.name}/network";
+import { createPlayerMcpServer } from "${packageJson.name}/mcp";
+import type { StepResult } from "${packageJson.name}/rl";
+import { defineGame as webGame } from "${packageJson.name}/browser";
+// @ts-expect-error Engine is an advanced import
+import { Engine as RootEngine } from "${packageJson.name}";
+// @ts-expect-error internal modules are not public even when present in the tarball
+import { snapshot } from "${packageJson.name}/engine/gameData.js";
 
-const engine: Engine = new Engine();
+const engineOptions: EngineOptions = {};
+const engine: Engine = new Engine(engineOptions);
+const peer: SyncTransport = new PeerConnection("ws://localhost", engine);
+const backends: StorageAdapter[] = [new IndexedDBAdapter(), new FilesystemAdapter()];
+const browserDefinition: typeof defineGame = webGame;
+// @ts-expect-error apply is a protected dispatch hook, not a second mutation API
+engine.apply(engine.history[0]);
 const adapter: StorageAdapter = new MemoryAdapter();
 const parsed = parseTokenSetObject({ tokens: [] });
 const loader: typeof loadTokenSetJSON = loadTokenSetJSON;
@@ -230,9 +291,13 @@ const rules: GameDefinition<{ total: number }, Moves, { start: number }, View> =
   observations,
 };
 async function play() {
-  const game = defineGame(rules);
-  const createOptions: GameCreateOptions = { seed: 42, record: true };
+  const game: CompiledGame<{ total: number }, Moves, { start: number }, View> = defineGame(rules);
+  const createOptions = { seed: 42, record: true } satisfies GameCreateOptions;
   const match = await game.create({ start: 1 }, createOptions);
+  const independent = match.fork();
+  await independent.whenIdle();
+  independent.compact();
+  await independent.close();
   const seed: number = match.seed;
   // @ts-expect-error the host seed is read-only
   match.seed = 7;
@@ -258,6 +323,10 @@ async function play() {
   const after: GameReplayCheckpoint = entry.after;
   const appliedRules: readonly string[] = entry.appliedRules;
   const command: GameDecision<Moves> = { player: entry.player, move: entry.move };
+  if (entry.move.type === "add") {
+    // @ts-expect-error a frozen record does not have mutable payloads
+    entry.move.payload.points = 100;
+  }
   // @ts-expect-error plain decisions do not expose replay evidence
   command.after;
   // @ts-expect-error recorded rule names are read-only
@@ -295,7 +364,7 @@ async function play() {
   // @ts-expect-error play only on a fork
   await debug.play("Ada", move);
   await debug.close();
-  const saved: GameSnapshot = match.snapshot();
+  const saved: DeepReadonly<GameSnapshot> = match.snapshot();
   const branch = game.restore(saved).fork();
   const publicStatus: GameStatus = branch.status();
   const agent: SimulationAgent<View, Moves> = async (observation, random) => {
@@ -365,6 +434,8 @@ async function play() {
   }
   // @ts-expect-error the player has no Engine access
   session.engine;
+  // @ts-expect-error only the host can close the match
+  await session.close();
   // @ts-expect-error the player has no access to the host seed
   session.seed;
   // @ts-expect-error the session cannot draw randomness
@@ -387,8 +458,20 @@ async function play() {
     command.type === "add" ? String(command.payload.points + source.view.score) : "Reset");
   const menu = ui.observe();
   const selected: PlayerMoveOutcome = await ui.play(menu.menuId, menu.choices[0].index);
-  const tools = createMcpAdapter(session);
-  await tools.callTool("game_observe");
+  const tools: McpAdapter<View, Moves> = createMcpAdapter(session);
+  const reply: McpObserveResult<View, Moves> = await tools.callTool("game_observe");
+  if (!reply.isError) {
+    const score: number = reply.structuredContent.view.score;
+    // @ts-expect-error the MCP menu has no host-only fields
+    reply.structuredContent.view.total;
+    const choice: GameMove<Moves> = reply.structuredContent.choices[0].move;
+    const play: McpPlayResult = await tools.callTool("game_play", { menuId: reply.structuredContent.menuId, index: 0 });
+    if (!play.isError) {
+      const accepted: "accepted" = play.structuredContent.status;
+      // @ts-expect-error MCP replies never include rule traces
+      play.structuredContent.appliedRules;
+    }
+  }
   const server = createPlayerMcpServer(session);
   const policy: PlayerAdapter<RLPlayerFrame> = createRLAdapter(session, {
     observationSize: 1, actionCount: 2,
@@ -400,7 +483,9 @@ async function play() {
     actionId: command => command.type === "add" ? 1 : 0,
   });
   const frame = policy.observe();
-  const step: StepResult = frame;
+  const step: DeepReadonly<StepResult> = frame;
+  // @ts-expect-error numeric observations are frozen
+  frame.observation.push(1);
   await policy.play(frame.menuId, frame.actionMask.indexOf(true));
   // @ts-expect-error adapters take a seat, never a host match
   createHumanAdapter(match);
@@ -414,6 +499,9 @@ async function play() {
   await branch.persist(adapter, "test");
   const resumed = await game.resume(adapter, "test");
   if (resumed) {
+    // @ts-expect-error a save may not contain a recording
+    resumed.exportRecord();
+    if (resumed.recording) resumed.fork().exportRecord();
     const previousScore: number = resumed.observe("Ada").view.score;
     await resumed.play("Ada", { type: "reset" });
   }
@@ -474,26 +562,134 @@ async function play() {
   await inferred.play("Ada", { type: "add", payload: "two" });
   return score;
 }
+
+async function capabilities(enabled: boolean) {
+  const plain = defineGame({
+    id: "plain", setup: () => ({ pile: [1] }),
+    moves: {
+      wait: { apply: ({ state }) => state },
+      add: { apply: ({ state }, n: number) => ({ pile: [...state.pile, n] }) },
+      replace: { apply: (_, card: { rank: number }) => ({ pile: [card.rank] }) },
+    },
+  });
+  const host = await plain.create();
+  const typed: CompiledGame<{ pile: number[] }, { wait: void; add: number; replace: { rank: number } }> = plain;
+  host.state.pile.push(1); // detached host reads remain mutable
+  await host.play("A", { type: "wait" });
+  await host.play("A", { type: "replace", payload: { rank: 2 } });
+  // @ts-expect-error the inferred object payload keeps its field types
+  await host.play("A", { type: "replace", payload: { rank: "two" } });
+  // @ts-expect-error a handler without a payload parameter doesn't take a payload
+  await host.play("A", { type: "wait", payload: 1 });
+  // @ts-expect-error mixed move tables still require the declared payload
+  await host.play("A", { type: "add" });
+  // @ts-expect-error no observations were defined
+  host.fork().forPlayer("A");
+  // @ts-expect-error no observations on a restored host either
+  plain.restore(host.snapshot()).observe("A");
+  // @ts-expect-error no recording by default
+  host.fork().exportRecord();
+  // @ts-expect-error no simulation without a legal menu
+  await simulateMatch(host, { agents: {}, maxDecisions: 0 });
+  // @ts-expect-error no batch without observations
+  await simulateBatch(plain, undefined, { seed: 0, count: 1, maxDecisions: 1, createAgents: () => ({}) });
+  const dynamic = await plain.create(undefined, { record: enabled });
+  if (dynamic.recording) {
+    const debug = await plain.debugReplay(dynamic.exportRecord());
+    debug.fork().exportRecord();
+    // @ts-expect-error positions from the debugger are recursively frozen
+    debug.state.pile.push(2);
+    // @ts-expect-error debugging does not add observations
+    debug.status();
+  }
+  // @ts-expect-error installation is synchronous
+  defineGame({ id: "async", setup: () => ({}), moves: {}, async install() {} });
+  // @ts-expect-error setup must return a position synchronously
+  defineGame({ id: "async", setup: async () => ({ n: 0 }), moves: {} });
+  defineGame({
+    id: "async-view", setup: () => ({}), moves: {},
+    observations: {
+      players: () => ["A"], status: () => ({ phase: "finished", winners: [] }),
+      // @ts-expect-error projections must return a view synchronously
+      view: async () => ({ score: 1 }), legalMoves: () => [],
+    },
+  });
+}
+
+type Nested = { cards: { rank: number }[] };
+type Deal = { deal: { card: { rank: number } } };
+export const deep = defineGame<Nested, Deal, void, Nested>({
+  id: "deep", setup: () => ({ cards: [{ rank: 2 }] }),
+  moves: { deal: {
+    validate({ state }, payload) {
+      // @ts-expect-error validation cannot edit nested payload properties
+      payload.card.rank = 0;
+      return true;
+    },
+    apply({ state }) {
+      // @ts-expect-error callbacks cannot edit nested state
+      state.cards[0].rank++;
+      return state;
+    },
+  } },
+  observations: {
+    players: () => ["A"], status: () => ({ phase: "playing", activePlayers: ["A"] }),
+    view: ({ state }) => state,
+    legalMoves: ({ view }) => [{ type: "deal", payload: { card: view.cards[0] } }],
+  },
+});
+const deepMatch = await deep.create();
+export const playerTools = createMcpAdapter(deepMatch.forPlayer("A"));
+const observation = deepMatch.observe("A");
+// @ts-expect-error nested arrays in views are frozen
+observation.view.cards.pop();
+// @ts-expect-error commands in legal menus are deeply frozen
+observation.legalMoves[0].payload.card.rank = 1;
+await deepMatch.play("A", observation.legalMoves[0]);
 `);
-  run(join(root, "node_modules", ".bin", "tsc"), [
-    "--noEmit",
-    "--strict",
-    "--target",
-    "ES2022",
-    "--module",
-    "NodeNext",
-    "--moduleResolution",
-    "NodeNext",
-    consumerTypecheck,
-  ], temporaryDirectory);
+  for (const [module, resolution] of [["NodeNext", "NodeNext"], ["ESNext", "Bundler"]]) {
+    run(join(root, "node_modules", ".bin", "tsc"), [
+      "--declaration", "--emitDeclarationOnly", "--strict", "--target", "ES2022", "--module", module,
+      "--moduleResolution", resolution, consumerTypecheck,
+    ], temporaryDirectory);
+    const declarations = await readFile(join(temporaryDirectory, "package-typecheck.d.ts"), "utf8");
+    assert(!declarations.includes(`${packageJson.name}/`) && !declarations.includes("node_modules"),
+      `re-exporting a game or adapter exposed an internal module with ${resolution} resolution`);
+  }
 
   const smokeModule = join(temporaryDirectory, "package-smoke.mjs");
   await writeFile(smokeModule, `
-import { deepStrictEqual, rejects } from "node:assert/strict";
+import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert/strict";
+import { webcrypto } from "node:crypto";
 
 const packageName = ${JSON.stringify(packageJson.name)};
 const pkg = await import(packageName);
-if (typeof pkg.Engine !== "function") throw new Error("root import did not export Engine");
+const gameAPI = [
+  "GameReplayDivergenceError", "createHumanAdapter", "createMcpAdapter", "createRLAdapter",
+  "defineGame", "simulateBatch", "simulateMatch",
+];
+deepStrictEqual(Object.keys(pkg), gameAPI);
+for (const path of [
+  "core/index.js", "core/storage/MemoryAdapter.js", "engine/Engine.js", "engine/gameData.js",
+  "network/PeerConnection.js", "mcp/PlayerServer.js", "cli/index.js", "ai/interface/Gym.js",
+  "benchmark/ActionProfiler.js", "dist/core/index.js", "examples/cuttle/CuttleGame.js", "package.json",
+]) {
+  await rejects(import(packageName + "/" + path), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
+}
+const advanced = await import(packageName + "/engine");
+const network = await import(packageName + "/network");
+const rl = await import(packageName + "/rl");
+const { FilesystemAdapter } = await import(packageName + "/storage/filesystem");
+strictEqual(typeof network.ConsensusCore, "function");
+strictEqual(typeof network.AuthoritativeServer, "function");
+strictEqual(typeof rl.AECEnvironment, "function");
+strictEqual(rl.createRLAdapter, pkg.createRLAdapter);
+strictEqual(advanced.listActions().length, 81);
+globalThis.crypto ??= webcrypto;
+const web = await import("./web.mjs");
+strictEqual(web.browserGame, web.defineGame);
+strictEqual(typeof web.IndexedDBAdapter, "function");
+deepStrictEqual(Object.keys(await import(packageName + "/browser")), gameAPI);
 const counter = (step) => pkg.defineGame({
   id: "counter-" + step,
   setup: () => ({ count: 0 }),
@@ -554,7 +750,7 @@ deepStrictEqual(alternative.exportRecord().decisions.map(d => d.player), ["A", "
 deepStrictEqual(batch.cases[0].record.decisions.map(d => d.player), ["A", "A"]);
 await Promise.all([up.play("A", { type: "tick" }), down.play("B", { type: "tick" })]);
 if (up.state.count !== 1 || down.state.count !== -1) throw new Error("game moves were not isolated");
-const { MemoryAdapter } = await import(packageName + "/core/storage/MemoryAdapter.js");
+const { MemoryAdapter } = await import(packageName + "/storage");
 const adapter = new MemoryAdapter();
 await up.persist(adapter, "counter");
 const saved = JSON.parse(JSON.stringify(up.snapshot()));
@@ -601,6 +797,28 @@ if (!(next >= 0 && next < 1) || next === previous) {
   throw new Error("seeded moves did not advance the draw stream");
 }
 const record = JSON.parse(JSON.stringify(seeded.exportRecord()));
+const webDraws = web.defineGame({
+  id: draws.id, setup: (_, { random }) => ({ draw: random.next() }),
+  moves: { draw: { apply: ({ random }) => ({ draw: random.next() }) } },
+});
+const webMatch = await webDraws.replay(record);
+deepStrictEqual(webMatch.state, seeded.state);
+const files = new FilesystemAdapter({ dir: "./saves" });
+await webMatch.persist(files, "cross-platform");
+const loadedMatch = await draws.resume(files, "cross-platform");
+strictEqual(loadedMatch.recording, true);
+deepStrictEqual(loadedMatch.exportRecord(), record);
+await webMatch.close();
+await loadedMatch.close();
+await seeded.whenIdle();
+seeded.compact();
+deepStrictEqual(seeded.exportRecord(), record);
+const invalid = await seeded.playChecked("A", { type: "draw", payload: { invalid: [, 1] } });
+if (invalid.status !== "failed" || invalid.stateMayHaveChanged) throw new Error("lossy command was not refused");
+deepStrictEqual(seeded.exportRecord(), record);
+await seeded.close();
+await seeded.close();
+await rejects(seeded.play("A", { type: "draw" }), /closed/);
 if (record.format !== "hypertoken.game-record" || record.version !== 2 || record.gameId !== draws.id ||
     record.gameVersion !== draws.version || record.seed !== seed || record.decisions.length !== 2) {
   throw new Error("installed game exported an invalid record");
@@ -628,7 +846,7 @@ const replayedPrefix = await draws.replay(prefix);
 if (replayedPrefix.state.draw !== previous) throw new Error("record replay did not reproduce the decision prefix");
 deepStrictEqual(JSON.parse(JSON.stringify(replayedPrefix.exportRecord())), prefix, "prefix replay changed the record");
 const replayed = await draws.replay(record);
-deepStrictEqual(replayed.state, seeded.state, "record replay did not reproduce the next draw");
+deepStrictEqual(replayed.state, { draw: next }, "record replay did not reproduce the next draw");
 await rejects(() => drawGame(1).replay(record), error =>
   error instanceof pkg.GameReplayDivergenceError && error.decisionIndex === 0 && error.component === "position",
   "replay did not identify the first divergent position for a changed definition with the same identity");
@@ -646,11 +864,10 @@ if (menu.view.own !== -1 || submitted.isError || input.observation[0] !== 3 || !
     (await policy.play(input.menuId, 0)).code !== "ILLEGAL_MOVE") {
   throw new Error("installed adapters did not share the match and its move checks");
 }
-const { createPlayerMcpServer } = await import(packageName + "/mcp/PlayerServer.js");
+const { createPlayerMcpServer } = await import(packageName + "/mcp");
 const server = createPlayerMcpServer(shared.forPlayer("B"));
 await server.close();
-if (typeof pkg.loadTokenSetJSON !== "function") throw new Error("root import did not export loadTokenSetJSON");
-const loaded = await pkg.loadTokenSetJSON("https://package.test/tokens.json", async () => ({
+const loaded = await advanced.loadTokenSetJSON("https://package.test/tokens.json", async () => ({
   ok: true,
   status: 200,
   statusText: "OK",
@@ -658,13 +875,14 @@ const loaded = await pkg.loadTokenSetJSON("https://package.test/tokens.json", as
 }));
 if (loaded.tokens[0].id !== "package-token") throw new Error("public token loader failed");
 await adapter.save("smoke", "ok");
-if ((await adapter.load("smoke")).data !== "ok") throw new Error("MemoryAdapter deep import failed");
+if ((await adapter.load("smoke")).data !== "ok") throw new Error("MemoryAdapter failed");
 let profileCalls = 0;
 const profiler = {
   record(_type, fn) { profileCalls++; return fn(); },
   async recordAsync(_type, fn) { profileCalls++; return fn(); },
 };
-const engine = new pkg.Engine({ profiler });
+const engine = new advanced.Engine({ profiler });
+throws(() => engine.apply(new advanced.Action("space:createZone", { name: "bypass" })), /active dispatch/);
 await engine.dispatch("space:createZone", { name: "package-smoke" });
 if (profileCalls < 1) throw new Error("explicit profiler injection was not used");
 `);
@@ -673,8 +891,15 @@ if (profileCalls < 1) throw new Error("explicit profiler injection was not used"
   const cliPath = join(temporaryDirectory, "node_modules", ".bin", "hypertoken");
   const cliOutput = run(cliPath, ["--version"], temporaryDirectory).trim();
   assert(cliOutput === `hypertoken v${packageJson.version}`, `unexpected CLI version output: ${cliOutput}`);
+  for (const command of ["relay", "mcp", "bridge"]) {
+    const help = run(cliPath, [command, "--help"], temporaryDirectory);
+    assert(help.includes(`hypertoken ${command} `), `missing CLI help for ${command}`);
+  }
 
-  console.log(`Package smoke passed: ${entries.length} tarball entries; lifecycle pack, offline install, CLI, and isolated TypeScript imports verified.`);
+  const quickStart = await checkPackageGuides(root, temporaryDirectory, run);
+  await checkPackageConformance(temporaryDirectory, packageJson.name, quickStart);
+  console.log(`Package smoke passed: ${entries.length} tarball entries; offline install, CLI, exports, NodeNext and Bundler types, and browser replay verified.`);
+  console.log(`Verified ${packMetadata.filename}: ${integrity}`);
 } finally {
   await rm(staleSentinel, { force: true });
   if (temporaryDirectory) await rm(temporaryDirectory, { recursive: true, force: true });

@@ -33,8 +33,8 @@ that require a detached document.
   `describe`/`dispatch`/`history` protocol. `RoomAuthoritativeServer` extends
   this model with room Engines.
 
-All listed network classes are deep imports under `network/`; they are not
-re-exported by `core/index.ts`.
+Import these classes, their configuration types, `ConsensusCore`, and the
+sync transport types from `hypertoken-monorepo/network`.
 
 ## Experimental relay admission
 

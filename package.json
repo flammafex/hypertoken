@@ -14,22 +14,41 @@
   "exports": {
     ".": {
       "types": "./dist/core/index.d.ts",
-      "import": "./dist/core/index.js",
+      "browser": "./dist/core/browser.js",
       "default": "./dist/core/index.js"
     },
-    "./core/index.js": {
+    "./engine": {
+      "types": "./dist/engine/index.d.ts",
+      "default": "./dist/engine/index.js"
+    },
+    "./storage": {
+      "types": "./dist/core/storage/index.d.ts",
+      "default": "./dist/core/storage/index.js"
+    },
+    "./storage/filesystem": {
+      "types": "./dist/core/storage/FilesystemAdapter.d.ts",
+      "default": "./dist/core/storage/FilesystemAdapter.js"
+    },
+    "./storage/indexeddb": {
+      "types": "./dist/core/storage/IndexedDBAdapter.d.ts",
+      "default": "./dist/core/storage/IndexedDBAdapter.js"
+    },
+    "./network": {
+      "types": "./dist/network/index.d.ts",
+      "default": "./dist/network/index.js"
+    },
+    "./mcp": {
+      "types": "./dist/mcp/index.d.ts",
+      "default": "./dist/mcp/index.js"
+    },
+    "./rl": {
+      "types": "./dist/ai/interface/index.d.ts",
+      "default": "./dist/ai/interface/index.js"
+    },
+    "./browser": {
       "types": "./dist/core/index.d.ts",
-      "import": "./dist/core/index.js",
-      "default": "./dist/core/index.js"
-    },
-    "./core/*": "./dist/core/*",
-    "./engine/*": "./dist/engine/*",
-    "./network/*": "./dist/network/*",
-    "./cli/*": "./dist/cli/*",
-    "./mcp/*": "./dist/mcp/*",
-    "./ai/*": "./dist/ai/*",
-    "./benchmark/*": "./dist/benchmark/*",
-    "./package.json": "./package.json"
+      "default": "./dist/core/browser.js"
+    }
   },
   "files": [
     "dist/core/**/*.js",
@@ -44,8 +63,6 @@
     "dist/mcp/**/*.d.ts",
     "dist/ai/**/*.js",
     "dist/ai/**/*.d.ts",
-    "dist/benchmark/**/*.js",
-    "dist/benchmark/**/*.d.ts",
     "dist/examples/blackjack/game.js",
     "dist/examples/blackjack/blackjack-utils.js",
     "dist/examples/blackjack/side-bets.js",
@@ -97,6 +114,7 @@
   "scripts": {
     "help": "node cli/help.js",
     "build": "npm run clean && tsc -p tsconfig.build.json && npm run build:examples",
+    "postbuild": "node core/browser/build.js --entry dist/core/index.js --out dist/core/browser.js --minify --no-sourcemap",
     "build:examples": "mkdir -p dist/examples/blackjack dist/examples/cuttle && cp -r examples/blackjack/*.js dist/examples/blackjack/ && cp -r examples/blackjack/token-sets dist/examples/blackjack/ && cp examples/cuttle/*.js dist/examples/cuttle/ && cp -r examples/cuttle/web dist/examples/cuttle/ && mkdir -p dist/examples/prisoners-dilemma && cp examples/prisoners-dilemma/*.js dist/examples/prisoners-dilemma/",
     "prepack": "npm run build",
     "clean": "rm -rf dist && echo '✓ Build artifacts cleaned'",

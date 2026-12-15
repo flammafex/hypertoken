@@ -15,7 +15,7 @@
  */
 
 import type { GameMove } from "./GameDefinition.js";
-import { isPlainObject, snapshot, synchronous } from "./gameData.js";
+import { dataProperty, isPlainObject, snapshot, synchronous, type DeepReadonly, type Synchronous } from "./gameData.js";
 
 /** Public turn or result information. Multiple players can act or win; no winners means a draw. */
 export type GameStatus =
@@ -24,27 +24,28 @@ export type GameStatus =
 
 export interface PlayerObservation<View, Moves> {
   readonly player: string;
-  readonly view: Readonly<View>;
+  readonly view: DeepReadonly<View>;
   readonly status: GameStatus;
   readonly legalMoves: readonly GameMove<Moves>[];
 }
 
 export interface ObservationDefinition<State, Moves, View extends object> {
   /** All seats allowed to observe this position, including players waiting to act. */
-  readonly players: (state: Readonly<State>) => readonly string[];
-  readonly status: (state: Readonly<State>) => GameStatus;
+  readonly players: (state: DeepReadonly<State>) => readonly string[];
+  readonly status: (state: DeepReadonly<State>) => GameStatus;
   /** Explicitly select the JSON fields this player may see. */
-  readonly view: (context: { readonly state: Readonly<State>; readonly player: string }) => View;
+  readonly view: (context: { readonly state: DeepReadonly<State>; readonly player: string }) =>
+    Synchronous<View> | DeepReadonly<Synchronous<View>>;
   /** Enumerate playable commands using only the information visible to this player. */
   readonly legalMoves: (
     context: Omit<PlayerObservation<View, Moves>, "legalMoves">,
   ) => readonly GameMove<Moves>[];
 }
 
-function playerIds(ids: readonly string[], roster?: ReadonlySet<string>): ReadonlySet<string> {
+function playerIds(ids: unknown, roster?: ReadonlySet<string>): ReadonlySet<string> {
   if (!Array.isArray(ids)) throw new TypeError("Expected an array of player IDs.");
   const checked = new Set<string>();
-  for (const id of ids) {
+  for (const id of snapshot(ids)) {
     if (typeof id !== "string" || !id.trim() || checked.has(id) || (roster && !roster.has(id))) {
       throw new TypeError("Invalid player IDs in game observations.");
     }
@@ -56,12 +57,14 @@ function playerIds(ids: readonly string[], roster?: ReadonlySet<string>): Readon
 function publicStatus(status: GameStatus, roster: ReadonlySet<string>): GameStatus {
   // Rebuild the public shape rather than forwarding a game-owned object with
   // potentially private fields, getters or serialization hooks.
-  if (status?.phase === "playing") {
-    const activePlayers = playerIds(status.activePlayers, roster);
+  if (!isPlainObject(status)) throw new TypeError("Invalid game status.");
+  const phase = dataProperty(status, "phase", "Game status");
+  if (phase === "playing") {
+    const activePlayers = playerIds(dataProperty(status, "activePlayers", "Game status"), roster);
     return Object.freeze({ phase: "playing", activePlayers: Object.freeze([...activePlayers]) });
   }
-  if (status?.phase === "finished") {
-    const winners = playerIds(status.winners, roster);
+  if (phase === "finished") {
+    const winners = playerIds(dataProperty(status, "winners", "Game status"), roster);
     return Object.freeze({ phase: "finished", winners: Object.freeze([...winners]) });
   }
   throw new TypeError("Invalid game status.");
@@ -76,44 +79,44 @@ export function compileObservations<State, Moves, View extends object>(
     throw new TypeError("Game observations require players, status, view and legalMoves functions.");
   }
 
-  const readRoster = (state: Readonly<State>) => playerIds(synchronous(players(state), "Observation players"));
-  const readStatus = (state: Readonly<State>, roster: ReadonlySet<string>) =>
+  const readRoster = (state: DeepReadonly<State>) => playerIds(synchronous(players(state), "Observation players"));
+  const readStatus = (state: DeepReadonly<State>, roster: ReadonlySet<string>) =>
     publicStatus(synchronous(status(state), "Game status"), roster);
 
-  function project(state: Readonly<State>, player: string, current: GameStatus): PlayerObservation<View, Moves> {
+  function project(state: DeepReadonly<State>, player: string, current: GameStatus): PlayerObservation<View, Moves> {
     const visible = synchronous(view(Object.freeze({ state, player })), "Player view");
-    if (!isPlainObject(visible) || ("toJSON" in visible && typeof visible.toJSON === "function")) {
+    if (!isPlainObject(visible)) {
       throw new TypeError("Player view must be a plain JSON object.");
     }
-    const context = Object.freeze({ player, status: current, view: snapshot(visible) });
+    const context = Object.freeze({ player, status: current, view: snapshot<View>(visible) });
     if (current.phase === "finished" || !current.activePlayers.includes(player)) {
       return Object.freeze({ ...context, legalMoves: Object.freeze([]) });
     }
 
     const choices = synchronous(legalMoves(context), "Legal moves");
     if (!Array.isArray(choices)) throw new TypeError("Legal moves must be an array.");
-    const commands = Array.from(choices, move => {
+    const commands = snapshot(choices).map(move => {
       if (!isPlainObject(move)) throw new TypeError("Legal moves must be plain objects.");
       const { type, payload } = move;
       if (!hasMove(type)) {
         throw new TypeError("Legal moves must use declared move names.");
       }
-      return { type, payload };
+      return Object.freeze(payload === undefined ? { type } : { type, payload }) as GameMove<Moves>;
     });
-    return Object.freeze({ ...context, legalMoves: snapshot(commands) });
+    return Object.freeze({ ...context, legalMoves: Object.freeze(commands) });
   }
 
   return {
-    status(state: Readonly<State>): GameStatus {
+    status(state: DeepReadonly<State>): GameStatus {
       return readStatus(state, readRoster(state));
     },
-    observe(state: Readonly<State>, player: string): PlayerObservation<View, Moves> | null {
+    observe(state: DeepReadonly<State>, player: string): PlayerObservation<View, Moves> | null {
       if (typeof player !== "string" || !player.trim()) return null;
       const roster = readRoster(state);
       if (!roster.has(player)) return null;
       return project(state, player, readStatus(state, roster));
     },
-    all(state: Readonly<State>) {
+    all(state: DeepReadonly<State>) {
       const roster = readRoster(state);
       const current = readStatus(state, roster);
       return {

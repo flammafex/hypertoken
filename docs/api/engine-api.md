@@ -6,17 +6,16 @@ history, rules, networking, persistence, compaction, and forks.
 ## Construction
 
 ```ts
-new Engine(options?: EngineOptions)
+import { Engine, type EngineOptions } from "hypertoken-monorepo/engine";
+
+const options: EngineOptions = {};
+const engine = new Engine(options);
 ```
 
 `EngineOptions` supports `session`, `stack`, `space`, `source`, `autoConnect`,
-`useWebRTC`, `networkOptions`, an optional profiler, and an optional
-`checkpointAttester`. Supplied containers must share the exact same Chronicle
-session.
-
-```ts
-new Engine({ checkpointAttester?: CheckpointAttester });
-```
+`useWebRTC`, `networkOptions`, [local actions](../action-reference/custom-actions.md),
+an optional profiler, and an optional `checkpointAttester`. Supplied containers
+must share the exact same Chronicle session.
 
 `CheckpointAttester` receives an already-created
 `CheckpointAttestationRequest` and returns a `CheckpointAttestationResult`.
@@ -30,6 +29,8 @@ commitment, or Automerge bytes, and it does not persist the returned proof.
 - `dispatchChecked(...) => Promise<DispatchOutcome>` returns `{ ok: true,
   result }` or a structured failure with `UNKNOWN_ACTION` or
   `ACTION_HANDLER_ERROR`.
+- `apply(action)` is a protected execution hook for subclasses. Direct calls
+  outside dispatch throw before the handler runs.
 - `on/off/once` come from `Emitter`; useful events include `engine:action`,
   `engine:error`, and `state:updated`.
 - `attestCheckpoint(request: CheckpointAttestationRequest) =>
@@ -43,6 +44,14 @@ commitment, or Automerge bytes, and it does not persist the returned proof.
   materialized views where implemented by the source.
 
 ## Lifecycle and history
+
+`engine.isIdle` is true when no dispatch or attached Rule Engine job is in
+flight. `await engine.whenIdle()` waits for that boundary. `undo()`, `restore()`,
+`resume()`, and `compact()` require it.
+
+`await engine.shutdown()` stops auto-save, disconnects the
+Engine, clears policies and history, and emits `engine:shutdown` once.
+`engine.isClosed` then reads `true` and new dispatches fail.
 
 `undo()` restores using periodic checkpoints (every 50 actions, at most five),
 so it is not a per-action snapshot system. `snapshot()` returns CRDT base64 data

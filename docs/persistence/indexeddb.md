@@ -6,7 +6,7 @@ keyed by `metadata.name`. The default database is `hypertoken`; pass
 reused by the adapter.
 
 ```ts
-import { IndexedDBAdapter } from "./core/storage/IndexedDBAdapter.js";
+import { IndexedDBAdapter } from "hypertoken-monorepo/storage/indexeddb";
 
 engine.useStorage(new IndexedDBAdapter({ dbName: "hypertoken" }));
 await engine.persist("local-game");

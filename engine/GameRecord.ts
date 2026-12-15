@@ -16,7 +16,7 @@
 
 import type { GameMove } from "./GameDefinition.js";
 import { isUint32 } from "./GameRandom.js";
-import { isPlainObject } from "./gameData.js";
+import { isPlainObject, snapshot } from "./gameData.js";
 
 const RECORD_FORMAT = "hypertoken.game-record";
 // Version 2 pins the mulberry32-v1 stream and canonical JSON FNV-1a fingerprints.
@@ -29,7 +29,7 @@ export type GameRecordValue = null | boolean | number | string | readonly GameRe
 
 export interface GameDecision<Moves> {
   readonly player: string;
-  readonly move: Readonly<GameMove<Moves>>;
+  readonly move: GameMove<Moves>;
 }
 
 export interface GameReplayCheckpoint {
@@ -102,46 +102,8 @@ export function assertReplayCheckpoint(
   }
 }
 
-function dataProperty(object: object, key: PropertyKey, label: string): unknown {
-  const descriptor = Object.getOwnPropertyDescriptor(object, key);
-  if (!descriptor?.enumerable || !Object.hasOwn(descriptor, "value")) {
-    throw new TypeError(`${label} must contain only JSON data properties.`);
-  }
-  return descriptor.value;
-}
-
-function copyData(value: unknown, label: string, parents = new Set<object>()): GameRecordValue {
-  if (value === null || typeof value === "boolean" || typeof value === "string") return value;
-  if (typeof value === "number" && Number.isFinite(value)) return value === 0 ? 0 : value;
-  if (!value || typeof value !== "object" || parents.has(value)) {
-    throw new TypeError(`${label} must contain only acyclic JSON data.`);
-  }
-  parents.add(value);
-  try {
-    if (Array.isArray(value)) {
-      if (Reflect.ownKeys(value).length !== value.length + 1) {
-        throw new TypeError(`${label} must contain only dense arrays without extra properties.`);
-      }
-      const items: GameRecordValue[] = [];
-      for (let i = 0; i < value.length; i++) {
-        items.push(copyData(dataProperty(value, i, label), label, parents));
-      }
-      return Object.freeze(items);
-    }
-    if (!isPlainObject(value)) throw new TypeError(`${label} must contain only plain JSON objects.`);
-    const fields: [string, GameRecordValue][] = [];
-    for (const key of Reflect.ownKeys(value)) {
-      if (typeof key !== "string") throw new TypeError(`${label} must contain only string keys.`);
-      fields.push([key, copyData(dataProperty(value, key, label), label, parents)]);
-    }
-    return Object.freeze(Object.fromEntries(fields));
-  } finally {
-    parents.delete(value);
-  }
-}
-
-export function copyRecordOptions(options: unknown): GameRecordValue | undefined {
-  return options === undefined ? undefined : copyData(options, "Recorded setup options");
+export function copySetupOptions(options: unknown): GameRecordValue | undefined {
+  return options === undefined ? undefined : snapshot(options, { label: "Game setup options" }) as GameRecordValue;
 }
 
 export function recordHeader(
@@ -172,7 +134,7 @@ function isCheckpoint(value: GameRecordValue | undefined): boolean {
 }
 
 export function parseGameRecord<Moves>(input: unknown, gameId: string, gameVersion: number): GameRecord<Moves> {
-  const data = copyData(input, "Replay record");
+  const data = snapshot(input, { label: "Replay record" }) as GameRecordValue;
   if (!isRecordObject(data) || Object.keys(data).some(key => !RECORD_KEYS.has(key))) {
     throw new TypeError("Invalid game record.");
   }

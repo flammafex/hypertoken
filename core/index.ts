@@ -13,37 +13,16 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-export { Token } from "./Token.js";
-export { Stack as Stack } from "./Stack.js";
-export { Space as Space } from "./Space.js";
-export { Source as Source } from "./Source.js";
-export { Chronicle as Chronicle } from "./Chronicle.js";
-export { ConsensusCore } from "./ConsensusCore.js";
-export {
-  DEFAULT_SYNC_LIMITS,
-} from "./ConsensusCore.js";
-export { createSyncPeerRef } from "./SyncTransport.js";
-export type {
-  SyncLimits,
-  ConsensusCoreOptions,
-  SyncViolation,
-  SyncViolationCode,
-} from "./ConsensusCore.js";
-export type {
-  SyncPeerRef,
-  SyncTransport,
-} from "./SyncTransport.js";
-export { Emitter } from "./events.js";
-export { mulberry32, shuffleArray } from "./random.js";
-export { parseTokenSetObject } from "./loaders/tokenSetLoader.js";
-export { loadTokenSetJSON } from "./loaders/tokenSetLoader.js";
-export { Engine } from "../engine/Engine.js";
+
 export { defineGame } from "../engine/GameDefinition.js";
+export type { DeepReadonly } from "../engine/gameData.js";
 export type {
+  CompiledGame,
   GameCreateOptions,
   GameDefinition,
   GameInstance,
   GameMove,
+  GameObservations,
   GameRule,
   GameSetupContext,
   GameSnapshot,
@@ -78,17 +57,5 @@ export {
   type PlayerFrame,
   type PlayerMenu,
 } from "../engine/PlayerAdapter.js";
-export { createMcpAdapter } from "../mcp/PlayerTools.js";
+export { createMcpAdapter, type McpAdapter, type McpObserveResult, type McpPlayResult } from "../mcp/PlayerTools.js";
 export { createRLAdapter, type RLPlayerFrame, type RLPlayerOptions } from "../ai/interface/RLPlayer.js";
-export {
-  CheckpointAttestationError,
-  CheckpointAttesterNotConfiguredError,
-  InvalidCheckpointAttestationRequestError,
-} from "../engine/CheckpointAttester.js";
-export type {
-  CheckpointKind,
-  CheckpointAttestationRequest,
-  CheckpointAttestationResult,
-  CheckpointAttester,
-  CheckpointAttestationErrorCode,
-} from "../engine/CheckpointAttester.js";

@@ -32,32 +32,44 @@ Ask the model, “Use the HyperToken tools to play a hand of Blackjack,” or, �
 
 ## Serve a player session
 
-Create a server for one seat of a live match. For example, given the
-[auction definition](../examples/custom-game.md#player-observations), put
-this in your server entry point and have your client launch it. Reserve
-standard output for the transport.
+Create a server for one seat of a live match. In a separate project, add
+the transport dependency with `npm install @modelcontextprotocol/sdk@1 zod`.
+Save `server.ts` next to the [auction definition](../examples/custom-game.md#player-observations)
+and [compile it](../examples/custom-game.md#run-the-typescript-examples).
+Have your client launch `node` with the absolute path to `out/server.js`.
+Reserve standard output for the transport.
 
 ```ts
+// server.ts
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { createPlayerMcpServer } from "hypertoken-monorepo/mcp/PlayerServer.js";
+import { createPlayerMcpServer } from "hypertoken-monorepo/mcp";
+import { auction } from "./auction.js";
 
 const shared = await auction.create();
+await shared.play("Ada", { type: "bid", payload: { slot: 0 } });
+await shared.play("Cy", { type: "bid", payload: { slot: 0 } });
 const server = createPlayerMcpServer(shared.forPlayer("Bo"), (move, { view }) =>
   `Bid ${view.hand[move.payload.slot]}`);
 await server.connect(new StdioServerTransport());
 ```
 
-The host drives the other seats on `shared`. The client has two tools:
+The host has already played Ada's and Cy's bids. The client controls Bo
+through two tools:
 
 1. `game_observe` takes no arguments. It returns Bo's view, public status,
    and numbered choices. An empty menu means wait or check for `finished`.
 2. `game_play` takes exactly `menuId` and `index` from that result. For
    example, `{"menuId":1,"index":0}` chooses the first command on menu 1.
    The result is a player move outcome. On rejection or failure `isError`
-   is true. Read again before choosing another move.
+   is true. Read again before choosing another move. After Bo's bid,
+   `game_observe` shows the winner and an empty menu.
 
 Each response includes the same data as JSON text and `structuredContent`.
 For an existing tool router, `createMcpAdapter(session, label?)` from the
 package root provides `listTools()` and `callTool(name, args)` directly.
+For TypeScript clients, check `isError` before reading `structuredContent`.
+On success, `game_observe` returns a typed player menu and `game_play`
+returns `{ status: "accepted" }`. Failures carry a sanitized outcome or a
+tool argument error.
 Keep the adapter attached to the seat across calls. See the
 [mixed-player example](../examples/custom-game.md#player-adapters).

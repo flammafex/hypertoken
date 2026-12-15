@@ -119,12 +119,12 @@ if (process.argv[1] && !process.argv[1].endsWith('build.js')) {
   }
 
   if (!entry || !outfile) {
-    console.error('Usage: node core/browser/build.js --entry <path> --out <path> [--minify]');
+    console.error('Usage: node core/browser/build.js --entry <path> --out <path> [--minify] [--no-sourcemap]');
     console.error('Example: node core/browser/build.js --entry path/to/your-game.js --out path/to/bundle.js');
     process.exit(1);
   }
 
-  buildForBrowser({ entry, outfile, minify }).catch((err) => {
+  buildForBrowser({ entry, outfile, minify, sourcemap: !args.includes('--no-sourcemap') }).catch((err) => {
     console.error('Build failed:', err);
     process.exit(1);
   });

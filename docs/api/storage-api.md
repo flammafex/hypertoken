@@ -16,12 +16,18 @@ interface StorageAdapter {
 `timestamp`, `version`, optional `description`, and `size`; `data` is the
 base64-encoded Automerge document produced by `Chronicle.saveToBase64()`.
 
-Built-in adapters are available from their deep module paths:
+Import `StorageAdapter`, `SavedGame`, `SaveMetadata` and `STORAGE_VERSION`
+from `hypertoken-monorepo/storage`. Choose the adapter for your host:
 
-- `MemoryAdapter` — process-local `Map`, with `clear()` for tests.
-- `FilesystemAdapter({ dir? })` — Node.js JSON files, defaulting to `./saves`.
-- `IndexedDBAdapter({ dbName? })` — browser storage, defaulting to `hypertoken`.
+- `MemoryAdapter` from `/storage` — process-local `Map`, with `clear()` for tests.
+- `FilesystemAdapter({ dir? })` from `/storage/filesystem` — Node.js JSON files, defaulting to `./saves`.
+- `IndexedDBAdapter({ dbName? })` from `/storage/indexeddb` — browser storage, defaulting to `hypertoken`.
 
-Use `engine.useStorage(adapter)`, then `persist`, `resume`, `listSaves`, and
-`deleteSave`. Resume is prohibited while network or sync is attached and clears
-stale local action history after loading.
+For a [defined game](../examples/custom-game.md#continue-a-match), call
+`await match.persist(adapter, name)` and `await game.resume(adapter, name)`.
+Use `await adapter.list()` and `await adapter.delete(name)` to manage saves.
+
+For [direct Engine use](../persistence/save-load.md#engine-saves), attach
+`engine.useStorage(adapter)`, then use `persist`, `resume`, `listSaves` and
+`deleteSave`. Resume requires a disconnected Engine and clears stale local
+action history after loading.

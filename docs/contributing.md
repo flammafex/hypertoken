@@ -20,6 +20,8 @@ Use the relevant focused commands for changes:
 npm run test:unit
 npm run test:network
 npm run test:persistence
+node test/run-all.js --only conformance
+npm run test:package
 npm run test:cuttle:sync
 npm run test:cuttle:crypto
 npm run test:cuttle:hardening
@@ -28,6 +30,22 @@ npm run test:cuttle:hardening
 The repository uses a custom test runner, not Jest or Vitest. Use fixed seeds
 for randomness and the ESM loader for individual TypeScript tests, for example:
 `node --loader ./test/ts-esm-loader.js test/testSync.ts`.
+
+## Verify the guides
+
+`npm run test:package` builds a tarball, installs it offline and runs the
+[quick start](quick-start.md), [tutorial](examples/custom-game.md), replay,
+privacy and recovery examples. It also plays a seat through the documented
+MCP server. Set `CHROME_BIN` to a Chrome or Chromium executable to check the
+browser quick start and IndexedDB.
+
+For the documentation site, install `requirements-docs.txt` in a Python
+environment, then run `python3 -m mkdocs build --strict`. Include new pages
+in `mkdocs.yml`. Missing pages and broken section links fail the build.
+Use `npm run release:check` for strict types, the functional suite and the
+isolated package checks together. Gitea runs this after `npm ci`.
+For release candidates, follow `docs/TESTING.md` in the checkout to verify a
+fresh cache, Chrome with IndexedDB, extended tests and paired benchmarks.
 
 ## Source conventions
 

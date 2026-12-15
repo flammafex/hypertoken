@@ -1,27 +1,70 @@
 # HyperToken Performance Benchmarks
 
-Comprehensive performance and memory benchmarking suite for HyperToken.
+Use `benchmarkGames.ts` to compare game execution across revisions. The
+lower-level suites measure individual Engine operations, memory and Chronicle.
 
-## Overview
+## Game API comparison
 
-The benchmark suite consists of two main components:
-
-1. **Performance Benchmarks** (`benchmarks.ts`) - Measures execution speed and throughput
-2. **Memory Benchmarks** (`benchmarks-memory.ts`) - Measures memory consumption patterns
-
-## Quick Start
+From the repository root with dependencies installed, run:
 
 ```bash
-# Build TypeScript files first
-npx tsc
+node --loader ./test/ts-esm-loader.js test/benchmarkGames.ts
+```
 
+For the 0.9 stabilization baseline, compare with 0.8 (`5f437e3`). Extract
+the reference into a fresh directory under `.cache` so both revisions use
+the same installed dependencies, including Automerge 3.5.0. This works
+without changing the current checkout:
+
+```bash
+mkdir -p .cache
+base=$(mktemp -d .cache/bench-XXXXXXXX)
+git archive 5f437e3 core engine network mcp/PlayerTools.ts ai/interface | tar -xf - -C "$base"
+node --loader ./test/ts-esm-loader.js test/benchmarkGames.ts \
+  --compare "$base/core/index.ts" > .cache/game-comparison.json
+```
+
+`--compare` also accepts another checkout's `core/index.ts`. Both runtimes
+use the current test fixtures, seat strategies and batch seed `42`. After a
+separate warm-up, the first runner alternates over five paired rounds with
+disjoint absolute case ranges. Avoid other CPU-heavy jobs during the run.
+
+| Fixture | Matches per round | Decisions per match | What it exercises |
+| --- | ---: | ---: | --- |
+| `sealed-bids` | 200 | 3 | Simultaneous choices, private hands and final scoring |
+| `baseline-draw` | 20 | 52 | Shuffled deck, front/back removal, random scoring and the first Engine history checkpoint |
+
+Each JSON report includes environment, raw per-round milliseconds per match,
+medians, decision throughput and mean UTF-8 bytes per record. The three batch
+timings include creation, simulation and shutdown:
+
+- `plain`: recording off.
+- `unfinished`: recording on, discard records of finished matches.
+- `recorded`: retain every record.
+- `replay`: verify a parsed JSON record, excluding parsing and cleanup.
+- `debug`: open a debugger, seek to the end, rewind to the midpoint and fork.
+  This includes repeated decisions, so only time per match is reported.
+
+All matches must finish at the expected decision count. The runner checks
+outcomes across recording modes, re-exported records, debugger prefixes and
+the two revisions' complete recorded batches outside the timed sections.
+A semantic mismatch fails the run. A positive `changePercent` means slower.
+Investigate when the median is more than 10% slower **and** at least four
+of five paired rounds exceed 10% (`slowerRounds`). The comparison sets
+`regression: true` and exits nonzero in that case. Rerun on a quiet machine
+before attributing a slowdown to a change. Timing checks run independently
+of the [functional conformance suite](../docs/TESTING.md#game-conformance).
+
+## Lower-level benchmarks
+
+```bash
 # Run performance benchmarks (takes ~3-5 minutes)
 npm run benchmark
 
 # Run memory benchmarks (requires --expose-gc, takes ~2-3 minutes)
 npm run benchmark:memory
 
-# Run all benchmarks (takes ~5-8 minutes total)
+# Run the Engine, memory and Chronicle benchmarks
 npm run benchmark:all
 ```
 
@@ -226,12 +269,10 @@ When optimizing, compare before/after results for specific operations.
 ### Performance Benchmark Template
 
 ```typescript
-runner.benchmark('Category: Operation description', () => {
-  // Setup (not timed, but kept minimal)
+await runner.benchmarkAsync('Engine: Create and dispatch', async () => {
+  // Everything inside this callback is timed.
   const engine = new Engine();
-
-  // Operation to benchmark (timed)
-  engine.dispatch('some:action', { data: 'test' });
+  await engine.dispatch('debug:log', { msg: 'test' });
 }, 1000); // iterations
 ```
 
@@ -249,9 +290,9 @@ await measureMemory('Category: Operation description', () => {
 
 ### Establishing Baselines
 
-1. Run benchmarks on a clean build:
+1. Run the same benchmark on both revisions:
    ```bash
-   npm run benchmark:all > benchmarks-baseline.txt
+   npm run benchmark > benchmarks-baseline.txt
    ```
 
 2. After changes, compare:

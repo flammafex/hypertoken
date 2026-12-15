@@ -251,7 +251,7 @@ await test("dispatch preserves overridable Engine.apply hooks", async () => {
     class ApplyOverrideEngine extends Engine {
       applyCalls = 0;
 
-      override apply(action: Action): any {
+      protected override apply(action: Action): any {
         this.applyCalls++;
         return super.apply(action);
       }
@@ -259,7 +259,7 @@ await test("dispatch preserves overridable Engine.apply hooks", async () => {
 
     const engine = new ApplyOverrideEngine();
     await engine.dispatch("test:overrideMutation");
-    assertEquals(engine.applyCalls, 1, "dispatch should invoke the public overridable apply hook");
+    assertEquals(engine.applyCalls, 1, "dispatch should invoke the protected apply hook");
     assertEquals(engine.history.length, 1, "overridden dispatch should keep one outer history entry");
     assert((engine.session.state as any).overrideMutation === true, "internal context mutation should still execute");
   });

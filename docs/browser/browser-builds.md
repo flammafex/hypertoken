@@ -16,5 +16,5 @@ node core/browser/build.js \
   --out path/to/bundle.js
 ```
 
-Add `--minify` for a minified bundle. Sourcemaps are enabled by default by
-the builder.
+Add `--minify` for a minified bundle and `--no-sourcemap` to omit the source
+map. `npm run build` uses both options for the [installed browser entry point](index.md).

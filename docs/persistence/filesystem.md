@@ -6,7 +6,7 @@ another location. The JSON record contains metadata and the base64 Automerge
 document.
 
 ```ts
-import { FilesystemAdapter } from "./core/storage/FilesystemAdapter.js";
+import { FilesystemAdapter } from "hypertoken-monorepo/storage/filesystem";
 
 engine.useStorage(new FilesystemAdapter({ dir: "./saves" }));
 await engine.persist("server-game", "checkpoint");

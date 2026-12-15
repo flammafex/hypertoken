@@ -86,11 +86,14 @@ async function runTest(name, fn) {
 async function runTests() {
   console.log("⚙️ Engine Tests\n");
 
-  await runTest("Engine applies a debug:log action", () => {
+  await runTest("Only dispatch can invoke the Engine execution hook", async () => {
     const engine = new Engine();
-    const action = new Action("debug:log", { msg: "Hello Engine" });
-    engine.apply(action);
-    assert(true, "apply should not throw");
+    const action = new Action("game:setState", { key: "mark", value: true });
+    assertThrows(() => engine.apply(action), "direct apply must reject before executing a handler");
+    assert(engine.session.state.mark === undefined && !engine.history.length, "direct apply wrote state");
+    await engine.dispatch(action.type, action.payload);
+    assert(engine.session.state.mark && engine.history.length === 1, "dispatch lost its lifecycle");
+    assertThrows(() => engine.apply(engine.history[0]), "a committed action cannot be applied again");
   });
 
   await runTest("Engine infers the canonical session from each supplied component", () => {

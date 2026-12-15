@@ -13,8 +13,8 @@ HyperToken.
 
 ## Public seam
 
-These are the public TypeScript shapes for the seam. They are exported from the
-package entry point:
+These are the public TypeScript shapes for the seam. Import them from
+`hypertoken-monorepo/engine`:
 
 ```ts
 export type CheckpointKind =

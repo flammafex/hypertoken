@@ -1,18 +1,56 @@
 # API overview
 
-HyperToken exposes game pieces, containers, and the Engine. The public package
-entrypoint is `core/index.ts` (published as `dist/core/index.js`).
+The [Game API](game-api.md) is the starting point for game authors. See
+[the TypeScript tutorial](../examples/custom-game.md) for runnable examples
+or [migration](migration.md) for changes to imports, data and saved games.
+The package is ESM. In a checkout, run `npm run build` before using the package name.
 
-The root export surface currently includes:
+```ts
+import {
+  defineGame, createHumanAdapter, createMcpAdapter, createRLAdapter,
+  simulateMatch, simulateBatch, GameReplayDivergenceError,
+  type GameDefinition, type CompiledGame, type GameInstance,
+} from "hypertoken-monorepo";
+```
 
-`Token`, `Stack`, `Space`, `Source`, `Chronicle`, `ConsensusCore`, the typed
-`SyncTransport` port and `SyncPeerRef`, `Emitter`, `mulberry32`,
-`shuffleArray`, `parseTokenSetObject`, `loadTokenSetJSON`, and `Engine`.
+`defineGame()` compiles a `GameDefinition` into a `CompiledGame`. Use its
+`create`, `restore`, `resume`, or `replay` methods to get a host match.
+`debugReplay` gives the host a cursor over a recorded game. A divergence
+identifies the first mismatched checkpoint or rule trace.
 
-Storage adapters and network classes are not re-exported by `core/index.ts`; use
-their documented deep module paths.
+Define `observations` to enable `match.status()`, `match.observe(player)`,
+`match.forPlayer(player)`, and simulation. Give adapters a player session.
+Keep the match, `match.engine`, the synchronous `install(engine)` hook,
+and all recordings on the host.
 
-The most common path is:
+## Package imports
+
+The table lists every supported subpath. Append the path to `hypertoken-monorepo`
+exactly as shown, without `.js`. For example:
+
+```ts
+import { Engine, Stack, Token } from "hypertoken-monorepo/engine";
+import { MemoryAdapter, type StorageAdapter } from "hypertoken-monorepo/storage";
+```
+
+| Subpath | Use it for |
+| --- | --- |
+| [`/engine`](engine-api.md) | `Engine`, `Chronicle`, `Token`, `Stack`, `Space`, `Source`, `Emitter`, actions, rules, policies, agents, seeded helpers, token-set loaders, checkpoint attestation |
+| [`/storage`](storage-api.md) | `StorageAdapter`, save types, `STORAGE_VERSION`, `MemoryAdapter` |
+| [`/storage/filesystem`](../persistence/filesystem.md) | `FilesystemAdapter` and options for Node.js |
+| [`/storage/indexeddb`](../persistence/indexeddb.md) | `IndexedDBAdapter` and options for browsers |
+| [`/network`](network-api.md) | `ConsensusCore`, sync types, peer transports, codecs, relay and authoritative servers |
+| [`/mcp`](../ai/mcp.md) | `createPlayerMcpServer` and `createMcpAdapter` |
+| [`/rl`](../ai/rl-environments.md) | Gym, AEC and parallel environments, `ONNXAgent`, `createRLAdapter` |
+| [`/browser`](../browser/index.md) | The seven root exports and their types, with browser dependencies bundled |
+
+When migrating, move low-level root imports to `/engine` or `/network`.
+Replace imports such as `/core/storage/MemoryAdapter.js` and `/mcp/PlayerServer.js`
+with `/storage` and `/mcp`. Internal files, examples, benchmark helpers and
+CLI modules aren't package imports. The installed `hypertoken` command
+provides the CLI. The `exports` map in `package.json` defines these boundaries.
+
+## Working directly with the Engine
 
 1. Create the game document (`Chronicle`).
 2. Attach a deck (`Stack`), board (`Space`), or combined draw pool (`Source`) to that same document.

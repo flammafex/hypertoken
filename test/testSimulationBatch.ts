@@ -131,7 +131,7 @@ await test("a failed agent's replay prefix continues identically through simulat
   const storage = new MemoryAdapter();
   await checkpoint.persist(storage, "interrupted");
   const resumed = await auction.resume(storage, "interrupted");
-  ok(resumed);
+  ok(resumed?.recording);
   deepStrictEqual(resumed.exportRecord(), entry.record);
   // Bob and Cy have not yet drawn from their agent streams.
   const continued = await simulateMatch(resumed, {
@@ -148,7 +148,9 @@ await test("a failed agent's replay prefix continues identically through simulat
   const accepted = { status: "accepted" };
   deepStrictEqual(await human.play(human.observe().menuId, 1), accepted);
   deepStrictEqual(mixed.exportRecord(), entry.record);
-  const { structuredContent: menu } = await model.callTool("game_observe");
+  const observation = await model.callTool("game_observe");
+  ok(!observation.isError);
+  const menu = observation.structuredContent;
   deepStrictEqual(menu.view, { hand: [6], bid: null });
   deepStrictEqual((await model.callTool("game_play", { menuId: menu.menuId, index: 0 })).structuredContent, accepted);
   const frame = policy.observe();

@@ -14,11 +14,10 @@
  * limitations under the License.
  */
 
-import { clone } from "../core/serialize.js";
 import type { Engine } from "./Engine.js";
-import type { defineGame, GameInstance, GameMove, MoveOutcome } from "./GameDefinition.js";
+import type { CompiledGame, GameInstance, GameMove, GameObservations, MoveOutcome } from "./GameDefinition.js";
 import { isUint32, runWithRandom, type GameRandom } from "./GameRandom.js";
-import { copyRecordOptions, gameFingerprint, type GameDecision, type GameRecord, type GameRecordValue } from "./GameRecord.js";
+import { copySetupOptions, gameFingerprint, type GameDecision, type GameRecord, type GameRecordValue } from "./GameRecord.js";
 import type { PlayerObservation } from "./PlayerObservation.js";
 import { isPlainObject } from "./gameData.js";
 
@@ -46,10 +45,6 @@ export type SimulationResult<Moves> = { readonly decisionCount: number } & (
 
 const running = new WeakSet<Engine>();
 
-function busy(engine: Engine): boolean {
-  return engine.isDispatching || engine.ruleEngine?.isIdle === false;
-}
-
 function message(error: unknown): string {
   // Callbacks can throw any value, including objects with no string conversion.
   // Formatting diagnostics must not lose the failure stage or accepted count.
@@ -70,9 +65,12 @@ function simulationSeed(stream: string, seed: number, key: number | string): num
   return parseInt(gameFingerprint([stream, seed, key]).slice(-8), 16);
 }
 
+type SimulationMatch<State, Moves, View extends object> =
+  GameInstance<State, Moves, View> & GameObservations<View, Moves>;
+
 /** Advance a host match in place through checked play. Pass match.fork() to explore a branch. */
 export async function simulateMatch<State, Moves, View extends object>(
-  match: GameInstance<State, Moves, View>,
+  match: SimulationMatch<State, Moves, View>,
   { agents, maxDecisions, agentSeed = 0 }: SimulationOptions<View, Moves>,
 ): Promise<SimulationResult<Moves>> {
   checkBudget(maxDecisions);
@@ -83,7 +81,7 @@ export async function simulateMatch<State, Moves, View extends object>(
     if (!player.trim() || typeof choose !== "function") throw new TypeError("Invalid simulation agent.");
   }
   const { engine } = match;
-  if (running.has(engine) || busy(engine)) throw new Error("Cannot simulate a busy match.");
+  if (running.has(engine) || !engine.isIdle) throw new Error("Cannot simulate a busy match.");
   running.add(engine);
   try {
     return Object.freeze(await run());
@@ -132,7 +130,7 @@ export async function simulateMatch<State, Moves, View extends object>(
       }
 
       // An external move can leave the same menu (even the same document) in place.
-      if (before !== engine.session.state || generation !== engine.historyManager.timelineGeneration || busy(engine)) {
+      if (before !== engine.session.state || generation !== engine.historyManager.timelineGeneration || !engine.isIdle) {
         return {
           status: "rejected", stage: "move", player, move, decisionCount,
           code: "STALE_POSITION", message: "The match changed while the agent was choosing.",
@@ -141,7 +139,7 @@ export async function simulateMatch<State, Moves, View extends object>(
       const outcome = await match.playChecked(player, move);
       if (outcome.status !== "accepted") return { ...outcome, stage: "move", player, move, decisionCount };
       // A separately installed RuleEngine observes committed actions asynchronously.
-      if (engine.ruleEngine && !engine.ruleEngine.isIdle) await engine.ruleEngine.whenIdle();
+      if (!engine.isIdle) await match.whenIdle();
     }
   }
 }
@@ -200,7 +198,9 @@ export interface SimulationBatchResult<Moves> {
 
 /** Run independent matches in index order. A range can be rerun without executing earlier cases. */
 export async function simulateBatch<State extends object, Moves extends object, Options, View extends object>(
-  game: ReturnType<typeof defineGame<State, Moves, Options, View>>,
+  game: {
+    create(options: Options, config: { seed: number; record: boolean }): Promise<SimulationMatch<State, Moves, View>>;
+  } & CompiledGame<State, Moves, Options, View>,
   options: Options,
   { seed, count, startIndex = 0, maxDecisions, createAgents, record = false }: SimulationBatchOptions<View, Moves>,
 ): Promise<SimulationBatchResult<Moves>> {
@@ -215,7 +215,7 @@ export async function simulateBatch<State extends object, Moves extends object, 
     throw new TypeError('Batch record must be a boolean or "unfinished".');
   }
 
-  const setup = copyRecordOptions(options);
+  const setup = copySetupOptions(options);
   const cases: SimulationCase<Moves>[] = [];
   const statusCounts = { finished: 0, limit: 0, stalled: 0, rejected: 0, failed: 0 };
   const wins = new Map<string, number>();
@@ -246,12 +246,10 @@ export async function simulateBatch<State extends object, Moves extends object, 
   async function runCase(index: number): Promise<SimulationCase<Moves>> {
     const gameSeed = simulationSeed("batch-game", seed, index);
     const agentSeed = simulationSeed("batch-agents", seed, index);
-    let match: GameInstance<State, Moves, View> | undefined;
+    let match: SimulationMatch<State, Moves, View> | undefined;
     let result: SimulationCase<Moves>["result"];
     try {
-      // Recorded creation already gives setup its own mutable copy.
-      const input = record || setup === undefined ? setup : clone(setup);
-      match = await game.create(input as Options, { seed: gameSeed, record: !!record });
+      match = await game.create(setup as Options, { seed: gameSeed, record: !!record });
       const agents = await createAgents(index);
       result = await simulateMatch(match, { agents, agentSeed, maxDecisions });
     } catch (error) {
@@ -262,7 +260,7 @@ export async function simulateBatch<State extends object, Moves extends object, 
     const entry = { index, seed: gameSeed, agentSeed, result };
     if (!match) return Object.freeze(entry);
     try {
-      if (record === true || (record === "unfinished" && result.status !== "finished")) {
+      if (match.recording && (record === true || (record === "unfinished" && result.status !== "finished"))) {
         return Object.freeze({ ...entry, record: match.exportRecord() });
       }
       return Object.freeze(entry);

@@ -152,7 +152,7 @@ export class HistoryManager {
   }
 
   /** Replace history from a restored snapshot. Clears all checkpoints. */
-  restoreHistory(actions: Array<Action | any>): void {
+  restoreHistory(actions: readonly unknown[]): void {
     this.history = actions.map(action => action instanceof Action ? action : Action.fromJSON(action));
     this._checkpoints = [];
     this._timelineGeneration++;

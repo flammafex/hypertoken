@@ -5,6 +5,13 @@ metadata enter a shared Chronicle, peers that receive the document may inspect
 them. Server projection can reduce disclosure in an authoritative room, but
 raw P2P CRDT sync is not protected by that projection.
 
+For a [defined game](../examples/custom-game.md#player-sessions), bind each
+connection to its authenticated seat on the host. Send that player's menu
+and outcome. Keep the match, seed, records, saves and simulation reports on
+the host. A menu label or the order of choices can leak information, too:
+[compare the entire observation on two branches](../testing-games.md#check-privacy-and-rejection)
+where only an opponent's hidden choice differs.
+
 The generic E2E implementation in `network/E2EEncryption.ts` is security
 critical but currently unwired from the general sync/peer path; the
 `MessageCodec` encrypted flag is reserved and throws when used. Do not document

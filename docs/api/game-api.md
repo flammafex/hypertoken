@@ -1,0 +1,104 @@
+# Game API
+
+Import from `hypertoken-monorepo` or the [browser module](../browser/index.md).
+For a runnable example, start with [one file](../quick-start.md#build-a-game).
+
+## Define a game
+
+`defineGame(definition)` returns a reusable `CompiledGame`. A definition
+describes the rules; each match owns a separate position. In TypeScript,
+`GameDefinition<State, Moves, Options, View>` and `CompiledGame` use the same
+four parameters:
+
+| Parameter | Meaning |
+| --- | --- |
+| `State` | Complete host position, a [plain JSON object](../examples/custom-game.md#game-data). |
+| `Moves` | Map of names to payload types, e.g. `{ take: { count: number }; pass: void }`. `GameMove<Moves>` is one command. |
+| `Options` | Input to setup. Defaults to `void`. |
+| `View` | What one seat can see. Defaults to `never` for games without observations. |
+
+Give the definition a stable `id` and a positive integer `version` (default
+`1`). The following callbacks belong to the definition:
+
+| Callback | Return value and timing |
+| --- | --- |
+| `setup(options, { random })` | Initial position. Synchronous. Runs on creation and replay. |
+| `moves[name].validate({ state, player, reject }, payload)` | Optional boolean check. May be async. |
+| `moves[name].apply({ state, player, random, reject }, payload)` | Complete next position. May be async. |
+| `rules[i].resolve({ state, player, move, random, reject })` | Complete next position or `undefined` to skip. May be async. Each rule needs a unique `name`. |
+| `observations` | Synchronous `players`, `status`, `view` and `legalMoves` callbacks. [Signatures and example](../examples/custom-game.md#player-observations). |
+| `install(engine)` | Optional synchronous host hook for fresh listeners and policies on each new Engine, including reconstruction. |
+
+Moves and rules receive frozen values. `reject(message)` refuses the entire
+move. A rule that fires restarts evaluation from the first rule; the limit
+is 64 firings per move. The settled position and random cursor commit together.
+Use [`random.next()`, `random.int(bound)` and `random.shuffle(items)`](../examples/custom-game.md#managed-randomness)
+only during their callback.
+
+## Start or reconstruct a match
+
+| Call on the compiled game | Result |
+| --- | --- |
+| `await game.create(options, { seed, record })` | Fresh match. The second argument and its fields are optional. `seed` is a uint32; `record` defaults to `false`. Use `undefined` for absent options. |
+| `game.restore(snapshot)` | New match with the snapshot's position, cursor and local Engine history. Synchronous. |
+| `await game.resume(storage, name)` | New match from a stored document, or `null` if missing. The name defaults to `"autosave"`. |
+| `await game.replay(record)` | New recorded match after verifying setup and every accepted decision. Pass the parsed record. |
+| `await game.debugReplay(record)` | Host debugger at boundary zero, after setup. Verifies later decisions as you move forward. |
+
+Restore and resume require a compatible definition and skip setup. All
+reconstructed matches need fresh player sessions and adapters.
+
+## Host match
+
+`GameInstance<State, Moves, View, Recorded>` exposes the capabilities of a
+particular match. Keep the match, its advanced `engine` handle, full state,
+diagnostics, seeds, saves and records on the host.
+
+| Member | Contract |
+| --- | --- |
+| `state`, `seed` | A detached, mutable copy of the current position and the original seed. Editing the copy does not play a move. |
+| `await play(player, move)` | Resolves with `void` on success; throws on rejection or failure. |
+| `await playChecked(player, move)` | Returns a [move outcome](../examples/custom-game.md#handle-the-result): `accepted`, `rejected` or `failed`. |
+| `status()`, `observe(player)`, `forPlayer(player)` | Public status, frozen seat observation, or bound player session. Require `observations`. |
+| `recording`, `exportRecord()` | Enable recording at creation. Check `match.recording` on dynamic, restored or resumed matches. Export returns a detached, frozen `GameRecord` and requires a valid journal. |
+| `await whenIdle()` | Wait for current dispatches and attached post-commit rules. Required game rules already settle inside play. |
+| `fork()` | Independent playable continuation with a new local action log. |
+| `snapshot()` | Detached `GameSnapshot`, including local Engine history. |
+| `await persist(storage, name, description)` | Save the document through a [storage adapter](storage-api.md). Name and description are optional. |
+| `compact()` | Discard document and undo history at a [disconnected boundary](../persistence/compaction.md). Retains a valid recording. |
+| `await close()` | Release this match and end session access. Safe to repeat. Close forks separately. |
+
+Wait for a settled match before capturing, compacting or closing it.
+[Continuation](../examples/custom-game.md#continue-a-match) preserves the
+current position, random cursor and recorded prefix.
+
+## Players and adapters
+
+`match.forPlayer(id)` returns a `PlayerSession<View, Moves>`. Its `player`
+is fixed. `observe()` returns `{ player, view, status, legalMoves }`.
+`await session.play(move)` returns a [player outcome](../examples/custom-game.md#player-sessions)
+without private rule traces or diagnostics.
+
+| Root function | Interaction |
+| --- | --- |
+| `createHumanAdapter(session, label?)` | `observe()` gives numbered choices. Call `await play(menuId, index)`. |
+| `createMcpAdapter(session, label?)` | `listTools()` and `await callTool(name, args)` for [`game_observe` and `game_play`](../ai/mcp.md#serve-a-player-session). Check `isError` before reading the payload. |
+| `createRLAdapter(session, options)` | `observe()` gives a [numeric frame and mask](../ai/rl-environments.md#control-one-seat). Call `await play(menuId, actionId)`. |
+
+Keep each adapter alive between observation and play. After a stale selection,
+read a new menu and choose again. See [all three at one table](../examples/custom-game.md#player-adapters).
+
+## Simulation and replay
+
+- `await simulateMatch(match, { agents, maxDecisions, agentSeed })` advances
+  the supplied match. Each agent returns a legal-menu index. `agentSeed`
+  defaults to `0`. [Stop reasons](../examples/custom-game.md#simulate-a-match).
+- `await simulateBatch(game, options, { seed, count, maxDecisions, createAgents, startIndex, record })`
+  creates and closes independent matches. `startIndex` defaults to `0`.
+  `record` accepts `false`, `true` or `"unfinished"`. [Report and reruns](../examples/custom-game.md#simulate-a-batch).
+- `GameReplayDivergenceError` identifies the first mismatched `component`
+  and zero-based `decisionIndex`, or `null` for setup. Use the
+  [debugger](../concepts/deterministic-replay.md#step-through-a-record)
+  to `seek`, `stepForward`, `stepBack` or `fork`. Close the debugger when done.
+
+See [Test and debug a game](../testing-games.md) for a failing agent and recovery.

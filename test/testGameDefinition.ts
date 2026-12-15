@@ -16,7 +16,8 @@
 
 import { deepStrictEqual } from "node:assert/strict";
 import { getHeads, inspectChange, stats } from "@automerge/automerge";
-import { Chronicle, defineGame, Engine } from "../core/index.js";
+import { defineGame } from "../core/index.js";
+import { Chronicle, Engine } from "../engine/index.js";
 import type { GameDefinition, GameMove, GameSnapshot, MoveOutcome } from "../core/index.js";
 import { MemoryAdapter } from "../core/storage/MemoryAdapter.js";
 import { Policy } from "../engine/Policy.js";
@@ -109,7 +110,7 @@ await test("one move records the submitted decision and runs one dispatch lifecy
   const before = match.engine.history.length;
   const events: string[] = [];
   match.engine.on("engine:action", event => events.push(event.payload.payload.type));
-  const move: GameMove<Moves> = { type: "take", payload: { count: 3 } };
+  const move = { type: "take", payload: { count: 3 } } satisfies GameMove<Moves>;
   await match.play("Alice", move);
   move.payload.count = 100;
   const action = match.engine.history[before];
@@ -317,7 +318,7 @@ await test("automatic rules settle in priority order before publishing one posit
   const history = match.engine.history.length;
   const seen: Position[] = [];
   match.engine.on("state:updated", () => seen.push(match.state));
-  const move: GameMove<Moves> = { type: "take", payload: { count: 2 } };
+  const move = { type: "take", payload: { count: 2 } } satisfies GameMove<Moves>;
   const pending = match.playChecked("Alice", move);
   await entered.wait;
   move.payload.count = 4;
@@ -415,6 +416,7 @@ await test("invalid transition data and nested mutations cannot leak into the ne
       name: "broken",
       resolve({ state, move }) {
         if (move.type === "pass") return { ...state, bonus: NaN };
+        // @ts-expect-error a JavaScript rule cannot mutate a nested position either
         state.pile.remaining = 0;
         return undefined;
       },
@@ -516,6 +518,9 @@ await test("fork, snapshot restore and storage resume continue the same executab
   assert(branch.engine.history.length === 0 && resumed.engine.history.length === 0,
     "fork and resume should start with clean local histories");
   assert(restored.engine.history.length === live.engine.history.length, "restore lost the snapshot's action log");
+  const restoredCommand = restored.engine.history[1].payload;
+  assert(Object.isFrozen(restoredCommand) && Object.isFrozen(restoredCommand.move),
+    "restoring history made an accepted command mutable");
   saved.engine.history[1].payload.player = "Mallory";
   assert(restored.engine.history[1].payload.player === "Alice" && live.engine.history[1].payload.player === "Alice",
     "snapshot payloads must not alias either match's history");
@@ -562,6 +567,7 @@ await test("incompatible saves and malformed positions fail before runtime insta
   await match.engine.dispatch("game:setState", { key: "game", value: [], replace: true });
   await expectError(() => original.restore({ ...saved, engine: match.engine.snapshot() }), /valid position/);
   assert(installs === 0, "invalid inputs ran installation code");
+  // @ts-expect-error JavaScript callers still get a runtime check for asynchronous installation
   const asynchronous = defineGame({ ...rules, async install() { throw new Error("late failure"); } });
   await expectError(() => asynchronous.restore(saved), /install must be synchronous/);
 });

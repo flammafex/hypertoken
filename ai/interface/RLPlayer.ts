@@ -15,6 +15,7 @@
  */
 
 import type { GameMove } from "../../engine/GameDefinition.js";
+import type { DeepReadonly } from "../../engine/gameData.js";
 import { adapterValue, indexedAdapter, type PlayerAdapter, type PlayerFrame } from "../../engine/PlayerAdapter.js";
 import type { GameStatus, PlayerObservation } from "../../engine/PlayerObservation.js";
 import type { PlayerSession } from "../../engine/PlayerSession.js";
@@ -30,7 +31,8 @@ export interface RLPlayerOptions<View, Moves> {
   readonly reward?: (source: PlayerObservation<View, Moves>) => number;
 }
 
-export interface RLPlayerFrame extends PlayerFrame, Readonly<StepResult> {
+export interface RLPlayerFrame extends PlayerFrame, DeepReadonly<StepResult> {
+  readonly info: Readonly<Record<string, never>>;
   readonly actionMask: readonly boolean[];
 }
 

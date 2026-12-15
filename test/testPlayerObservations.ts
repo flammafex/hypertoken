@@ -154,7 +154,9 @@ await test("play checks the current player's full command even through low-level
 await test("unknown seats and missing or invalid projections never fall back to host state", async () => {
   const options = { opponent: 4 };
   const plain = await defineGame({ ...definition, observations: undefined }).create(options);
+  // @ts-expect-error this definition has no player views
   expectError(() => plain.observe("Alice"), /does not define/);
+  // @ts-expect-error this definition has no player sessions
   expectError(() => plain.forPlayer("Alice"), /does not define/);
   await plain.play("Alice", { type: "pass" });
   const match = await defineGame(definition).create(options);

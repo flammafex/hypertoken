@@ -39,6 +39,7 @@ const CATEGORIES = {
     { file: 'testPolicy.ts' },
     { file: 'testDispatchLifecycle.ts' },
     { file: 'testGameDefinition.ts' },
+    { file: 'testGameIntegrity.ts' },
     { file: 'testGameRandom.ts' },
     { file: 'testGameReplay.ts' },
     { file: 'testGameReplayDebugger.ts' },
@@ -52,6 +53,7 @@ const CATEGORIES = {
     { file: 'testRandom.ts' },
     { file: 'testProxyLeaks.ts' },
   ],
+  conformance: [{ file: 'testGameConformance.ts', timeoutMs: 180_000 }],
   safety: [
     { file: 'testDispatchOutcomes.ts' },
     { file: 'testAuthoritativeProjection.ts' },

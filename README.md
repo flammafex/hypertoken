@@ -1,51 +1,67 @@
 # 🧩 HyperToken
 
-HyperToken is a **TypeScript toolkit for card and board games that humans, LLMs, and reinforcement-learning agents can all play**. Define your rules once with tokens, stacks (decks or piles), spaces (boards or zones), and actions. Then write a terminal or browser UI, expose moves to a language model over MCP, or wrap the game for training with Gym- and PettingZoo-style interfaces and a Python bridge.
+HyperToken is a **TypeScript toolkit for card and board games that humans, LLMs, and reinforcement-learning agents can all play**. Define the starting position, legal moves, and rules once. Then write a terminal or browser UI, expose moves to a language model over MCP, or wrap the game for training with Gym- and PettingZoo-style interfaces and a Python bridge.
 
 Stacks and cards are a nod to HyperCard, the original inspiration. You write games in TypeScript or JavaScript; HyperToken does not include a visual editor or renderer.
 
 ## Quick start
 
-From a checkout with Node.js 18 or newer:
+With Node.js 18 or newer, run these commands in a checkout:
 
 ```bash
 npm install
 npm run build
-npm run blackjack
 ```
 
-### A 30-second example
+For a separate project, [install the local package](docs/quick-start.md#install-in-a-separate-project).
+To play an existing game from the checkout, run `npm run blackjack`.
 
-After building, save this as `draw.mjs` at the repository root and run `node draw.mjs`. It shuffles two cards with a fixed seed and deals one onto the table.
+### Define a game and play a move
+
+Save this as `draw.mjs` at the repository root or in the project where you installed HyperToken.
 
 ```js
-import { Chronicle, Engine, Stack, Token } from "./dist/core/index.js";
+// draw.mjs
+import { defineGame } from "hypertoken-monorepo";
 
-const session = new Chronicle();
-const deck = new Stack(session, [
-  new Token({ id: "ace-spades", label: "Ace of spades" }),
-  new Token({ id: "king-hearts", label: "King of hearts" }),
-]);
-const engine = new Engine({ stack: deck });
+const game = defineGame({
+  id: "draw",
+  setup: (_, { random }) => ({
+    deck: random.shuffle(["Ace of spades", "King of hearts"]),
+    table: [],
+  }),
+  moves: {
+    draw: {
+      validate: ({ state }) => state.deck.length > 0,
+      apply: ({ state }) => ({
+        deck: state.deck.slice(1),
+        table: [...state.table, state.deck[0]],
+      }),
+    },
+  },
+});
 
-await engine.dispatch("space:createZone", { name: "table" });
-await engine.dispatch("stack:shuffle", { seed: 42 });
-const [card] = await engine.dispatch("stack:draw", { count: 1 });
-await engine.dispatch("space:place", { zone: "table", card });
-console.log(`Dealt: ${card.label}`);
+const match = await game.create(undefined, { seed: 42 });
+await match.play("Ada", { type: "draw" });
+console.log(`Dealt: ${match.state.table[0]}`);
+await match.close();
 ```
 
-To write a game, use [`defineGame()`](docs/examples/custom-game.md) from the package root. Define setup, typed moves, legality checks, and automatic rules once. Each `await game.create(options)` starts an independent match. `await match.playChecked(player, move)` resolves the move and its rules together, so a rejected move leaves the position intact.
+Run `node draw.mjs`. With seed `42` it prints `Dealt: King of hearts`.
+`defineGame()` describes the rules. Each `game.create()` starts an independent
+match. `apply` returns the complete next position as [plain JSON data](docs/examples/custom-game.md#game-data).
 
-Try a move on `match.fork()` or [continue from a snapshot](docs/examples/custom-game.md#continue-a-match) with `game.restore(match.snapshot())`. Both retain the position and its [managed random stream](docs/examples/custom-game.md#managed-randomness). Use `game.create(options, { seed: 42 })` to reproduce draws from the start.
+### Build your game
 
-To replay decisions rather than load a position, start with `{ record: true }` and pass the [exported JSON record](docs/concepts/deterministic-replay.md) to `game.replay()`. Replay reports the first step that no longer matches. Use [`game.debugReplay(record)`](docs/concepts/deterministic-replay.md#step-through-a-record) to inspect a player's options before that move or fork a different outcome.
-
-For hidden information, define [player observations](docs/examples/custom-game.md#player-observations). `match.observe(player)` returns that player's view, public game status, and legal moves. Give a UI or bot a [player session](docs/examples/custom-game.md#player-sessions) with `match.forPlayer("Ada")`.
-
-To [simulate a match](docs/examples/custom-game.md#simulate-a-match), call `await simulateMatch(match, { agents, maxDecisions: 100 })`. Each agent chooses from its own seat's legal moves. Pass a fork to try a strategy without advancing the live game.
-
-Use [`simulateBatch()`](docs/examples/custom-game.md#simulate-a-batch) to compare strategies across seeded matches, count wins and draws, and rerun an individual case by index.
+| Goal | Start here |
+| --- | --- |
+| Give a human and a bot a turn, then verify the result | [One-file quick start](docs/quick-start.md#build-a-game) |
+| Define typed moves, validation and automatic rules | [Custom game tutorial](docs/examples/custom-game.md) |
+| Keep hidden cards private | [Player sessions](docs/examples/custom-game.md#player-sessions) and [tests](docs/testing-games.md) |
+| Explore a branch or continue a save | [`fork`, `restore` and `resume`](docs/examples/custom-game.md#continue-a-match) |
+| Compare strategies across seeded games | [`simulateMatch` and `simulateBatch`](docs/examples/custom-game.md#simulate-a-match) |
+| Inspect an unexpected decision | [Recording and verified replay](docs/concepts/deterministic-replay.md) |
+| Look up a method or update existing code | [Game API](docs/api/game-api.md) · [Migration guide](docs/api/migration.md) |
 
 ## Three ways to play
 
@@ -66,6 +82,8 @@ Use [player adapters](docs/examples/custom-game.md#player-adapters) to mix a hum
 | [Prisoner’s Dilemma](docs/examples/prisoners-dilemma.md) | `npm run prisoners-dilemma`, `npm run pd:tournament`, or simultaneous RL in TypeScript |
 
 ## Advanced: state, sync & multiplayer
+
+The [package guide](docs/api/index.md) lists the supported imports. Use `hypertoken-monorepo/engine` for `Engine`, `Token`, `Stack`, `Space`, and `Chronicle`, `/storage` for in-memory saves, and `/network` for sync and servers. Browser apps can import the self-contained [game module](docs/browser/index.md) from `hypertoken-monorepo/browser`.
 
 Engine-backed games keep their state in an [Automerge document](docs/concepts/crdt-state.md). This supports [save and resume](docs/persistence/index.md), [branching](docs/concepts/forkable-worlds.md) for what-if analysis or AI lookahead, and optional [relay-assisted peer sync](docs/networking/peer-sync.md). Recorded matches keep their decision prefix across saves and forks.
 
@@ -92,13 +110,19 @@ docker compose up relay
 
 ## Testing
 
-See the [testing guide](docs/TESTING.md).
+See the [testing guide](docs/TESTING.md) for the seeded conformance checks
+and the [benchmark guide](test/BENCHMARKS.md) for comparisons between revisions.
 
 ```bash
 npm run test:quick
 npm run test:unit
 npm run test
+npm run release:check
 ```
+
+Set `CHROME_BIN` to a Chrome or Chromium executable when running
+`npm run release:check` to compare the installed package with a real browser
+and exercise IndexedDB.
 
 ## License
 

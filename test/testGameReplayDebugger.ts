@@ -36,7 +36,7 @@ async function test(name: string, run: () => Promise<void>) {
 
 const auction = defineGame(sealedBids);
 const options = { opponent: 6, third: 7 };
-const config = { seed: 42, record: true };
+const config = { seed: 42, record: true } as const;
 const seats = ["Alice", "Bob", "Cy"];
 
 async function capture() {
@@ -88,6 +88,7 @@ await test("every boundary reproduces live state, public status, private views, 
   deepStrictEqual(debug.previousDecision?.appliedRules, ["score"]);
   const end = debug.state;
   ok(Object.isFrozen(end.hands.Alice) && Object.isFrozen(debug.previousDecision?.appliedRules));
+  // @ts-expect-error the debugger exposes a deeply frozen position
   throws(() => end.hands.Alice.push(11));
   throws(() => debug.observe("stranger"), /Unknown player/);
   strictEqual(await debug.stepBack(), true);
@@ -153,7 +154,9 @@ await test("forward play is incremental; exact rewinds retain no-ops and the nex
   setups = moves = 0;
   const debug = await dice.debugReplay(record);
   strictEqual(moves, 0, "opening ran the suffix");
+  // @ts-expect-error no status without observations
   throws(() => debug.status(), /does not define/);
+  // @ts-expect-error no player views without observations
   throws(() => debug.observe("Ada"), /does not define/);
   await debug.seek(50);
   const checkpoint = debug.checkpoint;

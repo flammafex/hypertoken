@@ -15,26 +15,23 @@
  */
 
 import type { Engine } from "./Engine.js";
-import type { GameCreateOptions, GameInstance, GameMove } from "./GameDefinition.js";
+import type { BoundMatch, GameCreateOptions, GameInstance, GameObservations } from "./GameDefinition.js";
 import {
   assertReplayCheckpoint, GameReplayDivergenceError, parseGameRecord,
   type GameRecord, type GameRecordHeader, type GameReplayCheckpoint, type RecordedGameDecision, type StoredGameRecord,
 } from "./GameRecord.js";
-import type { GameStatus, PlayerObservation } from "./PlayerObservation.js";
-import { sameGameData, snapshot } from "./gameData.js";
+import { sameGameData, snapshot, type DeepReadonly } from "./gameData.js";
 
 /** Host-only cursor over a detached record. Only the prefix through index has been verified. */
-export interface GameReplayDebugger<State, Moves, View extends object = object> {
+export type GameReplayDebugger<State, Moves, View extends object = never> = {
   /** Number of decisions applied. Zero is the settled setup position. */
   readonly index: number;
   readonly length: number;
-  readonly state: Readonly<State>;
+  readonly state: DeepReadonly<State>;
   readonly checkpoint: GameReplayCheckpoint;
   readonly previousDecision: RecordedGameDecision<Moves> | null;
   /** The recorded input and expected outcome, not yet checked at this position. */
   readonly nextDecision: RecordedGameDecision<Moves> | null;
-  status(): GameStatus;
-  observe(player: string): PlayerObservation<View, Moves>;
   /** Move to a boundary in [0, length]. Return false if already there. */
   seek(index: number): Promise<boolean>;
   /** Return false at the end of the record. */
@@ -42,18 +39,18 @@ export interface GameReplayDebugger<State, Moves, View extends object = object> 
   /** Return false at setup. */
   stepBack(): Promise<boolean>;
   /** Start independent recorded play at the current boundary. */
-  fork(): GameInstance<State, Moves, View>;
+  fork(): GameInstance<State, Moves, View, true>;
   /** Release the internal match. Forks remain playable. */
   close(): Promise<void>;
-}
+} & ([View] extends [never] ? {} : GameObservations<View, Moves>);
 
 /** Full replay, forward steps and prefix reconstruction share the same verifier. */
 export function compileReplay<State, Moves, Options, View extends object>(
   id: string, version: number,
-  create: (options: Options, config: GameCreateOptions) => Promise<GameInstance<State, Moves, View>>,
+  create: (options: Options, config: GameCreateOptions) => Promise<BoundMatch<State, Moves, View>>,
   requireRecording: (engine: Engine) => StoredGameRecord,
 ) {
-  type Match = GameInstance<State, Moves, View>;
+  type Match = BoundMatch<State, Moves, View>;
 
   function progress(match: Match, index: number): StoredGameRecord {
     const stored = requireRecording(match.engine);
@@ -63,7 +60,7 @@ export function compileReplay<State, Moves, Options, View extends object>(
 
   async function advance(match: Match, record: GameRecord<Moves>, index: number) {
     const { player, move, after, appliedRules } = record.decisions[index];
-    const outcome = await match.playChecked(player, move as GameMove<Moves>);
+    const outcome = await match.playChecked(player, move);
     if (outcome.status === "rejected") {
       throw new Error(`Replay decision ${index} rejected (${outcome.code}): ${outcome.message}`);
     }
@@ -72,8 +69,7 @@ export function compileReplay<State, Moves, Options, View extends object>(
     }
     let actual: RecordedGameDecision<Moves>;
     try {
-      const rules = match.engine.ruleEngine;
-      if (rules && !rules.isIdle) await rules.whenIdle();
+      if (!match.engine.isIdle) await match.whenIdle();
       actual = JSON.parse(progress(match, index + 1).decisions[index]);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -101,7 +97,7 @@ export function compileReplay<State, Moves, Options, View extends object>(
     return replayTo(record, record.decisions.length);
   }
 
-  async function debugReplay(input: unknown): Promise<GameReplayDebugger<State, Moves, View>> {
+  async function debugReplay(input: unknown) {
     const record = parseGameRecord<Moves>(input, id, version);
     const { decisions } = record;
     let match: Match | undefined = await replayTo(record, 0);
@@ -171,8 +167,8 @@ export function compileReplay<State, Moves, Options, View extends object>(
       length: decisions.length,
       get state() { return snapshot(current().state); },
       get checkpoint() { return decisions[index - 1]?.after ?? record.initial; },
-      get previousDecision() { return decisions[index - 1] ?? null; },
-      get nextDecision() { return decisions[index] ?? null; },
+      get previousDecision(): RecordedGameDecision<Moves> | null { return decisions[index - 1] ?? null; },
+      get nextDecision(): RecordedGameDecision<Moves> | null { return decisions[index] ?? null; },
       status: () => current().status(),
       observe: (player: string) => current().observe(player),
       seek,

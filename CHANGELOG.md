@@ -11,6 +11,21 @@ available via `git log`.
 ## [Unreleased]
 
 ### Added
+- A one-file Node and browser quick start, game API reference, migration
+  guide and worked examples for testing privacy and recovering a failed
+  simulation. Package checks now compile and run the tutorials, play an MCP
+  seat over stdio and check the browser quick start when `CHROME_BIN` is set.
+- A seeded conformance suite checks gameplay, private player views, continuation
+  and verified replay against a record from 0.8. Package checks compare Node
+  with the browser module and support headless Chrome via `CHROME_BIN`.
+- Game benchmarks compare simulation, recording, replay and debugger timings
+  across revisions while checking that every recorded decision agrees.
+- `hypertoken-monorepo/browser` ships the game API as a standalone ES module
+  with embedded WASM. Browser-aware bundlers select it at the package root.
+- `CompiledGame` names the result of `defineGame()`. TypeScript tracks player
+  projections, recording, payload-free moves, frozen callback data and MCP
+  responses. Check `match.recording` after restoring or resuming a match.
+- Host matches expose `whenIdle()`, `compact()`, and idempotent `close()`.
 - `game.debugReplay()` steps through verified decision boundaries, shows the
   host position and each seat's observation, and forks playable alternatives.
 - `simulateBatch()` runs reproducible ranges of independent matches, reports
@@ -48,19 +63,33 @@ available via `git log`.
 - Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.
 
 ### Changed
+- Defined games reject non-JSON data before it can be silently converted.
+  Setup receives detached inputs even when recording is off.
+- `Engine.apply()` is now a protected dispatch hook. Each `game:play` must
+  own its public dispatch, history entry, event and policy evaluation.
+  A handler's `context.mutate()` expires when that handler settles.
 - Updated the Automerge dependency to 3.5.0. Defined games now commit changes
   to the settled position without rewriting unchanged data such as decks.
 - Reorganized the documentation around building TypeScript card and board games
   for humans, LLMs over MCP, and reinforcement-learning agents. Document state,
   sync, and multiplayer are now covered in an advanced section.
-- The package now ships a TypeScript-built ESM runtime with root and documented
-  deep `.js` exports, declaration files, a restrictive npm files allowlist, and
-  isolated `release:check` package smoke coverage.
-- Token-set loading is available from the public root entrypoint through
-  `loadTokenSetJSON(url, fetchImpl?)`; profiling remains explicit through
-  `EngineOptions.profiler` rather than automatic global injection.
+- **Breaking:** the package root now exports the game API. Replace deep `.js`
+  imports with `/engine`, `/storage`, `/storage/filesystem`, `/storage/indexeddb`,
+  `/network`, `/mcp`, `/rl`, or `/browser`. Engine primitives, token-set loaders
+  and checkpoint attestation moved to `/engine`; sync moved to `/network`.
+- `install(engine)` must finish synchronously. Use a block body to register
+  handlers without returning a value.
 
 ### Fixed
+- The offline package check now works after `npm ci` with a fresh cache.
+  CI verifies the packed consumer, including the CLI and documented actions.
+- The stress test now fails on dispatch errors, lost cards or unbounded
+  checkpoint retention and measures the full 1,000-action workload.
+- The performance runner now waits for asynchronous benchmarks before reporting results.
+- Installing a read-only Rule Engine preserves the recording. A `once`
+  claim still writes replicated state and invalidates the record.
+- Failed forks, snapshot restores and storage resumes release their new Engines.
+- A delayed storage load cannot overwrite decisions made while it was pending.
 - Cuttle's authoritative server sends a projection per recipient, binds seats
   to live connections, rejects client attempts to run administrative commands,
   and uses cryptographic randomness for shuffling.

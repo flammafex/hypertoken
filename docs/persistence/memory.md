@@ -4,7 +4,7 @@
 useful for tests and short-lived workflows:
 
 ```ts
-import { MemoryAdapter } from "./core/storage/MemoryAdapter.js";
+import { MemoryAdapter } from "hypertoken-monorepo/storage";
 
 const storage = new MemoryAdapter();
 engine.useStorage(storage);

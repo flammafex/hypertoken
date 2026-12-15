@@ -1,18 +1,120 @@
 # Quick Start
 
-## Play a game
+Use one file to play a turn, let a bot finish the game, and verify both
+decisions. You'll need Node.js 18 or newer. If you already have the current
+package installed, skip to [Build a game](#build-a-game).
 
-With Node.js 18 or newer and Git, clone the repository and deal a hand of Blackjack:
+## Set up a checkout
 
 ```bash
 git clone https://git.carpocratian.org/sibyl/hypertoken.git
 cd hypertoken
 npm install
 npm run build
-npm run blackjack
 ```
 
-Follow the terminal prompts to play. For other terminal examples, run these from the repository root:
+You can now use `import ... from "hypertoken-monorepo"` in files at the
+repository root. Rebuild after changing the library source.
+
+### Install in a separate project
+
+To use this checkout's API outside the repository, pack it into a new sibling
+directory. Run these commands from the checkout:
+
+```bash
+mkdir ../my-game
+npm pack --pack-destination ../my-game
+cd ../my-game
+npm init -y
+npm pkg set type=module
+npm install ./hypertoken-monorepo-*.tgz
+```
+
+Use this directory for the game files below. For a browser app, see
+[Run the quick start in a browser](browser/index.md#run-the-quick-start-in-a-browser).
+
+## Build a game
+
+Ada and Bo take turns removing one or two stones. Whoever takes the last
+stone wins. Save this as `first-game.mjs`:
+
+```js
+// first-game.mjs
+import { defineGame, createHumanAdapter, simulateMatch } from "hypertoken-monorepo";
+
+const game = defineGame({
+  id: "last-stone",
+  setup: () => ({ left: 3, next: "Ada" }),
+  moves: {
+    take: {
+      apply: ({ state, player }, count) => ({
+        left: state.left - count,
+        next: player === "Ada" ? "Bo" : "Ada",
+      }),
+    },
+  },
+  observations: {
+    players: () => ["Ada", "Bo"],
+    status: ({ left, next }) => left > 0
+      ? { phase: "playing", activePlayers: [next] }
+      : { phase: "finished", winners: [next === "Ada" ? "Bo" : "Ada"] },
+    view: ({ state }) => ({ left: state.left }),
+    legalMoves: ({ view }) => [1, 2].filter(n => n <= view.left)
+      .map(n => ({ type: "take", payload: n })),
+  },
+});
+
+const match = await game.create(undefined, { seed: 42, record: true });
+const ui = createHumanAdapter(match.forPlayer("Ada"), move => `Take ${move.payload}`);
+const menu = ui.observe();
+console.log(menu.choices.map(choice => choice.label).join(" or "));
+const choice = await ui.play(menu.menuId, 1); // Ada chooses the second button.
+if (choice.status !== "accepted") throw new Error("Read a fresh menu");
+
+const result = await simulateMatch(match, {
+  agents: { Bo: () => 0 }, // Choose the first legal move.
+  maxDecisions: 1,
+});
+const record = match.exportRecord();
+await match.close();
+const replayed = await game.replay(JSON.parse(JSON.stringify(record)));
+const status = replayed.status();
+export const outcome = status.phase === "finished"
+  ? `${status.winners[0]} won in ${record.decisions.length} moves.`
+  : `${result.status}: ${status.activePlayers.join(", ")} to play.`;
+console.log(outcome);
+await replayed.close();
+```
+
+Run `node first-game.mjs`. Expect:
+
+```text
+Take 1 or Take 2
+Bo won in 2 moves.
+```
+
+The host owns `match`. Ada's adapter sees only her session. The game
+recomputes the legal menu on submission, so Bo can take only the one
+remaining stone. The bot returns a **menu index**, not the number of stones.
+Replay runs the recorded moves through the rules without calling either player.
+The [browser example](browser/index.md#run-the-quick-start-in-a-browser)
+imports `outcome` to show the result on the page.
+
+Try changing Ada's choice to index `0`. Two stones remain, Bo takes one, and
+the script prints `limit: Ada to play.` To let Ada finish, add `Ada: () => 0`
+to `agents` and raise `maxDecisions` to `2`. Ada now wins in three moves.
+
+## Next steps
+
+- [Write a TypeScript game](examples/custom-game.md) with validation, automatic
+  rules and private hands. Then [test and debug it](testing-games.md).
+- [Look up a method](api/game-api.md) or [migrate an existing game](api/migration.md).
+- For direct Engine operations on [tokens](concepts/tokens.md), [stacks](concepts/stacks.md)
+  and [spaces](concepts/spaces.md), use the [advanced imports](api/index.md#package-imports).
+
+## Play a game
+
+Run these commands from the **repository root** to try the bundled examples:
 
 ```bash
 npm run blackjack
@@ -40,11 +142,4 @@ npm run bridge -- --env hanabi --players 3
 
 The [Python bridge guide](ai/python-bridge.md) shows how to connect to the default loopback address (`ws://127.0.0.1:9999`) and step through legal actions. If your policy runs in TypeScript, use an [environment directly](ai/rl-environments.md); there is no need to start the bridge.
 
-## Build a game
-
-1. Model the pieces with [tokens](concepts/tokens.md), the decks or piles with [stacks](concepts/stacks.md), and the board with [spaces](concepts/spaces.md).
-2. Follow the [custom game recipe](examples/custom-game.md) to define setup, moves, and [rules](concepts/rules.md) with `defineGame()`. Create a match and submit decisions with `await match.play(player, move)`.
-3. Define [player observations](examples/custom-game.md#player-observations). Give a human interface or AI adapter a [player session](examples/custom-game.md#player-sessions) with `match.forPlayer(player)` to read that seat's view and submit its moves.
-4. Use [player adapters](examples/custom-game.md#player-adapters) to connect a labelled UI menu, an MCP client, or a policy with numeric inputs to the same match.
-
-Run `npm run test:quick` for the core and engine checks, or `npm run test:unit` to include exporters. If you want to set up multiplayer, start with [deployment modes](architecture/deployment-modes.md) to choose between peer sync and an authoritative server.
+For multiplayer, see [deployment modes](architecture/deployment-modes.md).

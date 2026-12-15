@@ -1,6 +1,7 @@
 # Testing Guide
 
-This guide explains how to run tests and write new ones for HyperToken.
+This guide covers the HyperToken repository. To test your own game against
+the installed package, start with [Test and debug a game](testing-games.md).
 
 ## Quick Start
 
@@ -19,8 +20,8 @@ npm run test
 | Command | Time | What it tests |
 |---------|------|---------------|
 | `npm run test:quick` | ~10s | Core + Engine basics |
-| `npm run test:unit` | ~30s | All unit tests |
-| `npm run test` | ~2min | Everything |
+| `npm run test:unit` | ~30s | Core, Engine and exporters |
+| `npm run test` | ~2min | Default functional suite, including game conformance |
 
 ### By Category
 
@@ -41,14 +42,37 @@ npm run test:policy        # Policy evaluation
 
 #### Simulation and verified replay
 ```bash
+node test/run-all.js --filter GameIntegrity # Data, atomicity, observer and lifecycle regressions
 node test/run-all.js --filter Simulation  # Single matches, batches and interrupted games
 node test/run-all.js --filter GameReplay  # Record verification, replay debugger and branches
+node test/run-all.js --only conformance   # Fixed v2 replay and 1,000 seeded cases
 npm run release:check                      # Strict types, full suite and isolated package consumer
 ```
 
 The batch tests reproduce a failing case by its absolute index. They compare
 the accepted prefix and completed record across a debugger fork, a persisted
 simulation, and a match played through the human, MCP and RL adapters.
+
+#### Game conformance
+
+`npm run test` runs `test/gameConformance.ts` against the source API.
+The same checks run against the installed Node and browser modules in
+`npm run test:package`. The package check compares every case, the recorded
+window and the recovered game across runtimes.
+
+- `test/fixtures/draw-v2.json` was recorded with `5f437e3` (0.8), game
+  `consolidated-draw` version 1, seed `0`, option `secret: "legacy-deal"`.
+  A, B and C take turns for nine draws, alternating slots 0 and 1. Keep this
+  fixture independent of the code under test. A changed position, cursor,
+  observation fingerprint or rule trace must fail at the altered decision.
+- Batch seed `0xffffffff`, indices 0–999, budget 9: recording off and
+  `record: "unfinished"` must agree on 8,986 accepted decisions, 996 finishes
+  (47 draws), and one failure, rejection, stall and limit at indices 417–420.
+  The suite reruns 413–422 with full records and verifies each replay.
+- Case 417 fails on B's turn after four decisions. Rerunning it alone must
+  reproduce the prefix. A debugger fork, snapshot, save/resume and compaction
+  must preserve that prefix. A fresh simulation and the three player adapters
+  then complete the same five moves without exposing host data to players.
 
 #### Network Tests
 ```bash
@@ -62,10 +86,53 @@ npm run test:network       # All network tests
 npm run test:stress        # CRDT document growth & HistoryManager memory
 ```
 
+The stress run checks 500 draw/place pairs on one document. It fails on a
+dispatch error, a missing or duplicated card, or a broken five-checkpoint
+retention limit. Timing, heap use and base64 sizes are diagnostic only.
+
 #### Integration
 ```bash
 npm run test:integration   # End-to-end tests
+npm run test:package       # Build, pack and install in an isolated directory
 ```
+
+The package check seeds dependency resolution from `package-lock.json` so
+it works offline after `npm ci` with a fresh cache. The temporary ESM
+consumer installs only the tarball and its runtime dependencies, with
+install scripts disabled. It checks the public export list and blocked deep paths, compiles positive
+and negative TypeScript examples with NodeNext and Bundler resolution,
+checks that a consumer can re-export a game and adapter in its own declarations,
+and checks the CLI version and all three subcommands' help. It matches all
+81 installed action names against the [action reference](action-reference/index.md).
+It also bundles a browser consumer without custom aliases
+and exchanges a replay and save with the Node.js entry point.
+
+`test/packageGuides.js` extracts the JavaScript and TypeScript blocks from
+the README, [quick start](quick-start.md), [TypeScript tutorial](examples/custom-game.md),
+[replay](concepts/deterministic-replay.md), [testing](testing-games.md) and
+[MCP](ai/mcp.md) guides. It compiles the TypeScript in strict NodeNext mode
+and runs the programs against the offline installation. A real stdio client
+observes Bo's hand, submits a bid and checks the winner.
+
+When editing these pages, put `// filename.ts` or `// filename.mjs` on the
+first line of each program block. Use `// filename.ts (continued)` to append
+to an existing file. Keep imports in the snippets and add the expected
+outcome for a new program to the guide check.
+
+By default Node executes the standalone `/browser` module with memory storage.
+For a real browser check, set `CHROME_BIN` to the Chrome or Chromium executable:
+
+```bash
+CHROME_BIN=chromium npm run test:package
+# macOS, including the full functional suite:
+CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" npm run release:check
+```
+
+This serves the installed module unchanged on a temporary loopback port and
+launches headless Chrome with a fresh profile. It checks the [browser quick
+start](browser/index.md#run-the-quick-start-in-a-browser) against Node's result
+and runs conformance with IndexedDB. An invalid executable, early exit,
+timeout or mismatch fails the check.
 
 ### Composite Commands
 
@@ -77,14 +144,12 @@ npm run test:core-components   # crypto + random
 
 ## Running Individual Tests
 
-Tests use a custom TypeScript loader for ESM support:
+Use the repository's loader for source tests, including JavaScript tests
+whose `.js` imports resolve to TypeScript:
 
 ```bash
-# Run a specific test file
-node --loader ./test/ts-esm-loader.js test/testCore.js
-
-# Run with Node directly (JavaScript files)
-node test/testCore.js
+node --loader ./test/ts-esm-loader.js test/testEngine.js
+node --loader ./test/ts-esm-loader.js test/testGameDefinition.ts
 ```
 
 ## Writing Tests
@@ -102,9 +167,9 @@ import { Chronicle } from '../core/Chronicle.js';
 let passed = 0;
 let failed = 0;
 
-function test(name, fn) {
+async function test(name, fn) {
   try {
-    fn();
+    await fn();
     passed++;
     console.log(`✓ ${name}`);
   } catch (err) {
@@ -119,24 +184,28 @@ function assert(condition, message) {
 }
 
 // Tests
-test('Stack shuffles cards', () => {
+await test('Shuffle preserves every card', () => {
   const session = new Chronicle();
   const cards = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
   const stack = new Stack(session, cards);
 
   stack.shuffle(42);  // Seeded for reproducibility
 
-  assert(stack.size === 3, 'Should have 3 cards');
+  const ids = stack.tokens.map(card => card.id).sort();
+  assert(ids.join(',') === 'a,b,c', 'Cards changed during shuffle');
 });
 
-test('Engine dispatches actions', async () => {
+await test('Engine dispatches actions', async () => {
   const session = new Chronicle();
   const stack = new Stack(session, [{ id: 'card1' }]);
   const engine = new Engine({ stack });
 
-  const card = await engine.dispatch('stack:draw');
-
-  assert(card.id === 'card1', 'Should draw correct card');
+  try {
+    const [card] = await engine.dispatch('stack:draw');
+    assert(card.id === 'card1', 'Should draw correct card');
+  } finally {
+    await engine.shutdown();
+  }
 });
 
 // Summary
@@ -146,21 +215,15 @@ if (failed > 0) process.exit(1);
 
 ### Testing Async Code
 
-```javascript
-async function runTests() {
-  await test('async operation', async () => {
-    const result = await engine.dispatch('stack:shuffle');
-    assert(result === undefined, 'Shuffle returns undefined');
-  });
-}
-
-runTests().catch(console.error);
-```
+Await both `fn()` in the helper and each `test(...)` before printing the
+summary. Otherwise a rejected promise can arrive after the test reports
+success. Place additional tests before the summary. For post-commit rule
+effects, wait for `await match.whenIdle()` before asserting the result.
 
 ### Testing Events
 
 ```javascript
-test('emits events on draw', () => {
+await test('emits events on draw', () => {
   const session = new Chronicle();
   const stack = new Stack(session, [{ id: 'a' }]);
 
@@ -176,7 +239,7 @@ test('emits events on draw', () => {
 ### Testing CRDT State
 
 ```javascript
-test('CRDT state updates correctly', () => {
+await test('CRDT state updates correctly', () => {
   const session = new Chronicle();
   const stack = new Stack(session, [{ id: 'a' }, { id: 'b' }]);
 
@@ -192,7 +255,7 @@ test('CRDT state updates correctly', () => {
 Use seeds for reproducible random behavior:
 
 ```javascript
-test('shuffle is reproducible with seed', () => {
+await test('shuffle is reproducible with seed', () => {
   const session1 = new Chronicle();
   const session2 = new Chronicle();
   const cards = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
@@ -212,11 +275,16 @@ test('shuffle is reproducible with seed', () => {
 
 ## Benchmarks
 
+Run the [game benchmarks](../test/BENCHMARKS.md#game-api-comparison) separately
+on an idle machine. They verify the workload before reporting timings and
+can compare against a second checkout. The functional suite has no speed budget.
+
 ```bash
+node --loader ./test/ts-esm-loader.js test/benchmarkGames.ts
 npm run benchmark              # Performance benchmarks
 npm run benchmark:memory       # Memory usage
 npm run benchmark:chronicle    # CRDT operations
-npm run benchmark:all          # All benchmarks
+npm run benchmark:all          # The three lower-level suites above
 ```
 
 ## Test File Locations
@@ -232,21 +300,40 @@ test/
 └── ts-esm-loader.js      # TypeScript ESM loader
 ```
 
-## CI/CD Expectations
+## Release candidate verification
 
-The full test suite (`npm run test`) should:
-- Complete in under 3 minutes
-- Exit with code 0 on success
-- Exit with code 1 on failure
-- Print summary of passed/failed tests
+Gitea runs `npm ci` and `npm run release:check` on pushes and pull requests.
+For a candidate, start in a clean checkout with a new npm cache, Chrome or
+Chromium, and the dependencies from `requirements-docs.txt`:
+
+```bash
+export npm_config_cache="$(mktemp -d)"
+npm ci
+CHROME_BIN=chromium npm run release:check
+node test/run-all.js --all --only batch,stress
+python3 -m mkdocs build --strict
+```
+
+Require zero failures and the `Chrome + IndexedDB` conformance result.
+Record the revision, runtime versions and the `Verified` line with the
+tested tarball's SHA-512 digest. The package check removes the temporary
+consumer and tarball on exit. Treat a different digest as a new artifact.
+
+Run the [paired game comparison](../test/BENCHMARKS.md#game-api-comparison)
+separately on an idle machine. For 0.9, use `5f437e3` as the 0.8 reference.
+Resolve any semantic mismatch or confirmed regression before accepting
+the candidate.
 
 ## Debugging Tests
 
 ```bash
 # Run with Node inspector
 node --inspect --loader ./test/ts-esm-loader.js test/testCore.js
+```
 
-# Add debug logging
+In the test itself:
+
+```javascript
 const engine = new Engine({ stack });
 engine.debug = true;  // Enables verbose logging
 ```
@@ -254,13 +341,12 @@ engine.debug = true;  // Enables verbose logging
 ## Common Issues
 
 ### "Cannot find module"
-Ensure you've built the project:
-```bash
-npm run build
-```
+For package-name imports in a checkout, run `npm run build`. For source
+tests, use the loader as shown [above](#running-individual-tests). Check the
+[allowed package paths](api/index.md#package-imports) if a deep import fails.
 
 ### TypeScript Errors
-Use the ESM loader:
+The loader runs the tests. Check types separately:
 ```bash
-node --loader ./test/ts-esm-loader.js test/myTest.ts
+npx tsc --noEmit
 ```

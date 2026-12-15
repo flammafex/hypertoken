@@ -7,8 +7,8 @@ action log is not part of a persisted game document.
 ## Quick start
 
 ```typescript
-import { Engine } from './engine/Engine.js';
-import { FilesystemAdapter } from './core/storage/FilesystemAdapter.js';
+import { Engine } from 'hypertoken-monorepo/engine';
+import { FilesystemAdapter } from 'hypertoken-monorepo/storage/filesystem';
 
 const engine = new Engine();
 
@@ -38,7 +38,7 @@ console.log(engine2.session.state.game); // { players: [], turn: 0 }
 Saves game state as JSON files in a directory.
 
 ```typescript
-import { FilesystemAdapter } from './core/storage/FilesystemAdapter.js';
+import { FilesystemAdapter } from 'hypertoken-monorepo/storage/filesystem';
 
 const adapter = new FilesystemAdapter({
   dir: './saves',        // Directory for save files (default: './saves')
@@ -51,7 +51,7 @@ Saves game state in the browser's IndexedDB. Survives page refresh,
 works offline.
 
 ```typescript
-import { IndexedDBAdapter } from './core/storage/IndexedDBAdapter.js';
+import { IndexedDBAdapter } from 'hypertoken-monorepo/storage/indexeddb';
 
 const adapter = new IndexedDBAdapter({
   dbName: 'hypertoken',  // Database name (default: 'hypertoken')
@@ -63,7 +63,7 @@ const adapter = new IndexedDBAdapter({
 In-memory storage for tests. Cleared when the process exits.
 
 ```typescript
-import { MemoryAdapter } from './core/storage/MemoryAdapter.js';
+import { MemoryAdapter } from 'hypertoken-monorepo/storage';
 
 const adapter = new MemoryAdapter();
 ```
@@ -156,7 +156,7 @@ await engine.saveGame('my-game');
 await engine.loadGame('my-game');
 
 // New (first-class API)
-import { FilesystemAdapter } from './core/storage/FilesystemAdapter.js';
+import { FilesystemAdapter } from 'hypertoken-monorepo/storage/filesystem';
 engine.useStorage(new FilesystemAdapter({ dir: './saves' }));
 await engine.persist('my-game');
 await engine.resume('my-game');

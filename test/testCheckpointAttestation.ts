@@ -19,14 +19,14 @@ import {
   CheckpointAttesterNotConfiguredError,
   Engine,
   InvalidCheckpointAttestationRequestError,
-} from "../core/index.js";
+} from "../engine/index.js";
 import type {
   CheckpointAttestationErrorCode,
   CheckpointAttestationRequest,
   CheckpointAttestationResult,
   CheckpointAttester,
   CheckpointKind,
-} from "../core/index.js";
+} from "../engine/index.js";
 
 let passed = 0;
 let failed = 0;

@@ -6,7 +6,7 @@ implementation, which is useful for reproducible tests and replays.
 
 | Type | Payload | Result / effect |
 |---|---|---|
-| `stack:draw` | `{ count? }` | One token for count 1, otherwise an array; draws up to available |
+| `stack:draw` | `{ count? }` | Array of up to `count` tokens, top first. Defaults to one; an empty deck returns `[]`. |
 | `stack:peek` | `{ count? }` | Materialized top tokens, newest first |
 | `stack:shuffle` | `{ seed? }` | Reorders stack ranks |
 | `stack:burn` | `{ count? }` | Moves top tokens to discards and returns them |

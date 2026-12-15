@@ -114,11 +114,7 @@ export function extname() { return ''; }
 // WebSocket shim — browser has native WebSocket
 // ============================================================================
 
-export class WebSocket extends globalThis.WebSocket {
-  constructor(url, protocols) {
-    super(url, protocols);
-  }
-}
+export const WebSocket = globalThis.WebSocket;
 
 export default {
   webcrypto,

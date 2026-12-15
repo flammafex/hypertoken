@@ -35,6 +35,10 @@ adapter. `resume(name)` returns `true` when a record is found and loaded and
 `false` when it is absent. `listSaves()` returns `SaveMetadata[]`, sorted by
 timestamp descending; `deleteSave(name)` deletes a record.
 
+Resume requires a disconnected, idle Engine. If the document changes or an
+action completes while storage is loading, `resume()` rejects the stale load
+and keeps the newer timeline. Even an accepted no-op advances action history.
+
 Auto-save can be enabled with `engine.enableAutoSave(intervalMs, name)` and
 stopped with `disableAutoSave()`. Auto-save failures are reported through the
 Engine's debug path; choose an interval and backup policy that tolerate a

@@ -33,13 +33,13 @@ assert verify_onnx(path)
 
 ## Use a policy in TypeScript
 
-`ai/interface/ONNXAgent.ts` loads ONNX Runtime only on `load()`. Install `onnxruntime-node` for Node.js or `onnxruntime-web` for a browser bundle, or expose the browser build as `window.ort`. Neither runtime is required to use other HyperToken interfaces. Browser models and metadata must be accessible over HTTP(S); serve model assets and configure CORS if they are on a different origin.
+Import `ONNXAgent` from `hypertoken-monorepo/rl`. It loads ONNX Runtime only on `load()`. Install `onnxruntime-node` for Node.js or `onnxruntime-web` for a browser bundle, or expose the browser build as `window.ort`. Neither runtime is required to use other HyperToken interfaces. Browser models and metadata must be accessible over HTTP(S); serve model assets and configure CORS if they are on a different origin.
 
-The following assumes the script is at the repository root, the model above has been exported, and `onnxruntime-node` is installed:
+The following uses the Blackjack example from a checkout after `npm run build`. It assumes the script is at the repository root, the model above has been exported, and `onnxruntime-node` is installed:
 
 ```typescript
-import { ONNXAgent } from "./ai/interface/ONNXAgent.js";
-import { BlackjackAEC } from "./examples/blackjack/BlackjackAEC.js";
+import { ONNXAgent } from "hypertoken-monorepo/rl";
+import { BlackjackAEC } from "./dist/examples/blackjack/BlackjackAEC.js";
 
 const policy = new ONNXAgent();
 await policy.load("models/blackjack_policy.onnx");

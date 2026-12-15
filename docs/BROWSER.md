@@ -1,7 +1,9 @@
 # Browser Deployment Guide
 
-HyperToken's Engine was designed for Node.js, but can be bundled for the browser
-using the shared build infrastructure in `core/browser/`.
+For an installed game, import the [standalone ES module](browser/index.md)
+from `hypertoken-monorepo/browser`. It includes the game API and embedded
+WASM. Use the shared build infrastructure in `core/browser/` to bundle
+custom entry points from a checkout.
 
 ## Quick start
 

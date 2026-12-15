@@ -16,8 +16,8 @@
 
 import { deepStrictEqual, notStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { stats } from "@automerge/automerge";
-import { defineGame, mulberry32 } from "../core/index.js";
-import type { Engine, GameDefinition, GameInstance, GameRandom, GameSnapshot } from "../core/index.js";
+import { defineGame, type GameDefinition, type GameInstance, type GameRandom, type GameSnapshot } from "../core/index.js";
+import { mulberry32, type Engine } from "../engine/index.js";
 import { MemoryAdapter } from "../core/storage/MemoryAdapter.js";
 
 const UINT32 = 2 ** 32;

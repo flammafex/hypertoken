@@ -281,7 +281,7 @@ const engine = new Engine({ stack: deck });
 
 // Dispatch actions (async)
 await engine.dispatch('stack:shuffle');
-const card = await engine.dispatch('stack:draw');
+const [card] = await engine.dispatch('stack:draw');
 const hand = await engine.dispatch('stack:draw', { count: 5 });
 
 // Connect to multiplayer server

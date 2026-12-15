@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 /**
  * HyperToken CLI Help
- * Lists all available npm commands with descriptions
+ * Lists common checkout commands by category
  */
 
 const COMMANDS = {
   'Getting Started': {
-    'build': 'Compile TypeScript and prepare examples',
+    'build': 'Build the Node and browser modules and prepare examples',
     'clean': 'Remove build artifacts and reset',
   },
 
@@ -32,17 +32,19 @@ const COMMANDS = {
   },
 
   'Testing': {
-    'test': 'Run full test suite (slow, ~2 min)',
-    'test:quick': 'Run core tests only (fast, ~10 sec)',
-    'test:unit': 'Run unit tests (core, engine, token, batch)',
+    'test': 'Run the functional suite, including game conformance',
+    'test:quick': 'Check core and Engine basics',
+    'test:unit': 'Check core, Engine and exporters',
     'test:network': 'Run network/sync tests',
+    'test:package': 'Install the tarball and run the guides and conformance checks',
+    'release:check': 'Check types, functional tests and the installed package',
   },
 
   'Benchmarks': {
     'benchmark': 'Run performance benchmarks',
     'benchmark:memory': 'Run memory usage benchmarks',
     'benchmark:chronicle': 'Benchmark CRDT operations',
-    'benchmark:all': 'Run all benchmarks',
+    'benchmark:all': 'Run the performance, memory and Chronicle benchmarks',
   },
 };
 
@@ -58,8 +60,8 @@ const COLORS = {
 
 function printHelp(filter) {
   console.log(`
-${COLORS.bright}${COLORS.cyan}⚡ HyperToken CLI${COLORS.reset}
-${COLORS.dim}Distributed Simulation Engine${COLORS.reset}
+${COLORS.bright}${COLORS.cyan}⚡ HyperToken checkout commands${COLORS.reset}
+${COLORS.dim}Build a game: docs/quick-start.md   API: docs/api/game-api.md${COLORS.reset}
 
 ${COLORS.yellow}Usage:${COLORS.reset} npm run <command>
 `);

@@ -1,16 +1,17 @@
 # Action reference
 
-`Engine.dispatch(type, payload)` is the public command path. It constructs an
+For player decisions, declare [moves](../examples/custom-game.md#how-a-move-resolves)
+and submit them with `match.play()` or `match.playChecked()`. The match's
+local `game:play` handler is separate from the built-in registry.
+
+For Engine actions, `await engine.dispatch(type, payload)` constructs an
 immutable `Action`, invokes the TypeScript `ActionRegistry`, records successful
 dispatches in history, and emits engine events. Caller code should not call
 `session.change()` directly.
 
-The current repository baseline describes `engine/actions.ts` as containing **81
-built-in registry actions**. The registry is organized around seven conceptual
-categories: `stack:`, `space:`, `agent:`, `token:`, `batch:`, `source:`, and
-`game:`. The source also has auxiliary prefixes that are real registry entries,
-but are not additional conceptual categories: `rule:*`, `tokens:*`, and
-`debug:*`.
+The **81 built-in actions** use nine prefixes: `stack:`, `space:`, `agent:`,
+`token:`, `tokens:`, `source:`, `game:`, `rule:` and `debug:`. Use `tokens:`
+for batch operations.
 
 ## Built-in types
 
@@ -71,10 +72,7 @@ See [Game Actions](game-actions.md).
 
 ### Auxiliary registry entries
 
-- `rule:markFired` and `rule:initRules` persist rule-engine fired state in the
-  CRDT. They are registry actions, not one of the seven conceptual categories.
-- The eight `tokens:*` entries above are the actual batch implementation. They
-  are not a second, undocumented batch API.
+- `rule:markFired` and `rule:initRules` persist rule-engine fired state in the CRDT.
 - `debug:log` returns its payload and logs it only when `engine.debug` is true.
 
 ## Dispatch examples
@@ -86,7 +84,7 @@ actions commonly return `undefined` or a facade/result object.
 ```js
 await engine.dispatch("game:start");
 await engine.dispatch("stack:shuffle", { seed: 42 });
-const card = await engine.dispatch("stack:draw");
+const [card] = await engine.dispatch("stack:draw");
 await engine.dispatch("game:setState", {
   key: "myGame",
   patches: [{ path: ["turn"], value: 1 }],
@@ -108,7 +106,7 @@ command replay guarantee.
 
 ## Registry utilities and custom actions
 
-`engine/actions.ts` exports `listActions()`, `listActionsByCategory()`,
-`hasAction()`, `getAction()`, `registerAction()`, and `unregisterAction()`.
-Custom registration changes the process-wide registry; it does not create a new
-built-in category. A custom type still goes through `engine.dispatch()`.
+Import `listActions()`, `listActionsByCategory()`, `hasAction()`,
+`registerAction()` and `unregisterAction()` from `hypertoken-monorepo/engine`.
+Registration changes the process-wide registry. Use [local actions](custom-actions.md)
+to scope a handler to one Engine and its forks.

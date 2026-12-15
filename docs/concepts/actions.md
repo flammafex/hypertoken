@@ -1,12 +1,20 @@
 # Actions
 
+For a [defined game](../examples/custom-game.md#how-a-move-resolves), submit
+a move such as `{ type: "take", payload: { count: 2 } }` through the player
+session or `match.playChecked(player, move)`. The match dispatches its own
+`game:play` action. The move name belongs to the game, so `take` doesn't
+need a global handler.
+
+## Engine actions
+
 Actions are immutable commands named with `category:verb`, for example `stack:draw`, `space:place`, `agent:create`, and `game:setState`. `engine.dispatch()` constructs the action, runs the TypeScript `ActionRegistry` handler, records the successful action, emits lifecycle events, and evaluates registered policies.
 
 Dispatch is asynchronous:
 
 ```javascript
 await engine.dispatch("stack:shuffle", { seed: 12345 });
-const card = await engine.dispatch("stack:draw", { count: 1 });
+const [card] = await engine.dispatch("stack:draw", { count: 1 });
 await engine.dispatch("game:setState", {
   key: "game",
   patches: [{ path: ["turn"], value: 1 }],

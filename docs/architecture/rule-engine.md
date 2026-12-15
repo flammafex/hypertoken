@@ -4,6 +4,6 @@
 
 These observers run after commit. Use `await ruleEngine.whenIdle()` to wait for queued evaluations. For consequences that must succeed together with a move, use the [game definition's `rules`](../examples/custom-game.md#how-a-move-resolves) instead. `match.play()` and `match.playChecked()` wait for those rules before publishing the position.
 
-Rules that fire once store their fired state in the replicated document (`doc.rules.fired`) through the `rule:markFired` action. This makes the one-time decision visible to peers and durable across persistence. The rule engine is a strategy layer; it does not replace action validation or provide an authority boundary.
+Constructing a Rule Engine only subscribes to actions. Read-only observers preserve a [match recording](../concepts/deterministic-replay.md#boundaries). The first successful `rule:markFired` claim initializes `doc.rules.fired` if needed. A `once` rule therefore writes to the document even if its sequence only reads. This makes the claim visible to peers and durable across persistence.
 
 Rules and policies should be written so their decisions are deterministic from replicated state where possible. If a rule dispatches follow-up actions, those actions return through the same asynchronous Engine dispatch path.

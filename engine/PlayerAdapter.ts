@@ -17,7 +17,7 @@
 import type { GameMove } from "./GameDefinition.js";
 import type { GameStatus, PlayerObservation } from "./PlayerObservation.js";
 import type { PlayerMoveOutcome, PlayerSession } from "./PlayerSession.js";
-import { sameGameData, synchronous } from "./gameData.js";
+import { sameGameData, synchronous, type DeepReadonly } from "./gameData.js";
 
 export interface PlayerFrame {
   readonly player: string;
@@ -32,7 +32,7 @@ export interface PlayerAdapter<Frame extends PlayerFrame> {
 }
 
 export interface PlayerMenu<View, Moves> extends PlayerFrame {
-  readonly view: Readonly<View>;
+  readonly view: DeepReadonly<View>;
   readonly status: GameStatus;
   readonly choices: readonly {
     readonly index: number;

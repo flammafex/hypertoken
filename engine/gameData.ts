@@ -14,31 +14,102 @@
  * limitations under the License.
  */
 
+import type { MoveRejectionCode } from "./GameDefinition.js";
+
+/** A recursively frozen JSON value, preserving the shape of arrays and tuples. */
+export type DeepReadonly<T> = T extends object ? { readonly [Key in keyof T]: DeepReadonly<T[Key]> } : T;
+
+/** Inference must not turn an async setup or view into a game with a Promise for state. */
+export type Synchronous<T> = T & (T extends PromiseLike<unknown> ? never : unknown);
+
+export class MoveRejection extends Error {
+  constructor(readonly code: MoveRejectionCode, message: string) {
+    super(message);
+  }
+}
+
 export function isPlainObject(value: unknown): boolean {
   if (value === null || typeof value !== "object") return false;
   const prototype = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
 
-// Freeze a detached copy, never the caller's data or the document itself.
-export function snapshot<T>(value: T, orderedKeys = false): T {
-  const json = JSON.stringify(value, (_key, part) => {
-    if (typeof part === "number" && !Number.isFinite(part)) {
-      throw new TypeError("Game data requires finite numbers.");
+/** Read a field without invoking application getters or serialization hooks. */
+export function dataProperty(object: object, key: PropertyKey, label: string): unknown {
+  const descriptor = Object.getOwnPropertyDescriptor(object, key);
+  if (!descriptor?.enumerable || !Object.hasOwn(descriptor, "value")) {
+    throw new TypeError(`${label} must contain only JSON data properties.`);
+  }
+  return descriptor.value;
+}
+
+type SnapshotOptions = {
+  label?: string;
+  orderedKeys?: boolean;
+  mutable?: boolean;
+  /** Positions must survive document encoding. Only Chronicle reads have private symbol metadata. */
+  source?: "input" | "position" | "document";
+};
+
+// Reject values that the document would silently turn into other types or text.
+// In Unicode mode this matches unpaired surrogates, not valid surrogate pairs.
+const unpairedSurrogate = /[\uD800-\uDFFF]/u;
+
+/** Validate while copying. JSON.stringify would call toJSON and erase invalid fields first. */
+export function snapshot<T>(value: T, options: SnapshotOptions & { mutable: true }): T;
+export function snapshot<T>(value: T | DeepReadonly<T>, options?: SnapshotOptions): DeepReadonly<T>;
+export function snapshot<T>(value: T, {
+  label = "Game data", orderedKeys = false, mutable = false, source = "input",
+}: SnapshotOptions = {}): unknown {
+  const parents = new Set<object>();
+
+  function copy(part: unknown): unknown {
+    if (part === null || typeof part === "boolean") return part;
+    if (typeof part === "string") {
+      if (source !== "input" && unpairedSurrogate.test(part)) {
+        throw new TypeError(`${label} requires well-formed Unicode strings.`);
+      }
+      return part;
     }
-    if (typeof part === "function" || typeof part === "symbol" ||
-        (part !== null && typeof part === "object" && !Array.isArray(part) && !isPlainObject(part))) {
-      throw new TypeError("Game data must be plain JSON.");
+    if (typeof part === "number") {
+      if (!Number.isFinite(part)) throw new TypeError(`${label}: JSON requires finite numbers.`);
+      // The pinned document codec returns a bigint starting at MAX_SAFE_INTEGER.
+      if (source !== "input" && (part < Number.MIN_SAFE_INTEGER || part >= Number.MAX_SAFE_INTEGER)) {
+        throw new TypeError(`${label} contains an integer outside the document number range.`);
+      }
+      return part === 0 ? 0 : part;
     }
-    return part;
-  });
-  return JSON.parse(json, (_key, part) => {
-    if (part === null || typeof part !== "object") return part;
-    if (orderedKeys && !Array.isArray(part)) {
-      return Object.freeze(Object.fromEntries(Object.keys(part).sort().map(key => [key, part[key]])));
+    if (typeof part !== "object" || parents.has(part)) {
+      throw new TypeError(`${label} must contain only acyclic JSON data.`);
     }
-    return Object.freeze(part);
-  });
+    parents.add(part);
+    const keys = source === "document" ? Object.getOwnPropertyNames(part) : Reflect.ownKeys(part);
+    let result: object;
+    if (Array.isArray(part)) {
+      if (Object.getPrototypeOf(part) !== Array.prototype || keys.length !== part.length + 1) {
+        throw new TypeError(`${label} must contain only dense arrays without extra properties.`);
+      }
+      const items: unknown[] = [];
+      for (let i = 0; i < part.length; i++) items.push(copy(dataProperty(part, i, label)));
+      result = items;
+    } else {
+      if (!isPlainObject(part)) throw new TypeError(`${label} must contain only plain JSON objects.`);
+      const fields: [string, unknown][] = [];
+      for (const key of keys) {
+        if (typeof key !== "string") throw new TypeError(`${label} must contain only string keys.`);
+        if (source !== "input" && (key === "__proto__" || unpairedSurrogate.test(key))) {
+          throw new TypeError(`${label} contains an unsupported document key.`);
+        }
+        fields.push([key, copy(dataProperty(part, key, label))]);
+      }
+      if (orderedKeys) fields.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+      result = Object.fromEntries(fields);
+    }
+    parents.delete(part);
+    return mutable ? result : Object.freeze(result);
+  }
+
+  return copy(value);
 }
 
 /** Compare JSON snapshots by value. Object key order is insignificant; array order matters. */
@@ -52,8 +123,16 @@ export function sameGameData(left: unknown, right: unknown): boolean {
     sameGameData((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]));
 }
 
+/** Checking a callback result for a promise must not execute a data getter. */
+export function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
+  if (!value || (typeof value !== "object" && typeof value !== "function")) return false;
+  const then = Object.getOwnPropertyDescriptor(value, "then");
+  if (then && !Object.hasOwn(then, "value")) throw new TypeError("Expected a data property for then.");
+  return typeof (value as PromiseLike<T>).then === "function";
+}
+
 export function synchronous<T>(value: T, name: string): T {
-  if (value && typeof (value as { then?: unknown }).then === "function") {
+  if (isPromiseLike(value)) {
     // Observe a possible rejection before discarding the invalid result.
     void Promise.resolve(value).catch(() => {});
     throw new TypeError(`${name} must be synchronous.`);

@@ -15,7 +15,8 @@ move or when another seat acts.
   menu order. Supply `actionId(move, observation)` for a stable mapping to
   policy outputs. IDs must be distinct integers from `0` to `actionCount - 1`.
   A waiting seat has no valid actions and `terminated` is false.
-- The frame includes the `StepResult` fields. `terminated` means the game
+- The frame is deeply read-only, including the numeric `observation` and
+  `actionMask` arrays. It includes the `StepResult` fields. `terminated` means the game
   finished; `truncated` is false and `info` is empty. The default reward is
   `+1` for a winner, `-1` for a loser, and `0` for a draw or ongoing game.
   Override it with `reward(observation)`. This is a signal for the current
@@ -26,7 +27,7 @@ create a new match and bind a new adapter to its player session.
 
 ## Environment interfaces
 
-HyperToken provides three TypeScript interfaces under `ai/interface`:
+Import the three environment classes and their types from `hypertoken-monorepo/rl`:
 
 | Interface | How play advances |
 |---|---|
@@ -47,9 +48,12 @@ HyperToken provides three TypeScript interfaces under `ai/interface`:
 
 Call `await env.reset(seed)` before play. For a controlled run, keep policy randomness separate from game randomness and record the environment configuration, reset seed, and sequence of actions. For a turn-based policy, inspect `actionMask(agent)` on every turn; Cuttle's target action IDs, for example, depend on the current legal choices. AEC `last()` consumes only that agent's accrued reward, and `last(agent)` allows terminal reads after `agents` becomes empty.
 
+The example environments live in the checkout. After `npm run build`, run
+this example from the repository root:
+
 ```typescript
-import { mulberry32 } from "./core/random.js";
-import { HanabiAEC } from "./examples/hanabi/HanabiAEC.js";
+import { mulberry32 } from "hypertoken-monorepo/engine";
+import { HanabiAEC } from "./dist/examples/hanabi/HanabiAEC.js";
 
 const env = new HanabiAEC({ numPlayers: 3 });
 const rng = mulberry32(123);

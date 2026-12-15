@@ -16,8 +16,9 @@
 
 import { deepStrictEqual, match, notStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { stats } from "@automerge/automerge";
-import { defineGame, Engine, GameReplayDivergenceError } from "../core/index.js";
-import type { GameInstance, GameMove, GameRandom, MoveOutcome } from "../core/index.js";
+import { defineGame, GameReplayDivergenceError } from "../core/index.js";
+import { Engine } from "../engine/index.js";
+import type { DeepReadonly, GameInstance, GameMove, GameRandom, GameReplayCheckpoint, MoveOutcome } from "../core/index.js";
 import { MemoryAdapter } from "../core/storage/MemoryAdapter.js";
 
 let passed = 0;
@@ -58,9 +59,9 @@ function hiddenCards(hooks: {
   setupPosition?: (state: Position) => Position;
   install?: (engine: Engine) => void;
   beforeScore?: () => void | Promise<void>;
-  afterScore?: (state: Position, random: GameRandom) => Position;
+  afterScore?: (state: DeepReadonly<Position>, random: GameRandom) => DeepReadonly<Position>;
   ruleName?: string;
-  legalMoves?: (view: Readonly<View>) => GameMove<Moves>[];
+  legalMoves?: (view: DeepReadonly<View>) => GameMove<Moves>[];
 } = {}) {
   return defineGame<Position, Moves, Options | void, View>({
     id: "hidden-cards",
@@ -92,7 +93,7 @@ function hiddenCards(hooks: {
         await hooks.beforeScore?.();
         const { turn } = state;
         const award = state.hands[turn].at(-1)! + random.int(10);
-        const next: Position = {
+        const next: DeepReadonly<Position> = {
           ...state, scores: { ...state.scores, [turn]: state.scores[turn] + award },
           turn: turn === "Alice" ? "Bob" : "Alice", pendingScore: false,
         };
@@ -138,7 +139,7 @@ function assertDeepFrozen(value: unknown) {
   }
 }
 
-function assertCheckpoint(checkpoint: ReturnType<Match["exportRecord"]>["initial"]) {
+function assertCheckpoint(checkpoint: GameReplayCheckpoint) {
   ok(typeof checkpoint.position === "string" && checkpoint.position.length > 0);
   ok(Number.isInteger(checkpoint.cursor) && checkpoint.cursor >= 0 && checkpoint.cursor < 2 ** 32);
   ok(typeof checkpoint.observations === "string" && checkpoint.observations.length > 0);
@@ -424,9 +425,9 @@ await test("replay reports the first setup or accepted-step divergence without a
 
 await test("position fingerprints ignore object field order, not array order", async () => {
   // The previous test reverses deck/menu arrays. Reorder only object fields here.
-  const reorder = ({ turn, deck, hands, scores, pendingScore }: Position): Position => ({
+  const reorder = ({ turn, deck, hands, scores, pendingScore }: DeepReadonly<Position>): Position => ({
     pendingScore, scores: { Bob: scores.Bob, Alice: scores.Alice },
-    hands: { Bob: hands.Bob, Alice: hands.Alice }, deck, turn,
+    hands: { Bob: [...hands.Bob], Alice: [...hands.Alice] }, deck: [...deck], turn,
   });
   const live = await hiddenCards().create(options(), { seed: 0, record: true });
   await live.play("Alice", draw());
@@ -512,13 +513,17 @@ await test("recording is opt-in and recorded forks, restores, resumes and compac
   const game = hiddenCards();
   const storage = new MemoryAdapter();
   const plain = await game.create(options(), { seed: 0 });
+  // @ts-expect-error the host did not enable recording
   throws(() => plain.exportRecord());
   await plain.persist(storage, "plain");
   const plainResume = await game.resume(storage, "plain");
   ok(plainResume);
   for (const continuation of [plain.fork(), game.restore(jsonCopy(plain.snapshot())), plainResume]) {
+    ok(!continuation.recording);
+    // @ts-expect-error the save carried no journal
     throws(() => continuation.exportRecord());
     await continuation.play("Alice", draw());
+    // @ts-expect-error playing a move does not enable recording
     throws(() => continuation.exportRecord(), "a later decision started a missing journal");
   }
 
@@ -545,6 +550,7 @@ await test("recording is opt-in and recorded forks, restores, resumes and compac
     ["forked", live.fork()], ["restored", game.restore(saved)], ["resumed", resumed], ["compacted", compacted],
   ] as const;
   for (const [i, [label, continuation]] of continuations.entries()) {
+    ok(continuation.recording);
     samePosition(continuation, live, label);
     deepStrictEqual(continuation.exportRecord(), savedRecord, `${label}: copied prefix`);
     const suffix = i % 2 === 0 ? [draw()] : [wait, draw()];

@@ -36,6 +36,7 @@ import { Space } from '../core/Space.js';
 import { Source } from '../core/Source.js';
 import { Token } from '../core/Token.js';
 import { Chronicle } from '../core/Chronicle.js';
+import { mulberry32 } from '../core/random.js';
 
 // ============================================================
 // Benchmark Infrastructure
@@ -160,11 +161,13 @@ class BenchmarkRunner {
 // Helper Functions
 // ============================================================
 
+const random = mulberry32(42);
+
 function createTestToken(id: string): Token {
   return new Token({
     id,
     label: `Token ${id}`,
-    meta: { value: Math.floor(Math.random() * 100) }
+    meta: { value: Math.floor(random() * 100) }
   });
 }
 
@@ -180,17 +183,17 @@ function createTestTokens(count: number): Token[] {
 // Engine Benchmarks
 // ============================================================
 
-function benchmarkEngine(runner: BenchmarkRunner): void {
+async function benchmarkEngine(runner: BenchmarkRunner): Promise<void> {
   console.log('⚙️  Running Engine Benchmarks...\n');
 
   // Simple action dispatch
-  runner.benchmarkAsync('Engine: Simple action dispatch (debug:log)', async () => {
+  await runner.benchmarkAsync('Engine: Simple action dispatch (debug:log)', async () => {
     const engine = new Engine();
     await engine.dispatch('debug:log', { msg: 'test' });
   }, 10000);
 
   // Stack creation and dispatch - setup once, benchmark the action
-  runner.benchmarkAsync('Engine: Create with Stack and draw action', async () => {
+  await runner.benchmarkAsync('Engine: Create with Stack and draw action', async () => {
     const chronicle = new Chronicle();
     const tokens = createTestTokens(52);
     const stack = new Stack(chronicle, tokens);
@@ -199,7 +202,7 @@ function benchmarkEngine(runner: BenchmarkRunner): void {
   }, 100); // Reduced from 1000 to avoid CRDT overload
 
   // Multiple action dispatch
-  runner.benchmarkAsync('Engine: Dispatch 10 sequential actions', async () => {
+  await runner.benchmarkAsync('Engine: Dispatch 10 sequential actions', async () => {
     const chronicle = new Chronicle();
     const tokens = createTestTokens(52);
     const stack = new Stack(chronicle, tokens);
@@ -211,7 +214,7 @@ function benchmarkEngine(runner: BenchmarkRunner): void {
   }, 50); // Reduced from 500 to avoid CRDT overload
 
   // Policy evaluation overhead
-  runner.benchmarkAsync('Engine: Action dispatch with 5 policies', async () => {
+  await runner.benchmarkAsync('Engine: Action dispatch with 5 policies', async () => {
     const engine = new Engine();
 
     for (let i = 0; i < 5; i++) {
@@ -281,7 +284,7 @@ function benchmarkStack(runner: BenchmarkRunner): void {
     const chronicle = new Chronicle();
     const tokens = createTestTokens(52);
     const stack = new Stack(chronicle, tokens);
-    stack.shuffle();
+    stack.shuffle(42);
   }, 100); // Reduced to avoid CRDT overload
 
   // Stack draw
@@ -311,7 +314,7 @@ function benchmarkStack(runner: BenchmarkRunner): void {
     const chronicle = new Chronicle();
     const tokens = createTestTokens(1000);
     const stack = new Stack(chronicle, tokens);
-    stack.shuffle();
+    stack.shuffle(42);
   }, 50); // Reduced to avoid CRDT overload
 }
 
@@ -451,7 +454,7 @@ function benchmarkCRDT(runner: BenchmarkRunner): void {
 // Large-Scale State Benchmarks
 // ============================================================
 
-function benchmarkLargeScale(runner: BenchmarkRunner): void {
+async function benchmarkLargeScale(runner: BenchmarkRunner): Promise<void> {
   console.log('🏗️  Running Large-Scale State Benchmarks...\n');
 
   // Large engine state
@@ -475,7 +478,7 @@ function benchmarkLargeScale(runner: BenchmarkRunner): void {
   }, 5); // Reduced to avoid CRDT overload
 
   // Complex engine state snapshot
-  runner.benchmarkAsync('Large: Snapshot engine with complex state', async () => {
+  await runner.benchmarkAsync('Large: Snapshot engine with complex state', async () => {
     const chronicle = new Chronicle();
     const tokens = createTestTokens(100);
     const stack = new Stack(chronicle, tokens);
@@ -503,30 +506,30 @@ function benchmarkLargeScale(runner: BenchmarkRunner): void {
 // Composite Benchmarks (Real-World Scenarios)
 // ============================================================
 
-function benchmarkRealWorld(runner: BenchmarkRunner): void {
+async function benchmarkRealWorld(runner: BenchmarkRunner): Promise<void> {
   console.log('🎮 Running Real-World Scenario Benchmarks...\n');
 
   // Blackjack hand deal
-  runner.benchmarkAsync('Scenario: Deal blackjack hand (2 cards, 2 players)', async () => {
+  await runner.benchmarkAsync('Scenario: Deal blackjack hand (2 cards, 2 players)', async () => {
     const chronicle = new Chronicle();
     const tokens = createTestTokens(52);
     const stack = new Stack(chronicle, tokens);
     const engine = new Engine({ stack });
 
-    stack.shuffle();
+    stack.shuffle(42);
     await engine.dispatch('stack:draw', { count: 2 });
     await engine.dispatch('stack:draw', { count: 2 });
   }, 50); // Reduced to avoid CRDT overload
 
   // Card game round
-  runner.benchmarkAsync('Scenario: Complete card game round (4 players, 5 cards each)', async () => {
+  await runner.benchmarkAsync('Scenario: Complete card game round (4 players, 5 cards each)', async () => {
     const chronicle = new Chronicle();
     const tokens = createTestTokens(52);
     const stack = new Stack(chronicle, tokens);
     const space = new Space(chronicle, 'game');
     const engine = new Engine({ stack, space });
 
-    stack.shuffle();
+    stack.shuffle(42);
 
     for (let player = 0; player < 4; player++) {
       const cards = await engine.dispatch('stack:draw', { count: 5 });
@@ -549,7 +552,7 @@ function benchmarkRealWorld(runner: BenchmarkRunner): void {
   }, 500);
 
   // State persistence
-  runner.benchmarkAsync('Scenario: Save and restore complete game state', async () => {
+  await runner.benchmarkAsync('Scenario: Save and restore complete game state', async () => {
     const chronicle = new Chronicle();
     const tokens = createTestTokens(52);
     const stack = new Stack(chronicle, tokens);
@@ -557,7 +560,7 @@ function benchmarkRealWorld(runner: BenchmarkRunner): void {
     const engine = new Engine({ stack, space });
 
     // Simulate game actions
-    stack.shuffle();
+    stack.shuffle(42);
     for (let i = 0; i < 10; i++) {
       await engine.dispatch('stack:draw', { count: 1 });
     }
@@ -585,20 +588,17 @@ async function runAllBenchmarks(): Promise<void> {
   }
   console.log('');
 
-  benchmarkEngine(runner);
+  await benchmarkEngine(runner);
   benchmarkTokens(runner);
   benchmarkStack(runner);
   benchmarkSpace(runner);
   benchmarkCRDT(runner);
-  benchmarkLargeScale(runner);
-  benchmarkRealWorld(runner);
+  await benchmarkLargeScale(runner);
+  await benchmarkRealWorld(runner);
 
   runner.printResults();
 
   console.log('\n✅ All benchmarks completed!\n');
-
-  // Force exit since event listeners may keep process alive
-  process.exit(0);
 }
 
 // Run benchmarks

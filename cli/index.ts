@@ -41,7 +41,7 @@ OPTIONS:
 EXAMPLES:
   hypertoken relay                          # Start relay on port 3000
   hypertoken relay --port 8080              # Start relay on custom port
-  hypertoken relay --mode authoritative     # Start in authoritative mode
+  hypertoken relay --verbose                # Log relay activity
 
   hypertoken bridge --env blackjack --port 9999
   hypertoken mcp                            # Start MCP server

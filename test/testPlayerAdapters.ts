@@ -131,6 +131,7 @@ await test("all three adapters submit the same declared command as direct play",
   const rl = createRLAdapter(copies[2].forPlayer("Alice"), policy);
   const menu = ui.observe();
   const model = await mcp.callTool("game_observe");
+  assert(!model.isError, "MCP observation failed");
   deepStrictEqual(model.structuredContent, menu);
   deepStrictEqual(await ui.play(menu.menuId, 1), accepted);
   const response = await mcp.callTool("game_play", { menuId: model.structuredContent.menuId, index: 1 });
@@ -153,6 +154,7 @@ await test("hidden changes preserve all menus; visible changes cannot silently r
   const first = ui.observe();
   const input = rl.observe();
   const tools = await mcp.callTool("game_observe");
+  assert(!tools.isError, "MCP observation failed");
   await match.engine.dispatch("game:setState", {
     key: "game", replace: true, value: setupSealedBids({ opponent: 8 }),
   });
@@ -189,6 +191,7 @@ await test("noninteger, masked, unissued and injected decisions never reach the 
   const frame = rl.observe();
   for (const index of [1, 3, 4]) deepStrictEqual(await rl.play(frame.menuId, index), illegal);
   const model = await mcp.callTool("game_observe");
+  assert(!model.isError, "MCP observation failed");
   const valid = { menuId: model.structuredContent.menuId, index: 0 };
   for (const args of [{}, { index: 0 }, { ...valid, index: "0" }, { ...valid, index: 0.5 },
     { ...valid, player: "Alice" }, { ...valid, move: { type: "pass" } }]) {
@@ -234,7 +237,9 @@ await test("private rule and formatter diagnostics stay out of adapter results",
   const ui = createHumanAdapter(seat);
   const rl = createRLAdapter(seat, policy);
   const mcp = createMcpAdapter(seat);
-  const id = (await mcp.callTool("game_observe")).structuredContent.menuId;
+  const observation = await mcp.callTool("game_observe");
+  assert(!observation.isError, "MCP observation failed");
+  const id = observation.structuredContent.menuId;
   const before = match.engine.session.saveToBase64();
   deepStrictEqual(await ui.play(ui.observe().menuId, 0), illegal);
   deepStrictEqual(await rl.play(rl.observe().menuId, 0), { status: "failed" });

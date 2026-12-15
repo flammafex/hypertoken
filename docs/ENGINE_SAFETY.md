@@ -40,10 +40,16 @@ handler mutates state and then throws or rejects, those earlier mutations may
 remain even though dispatch reports failure. Validate before mutation and make
 multi-step handlers explicitly atomic where the game requires it.
 
+`Engine.apply()` is a protected subclass hook. Direct calls fail at runtime
+before executing a handler. Use `dispatch()` or `dispatchChecked()` for each
+public action. A defined game's `game:play` requires its own dispatch, so
+`context.mutate("game:play", ...)` also fails before execution.
+
 Registered actions receive a frozen third-argument execution context. Their
 `context.mutate(type, payload)` helper invokes another registry handler without
-creating a nested Action/history/policy/rule lifecycle. State events and
-profiling still run normally. Public `engine.dispatch()` calls, including
+creating a nested Action/history/policy/rule lifecycle. The helper expires
+when the outer handler settles, before success or failure events. State events
+and profiling still run normally. Public `engine.dispatch()` calls, including
 RuleEngine and Script actions, retain independent lifecycles.
 
 ## Rule evaluation queue
@@ -57,7 +63,8 @@ claim returns `true`; the mark and sequence remain ordinary public actions.
 Condition, claim, and sequence failures emit `rule:error` and do not poison
 later queued jobs. This is local queue/claim coordination only, not a global
 cross-peer exactly-once guarantee or causal-loop detector.
-The conditional claim also initializes a missing `rules.fired` document section
+Construction and read-only evaluation leave the document untouched.
+The conditional claim initializes a missing `rules.fired` document section
 inside the same Chronicle transaction, so once rules remain claimable after
 restoring legacy snapshots that predate rule state.
 

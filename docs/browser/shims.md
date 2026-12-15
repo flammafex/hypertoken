@@ -8,7 +8,7 @@ aliases. The relevant mappings are:
 | `node:buffer` | `buffer` package |
 | `node:events` / `events` | `events` package |
 | `node:crypto` | Web Crypto based helpers |
-| `ws` | native browser `WebSocket` wrapper |
+| `ws` | native browser `WebSocket` |
 | `node:worker_threads` | throwing `Worker` stub |
 | `node:url` / `node:path` | legacy empty path helpers |
 

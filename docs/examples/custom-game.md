@@ -1,15 +1,45 @@
-# Custom game recipe
+# Write a TypeScript game
 
 Use `defineGame()` to describe a game once and create independent matches.
-In this two-player game, players alternate taking one to three stones.
-The player who takes the last stone wins.
+Start with **stones** for moves, validation, automatic rules and saves.
+Skip to the [auction](#player-observations) for private hands, player adapters
+and simulations. Each game has its own definition file.
+
+## Run the TypeScript examples
+
+Use an [installed ESM project](../quick-start.md#install-in-a-separate-project)
+or the root of a built checkout. In a new project install the compiler and
+Node types with `npm install --save-dev typescript@5.9 @types/node`. The
+checkout already includes them.
+
+Save blocks under the filenames on their first lines, in the same directory.
+Append a block marked `(continued)` to the named file.
+
+| Definition | Programs that use it |
+| --- | --- |
+| [stones.ts](#define-and-play) | `play.ts`, [continue.ts](#continue-a-match), [replay.ts](../concepts/deterministic-replay.md) |
+| [auction.ts](#player-observations) | `observe.ts`, [seats.ts](#player-sessions), [adapters.ts](#player-adapters), [simulate.ts](#simulate-a-match), [batch.ts](#simulate-a-batch), [test-game.ts and recover.ts](../testing-games.md) |
+| [dice.ts](#managed-randomness) | Standalone seeded example |
+
+For the first example, save `stones.ts` and `play.ts`, then run:
+
+```bash
+npx tsc --strict --target ES2022 --module NodeNext --outDir out play.ts
+node out/play.js
+```
+
+For another example replace `play.ts` and `play.js` with its filenames.
+The compiler follows the imports. Keep the `.js` extensions on relative
+imports so they also work in the compiled output.
 
 ## Define and play
 
-Import from the installed package as shown below. In a checkout, run
-`npm run build` and import from `./dist/core/index.js` in a root-level file.
+Two players alternate taking one to three stones. The player who takes the
+last stone wins. Put the definition in its own module so a host, test or
+[replay](../concepts/deterministic-replay.md) can use the same rules.
 
 ```ts
+// stones.ts
 import { defineGame, type GameDefinition } from "hypertoken-monorepo";
 
 type Position = { stones: number; next: string; winner: string | null };
@@ -45,20 +75,57 @@ const rules: GameDefinition<Position, Moves, Options> = {
   }],
 };
 
-const game = defineGame(rules);
+export const game = defineGame(rules);
+```
+
+Now play two moves. Expect `declare-winner` followed by `Bo`.
+
+```ts
+// play.ts
+import { game } from "./stones.js";
+
 const match = await game.create({ size: 5 });
 await match.play("Ada", { type: "take", payload: { count: 2 } });
 const result = await match.playChecked("Bo", { type: "take", payload: { count: 3 } });
-if (result.status === "accepted") {
-  console.log(result.appliedRules); // ["declare-winner"]
-  console.log(match.state.winner);  // Bo
-}
+if (result.status !== "accepted") throw new Error(result.message);
+console.log(result.appliedRules.join(", "));
+console.log(match.state.winner);
+await match.close();
 ```
 
 `Moves` maps names to payload types. For a move with no payload, declare
 `pass: void`, supply its handler, and call `await match.play("Ada", { type: "pass" })`.
+With inferred moves, omit the payload parameter on the handler.
 Omit `Options` and use `setup: () => ...` for games created with `await game.create()`.
 JavaScript callers can use the same API without type annotations.
+
+The return type of `defineGame(rules)` is `CompiledGame<Position, Moves, Options>`.
+Add a fourth type argument for the player view when defining observations.
+TypeScript exposes `status`, `observe`, `forPlayer`, and simulation only for
+games with observations. The callback position, submitted payload, player
+views and legal menus are deeply read-only. You can reuse unchanged parts of
+the position when returning a new one.
+
+## Game data
+
+Use plain JSON for setup inputs, positions, commands, views, and legal menus,
+whether or not you record the match. `setup` gets a private, mutable copy of
+its inputs. Positions and views must be objects. Inside them you can use
+`null`, booleans, strings, finite numbers, dense arrays, and plain objects
+with enumerable string keys. JSON treats `-0` and `0` as the same number.
+
+Omit an unused field or use `null`. A nested `undefined`, a hole in an array,
+a getter, a `toJSON` function, a class instance such as `Date`, a symbol,
+a `bigint`, or a cycle fails validation. For a payload-free move, omit the
+`payload` field. You can still omit setup options and return `undefined` to
+skip a rule.
+
+The stored position must also round-trip through the game document. Use
+well-formed Unicode for strings and keys, avoid the key `__proto__`, and
+keep integers between `Number.MIN_SAFE_INTEGER` and
+`Number.MAX_SAFE_INTEGER - 1`, inclusive. Use strings for larger identifiers.
+Invalid input fails before the receiving game callback. An invalid result
+discards the staged position and draws without appending a decision.
 
 ## How a move resolves
 
@@ -99,7 +166,8 @@ the same move and returns a `MoveOutcome`:
 | `failed` | Execution failed. `message` describes the error. `stateMayHaveChanged` reports whether the Engine observed a document change during dispatch, including changes from other writers. |
 
 `INVALID_PLAYER`, `UNKNOWN_MOVE`, and `ILLEGAL_MOVE` identify input or game
-refusals. `BUSY` means another move is resolving on this match. `STALE_POSITION`
+refusals. `BUSY` means another dispatch or attached rule is still running on
+this match. `STALE_POSITION`
 means another write replaced the document before the move could commit. Read
 the current position and reconsider the decision before resubmitting.
 
@@ -111,6 +179,9 @@ argument to `create`. If omitted, HyperToken generates one; the host can read
 it as `match.seed`. For a game with no setup options, pass `undefined` first.
 
 ```ts
+// dice.ts
+import { defineGame } from "hypertoken-monorepo";
+
 const dice = defineGame<{ rolls: number[] }, { roll: void }>({
   id: "dice",
   setup: (_, { random }) => ({ rolls: [random.int(6) + 1] }),
@@ -125,7 +196,8 @@ const first = await dice.create(undefined, { seed: 42 });
 const second = await dice.create(undefined, { seed: 42 });
 await first.play("Ada", { type: "roll" });
 await second.play("Ada", { type: "roll" });
-// Both matches now have the same two rolls.
+console.log(first.state.rolls, second.state.rolls); // Identical rolls
+await Promise.all([first.close(), second.close()]);
 ```
 
 `random.next()` returns a number in `[0, 1)`, `random.int(maxExclusive)` draws
@@ -149,8 +221,13 @@ Pass `{ record: true }` in the second argument to `create()` and give setup
 only JSON inputs. After any move settles, `match.exportRecord()` returns a
 host-only JSON record that `game.replay()` can play from setup. It records
 accepted decisions and verifies they still produce the same positions and
-observations. It doesn't record snapshots. See [Replay with seeds](../concepts/deterministic-replay.md)
+observations. It doesn't record snapshots. See [Recording and verified replay](../concepts/deterministic-replay.md)
 for a complete example and recording limits.
+
+`record: true` enables `exportRecord()` on the match and its forks. If you
+choose at runtime, check `match.recording` before exporting. This flag tells
+you whether recording was enabled; a later out-of-band write can still
+invalidate the journal.
 
 ## Player observations
 
@@ -161,15 +238,19 @@ player ID. Give the player the observation, keeping `match.state`, the Engine,
 history and saves on the host.
 
 In this sealed-bid game all three players can act initially. After Ada bids, Bo
-can see that Ada has acted, but not which card she chose.
+can see that Ada has acted, but not which card she chose. Save `auction.ts`
+once for all examples through [Simulate a batch](#simulate-a-batch).
 
 ```ts
+// auction.ts
+import { defineGame } from "hypertoken-monorepo";
+
 type Deal = { hands: Record<string, number[]>; bids: Record<string, number> };
-type Bids = { bid: { slot: number } };
-type BidView = { hand: number[]; bid: number | null };
+export type Bids = { bid: { slot: number } };
+export type BidView = { hand: number[]; bid: number | null };
 const seats = ["Ada", "Bo", "Cy"];
 
-const auction = defineGame<Deal, Bids, void, BidView>({
+export const auction = defineGame<Deal, Bids, void, BidView>({
   id: "sealed-bids",
   setup: () => ({ hands: { Ada: [2, 7], Bo: [3, 6], Cy: [1, 9] }, bids: {} }),
   observations: {
@@ -198,6 +279,13 @@ const auction = defineGame<Deal, Bids, void, BidView>({
     },
   },
 });
+```
+
+Read Bo's view between Ada's bid and Bo's turn:
+
+```ts
+// observe.ts
+import { auction } from "./auction.js";
 
 const round = await auction.create();
 await round.play("Ada", round.observe("Ada").legalMoves[1]);
@@ -207,6 +295,7 @@ console.log(bo.status); // { phase: "playing", activePlayers: ["Bo", "Cy"] }
 await round.play("Bo", bo.legalMoves[0]);
 await round.play("Cy", round.observe("Cy").legalMoves[0]);
 console.log(round.observe("Ada").status); // { phase: "finished", winners: ["Ada"] }
+await round.close();
 ```
 
 The four callbacks are synchronous and should have no side effects:
@@ -233,6 +322,9 @@ Give a UI or bot a `PlayerSession<BidView, Bids>` when it needs to both read
 and play. The host chooses the seat once. Using the auction above:
 
 ```ts
+// seats.ts
+import { auction } from "./auction.js";
+
 const nextRound = await auction.create();
 const ada = nextRound.forPlayer("Ada");
 const boSeat = nextRound.forPlayer("Bo");
@@ -243,6 +335,7 @@ if (decision.status === "accepted") {
   console.log(ada.observe().view.bid);    // 7
   console.log(boSeat.observe().view.bid); // null
 }
+await nextRound.close();
 ```
 
 `session.player` is fixed. `session.observe()` reads the latest committed
@@ -272,7 +365,9 @@ adapter per seat for the life of the match. Each one receives a session;
 only the host holds `shared`.
 
 ```ts
+// adapters.ts
 import { createHumanAdapter, createMcpAdapter, createRLAdapter } from "hypertoken-monorepo";
+import { auction } from "./auction.js";
 
 const shared = await auction.create();
 const ui = createHumanAdapter(shared.forPlayer("Ada"), (move, { view }) =>
@@ -288,21 +383,26 @@ const policy = createRLAdapter(shared.forPlayer("Cy"), {
 // Show one button per choice. Here the player clicks "Bid 7".
 const menu = ui.observe();
 console.log(menu.choices.map(c => c.label)); // ["Bid 2", "Bid 7"]
-await ui.play(menu.menuId, menu.choices[1].index);
+const chosen = await ui.play(menu.menuId, menu.choices[1].index);
+if (chosen.status !== "accepted") throw new Error("Refresh Ada's menu");
 
 // These are the two tool calls a model makes to select Bo's first card.
 const seen = await tools.callTool("game_observe");
-await tools.callTool("game_play", { menuId: seen.structuredContent.menuId, index: 0 });
+if (seen.isError) throw new Error("Bo's menu is unavailable");
+const bid = await tools.callTool("game_play", { menuId: seen.structuredContent.menuId, index: 0 });
+if (bid.isError) throw new Error("Refresh Bo's menu");
 
 // A simple policy scores each slot by the card value. Mask before choosing.
 const frame = policy.observe();
 const legal = frame.actionMask.flatMap((valid, i) => valid ? [i] : []);
 if (legal.length) {
   const best = legal.reduce((a, b) => frame.observation[b] > frame.observation[a] ? b : a);
-  await policy.play(frame.menuId, best);
+  const action = await policy.play(frame.menuId, best);
+  if (action.status !== "accepted") throw new Error("Refresh Cy's frame");
 }
 console.log(ui.observe().status);      // { phase: "finished", winners: ["Cy"] }
 console.log(policy.observe().reward);  // 1
+await shared.close();
 ```
 
 The UI gets `player`, `view`, `status`, `menuId` and `choices`. Each choice
@@ -324,7 +424,9 @@ one adapter; create fresh adapters for reconstructed matches.
 auction above to try a strategy on a fork:
 
 ```ts
+// simulate.ts
 import { simulateMatch, type SimulationAgent } from "hypertoken-monorepo";
+import { auction, type BidView, type Bids } from "./auction.js";
 
 const liveAuction = await auction.create(undefined, { seed: 42, record: true });
 const trial = liveAuction.fork();
@@ -340,11 +442,13 @@ const result = await simulateMatch(trial, {
     Cy: highest,
   },
 });
-if (result.status === "finished") {
-  console.log(result.winners, result.decisionCount); // ["Cy"], 3
-}
-const verified = await auction.replay(trial.exportRecord());
+if (result.status !== "finished") throw new Error(result.status);
+console.log(result.winners, result.decisionCount); // ["Cy"], 3
+const record = trial.exportRecord();
+const verified = await auction.replay(record);
+console.log(verified.status());   // Cy won.
 console.log(liveAuction.status()); // All three seats can still bid.
+await Promise.all([trial.close(), verified.close(), liveAuction.close()]);
 ```
 
 Each agent receives the same frozen observation as its player session and a
@@ -383,7 +487,8 @@ To [debug the replay](../concepts/deterministic-replay.md#step-through-a-record)
 inspect Cy's menu just before the final bid and try the lower card:
 
 ```ts
-const debug = await auction.debugReplay(trial.exportRecord());
+// simulate.ts (continued)
+const debug = await auction.debugReplay(record);
 try {
   await debug.seek(2);
   const cy = debug.observe("Cy");
@@ -393,6 +498,7 @@ try {
   await debug.stepForward();
   console.log(debug.status());       // { phase: "finished", winners: ["Cy"] }
   console.log(alternative.status()); // { phase: "finished", winners: ["Ada"] }
+  await alternative.close();
 } finally {
   await debug.close();
 }
@@ -405,19 +511,22 @@ would pass to `create()`. This experiment gives Ada the highest-card strategy
 from above and lets Bo and Cy choose at random:
 
 ```ts
+// batch.ts
 import { simulateBatch, type SimulationBatchOptions } from "hypertoken-monorepo";
+import { auction, type BidView, type Bids } from "./auction.js";
 
 const experiment: SimulationBatchOptions<BidView, Bids> = {
   seed: 42,
   count: 1_000,
   maxDecisions: 3,
   createAgents: () => ({
-    Ada: highest,
+    Ada: ({ view }) => view.hand.indexOf(Math.max(...view.hand)),
     Bo: ({ legalMoves }, random) => random.int(legalMoves.length),
     Cy: ({ legalMoves }, random) => random.int(legalMoves.length),
   }),
 };
 const batch = await simulateBatch(auction, undefined, experiment);
+if (batch.summary.statusCounts.finished !== experiment.count) throw new Error("Incomplete batch");
 console.log(batch.summary.wins, batch.summary.draws);
 console.log(batch.summary.statusCounts, batch.summary.meanDecisions);
 
@@ -428,6 +537,7 @@ const [entry] = (await simulateBatch(auction, undefined, {
 if (entry.record) {
   const replayed = await auction.replay(entry.record);
   console.log(replayed.status());
+  await replayed.close();
 }
 ```
 
@@ -461,17 +571,21 @@ non-finished prefixes. The latter saves report space without rerunning agents.
 An invalidated journal produces `recordError` alongside the original result.
 Replay restores the accepted prefix; a refused or failed move is in the
 result, outside the record. Rerunning an agent requires deterministic agent
-code to reproduce its choice.
+code to reproduce its choice. [Recover an interrupted simulation](../testing-games.md#reproduce-an-interrupted-simulation)
+by replaying its prefix and finishing on a fork.
 
 ## Continue a match
 
-A fork, a snapshot restore, and a storage resume each return a separate
-playable match at the captured position without rerunning `setup`.
+Return to [stones.ts](#define-and-play). A fork, a snapshot restore, and a
+storage resume each return a separate playable match at the captured position
+without rerunning `setup`.
 
 ```ts
-import { MemoryAdapter } from "hypertoken-monorepo/core/storage/MemoryAdapter.js";
+// continue.ts
+import { MemoryAdapter } from "hypertoken-monorepo/storage";
+import { game } from "./stones.js";
 
-const live = await game.create({ size: 5 });
+const live = await game.create({ size: 5 }, { seed: 42, record: true });
 await live.play("Ada", { type: "take", payload: { count: 2 } });
 
 const trial = live.fork();
@@ -484,8 +598,11 @@ console.log(restored.state.next); // Bo
 
 const storage = new MemoryAdapter();
 await live.persist(storage, "round-1");
-const resumed = await defineGame(rules).resume(storage, "round-1");
-if (resumed) await resumed.play("Bo", { type: "take", payload: { count: 1 } });
+const resumed = await game.resume(storage, "round-1");
+if (!resumed?.recording) throw new Error("Expected a recorded save");
+await resumed.play("Bo", { type: "take", payload: { count: 1 } });
+console.log(resumed.exportRecord().decisions.length); // 2
+await Promise.all([live.close(), trial.close(), restored.close(), resumed.close()]);
 ```
 
 | Operation | Local action history |
@@ -496,6 +613,8 @@ if (resumed) await resumed.play("Bo", { type: "take", payload: { count: 1 } });
 
 If recording was enabled, each of these operations preserves the replay
 record up to the captured position, independently of local Engine history.
+For a restored snapshot or storage save, narrow the match with
+`if (resumed?.recording) { const record = resumed.exportRecord(); }`.
 
 The document stores the game's `id`, `version`, and managed random state. Use a
 stable ID and increase the version (a positive integer, default `1`) when old
@@ -506,15 +625,23 @@ needed for later play in the position.
 Moves and required rules come from the definition. If your game also uses
 Engine policies, listeners, or a [Rule Engine](../architecture/rule-engine.md),
 register fresh instances in the definition's synchronous `install(engine)`
-hook. It runs once per Engine after the position is available. Keep setup
-writes in `setup`; the hook also runs on existing positions. Runtime objects,
+hook. It runs once per Engine after the position is available. If installation
+fails, HyperToken shuts down the new Engine, including on a fork, restore,
+or resume. Keep setup writes in `setup`; the hook also runs on existing positions. Runtime objects,
 including policy counters, aren't saved. Keep facts that must survive a restart
 in the document.
 
-Await the current move before capturing a match. If you attach a Rule Engine
-with `engine.useRuleEngine()`, also `await match.engine.ruleEngine?.whenIdle()`.
-`fork()`, `snapshot()`, and `persist()` refuse to capture an in-flight dispatch
-or a pending rule. For storage across restarts, use a [persistent adapter](../persistence/save-load.md).
+`await match.whenIdle()` waits for dispatch and the rule queue attached with
+`engine.useRuleEngine()`, including follow-up actions. Call it from the host,
+outside the callbacks it needs to finish. `fork()`, `snapshot()`, `persist()`,
+`exportRecord()`, `compact()`, and `close()` refuse to run during that work.
+For storage across restarts, use a [persistent adapter](../persistence/save-load.md).
+
+At a settled boundary, `match.compact()` discards document and undo history
+while retaining the position, random cursor and valid replay prefix. See the
+[compaction requirements](../persistence/compaction.md) for connected games.
+`await match.close()` releases the Engine and ends access through this match
+and its player sessions. Closing twice is safe. Close each fork separately.
 
 ## How this uses the Engine
 

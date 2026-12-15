@@ -2,7 +2,15 @@
 
 ## One document per game
 
-The Engine's game document (`Chronicle`) wraps an Automerge document. A deck or pile (`Stack`), board and its zones (`Space`), and shoe or draw pool that combines stacks (`Source`) read and write parts of that same document. Write custom game state through `game:setState`.
+The Engine's game document (`Chronicle`) wraps an Automerge document.
+In a [defined match](../examples/custom-game.md#how-this-uses-the-engine),
+HyperToken stores the position, managed random stream and optional decision
+record together. Return the next position from the move or rule. A separate
+document write can [invalidate recording](deterministic-replay.md#boundaries).
+
+With the lower-level Engine API, a deck or pile (`Stack`), board and its zones
+(`Space`), and combined draw pool (`Source`) use the same document. Write
+custom game state through `game:setState`.
 
 Automerge tracks which changes depend on which earlier changes. It is a conflict-free replicated data type (CRDT): peers can apply each other's changes and converge on the same document. A sync update carries document changes, not commands to run a second time. The game document emits `state:changed` and the Engine emits `state:updated`.
 
@@ -17,6 +25,6 @@ Application code should call the asynchronous `engine.dispatch(type, payload)` A
 ## Related features
 
 - [Save and resume](../persistence/index.md) the game document; the action log is separate.
-- [Replay with seeds](deterministic-replay.md) to reproduce a controlled sequence of moves.
+- [Verified replay](deterministic-replay.md) to check the outcome of every decision.
 - [Branching](forkable-worlds.md) for what-if analysis or AI lookahead.
 - [Offline-first sync](offline-first-sync.md) and [conflict modeling](conflict-modeling.md) for games that allow concurrent edits.

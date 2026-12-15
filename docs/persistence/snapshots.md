@@ -1,6 +1,13 @@
 # Snapshots and history
 
-There are two related but different mechanisms:
+For a [defined game](../examples/custom-game.md#continue-a-match), use
+`const saved = match.snapshot()` and `const restored = game.restore(saved)`.
+The snapshot includes the game ID and version around the Engine snapshot.
+Pass the whole value back to the compiled game to reinstall its behavior.
+For a recorded match, `restored.recording` lets you narrow the type before
+exporting a [replay record](../concepts/deterministic-replay.md).
+
+The Engine uses two different mechanisms:
 
 - `engine.snapshot()` returns an `IEngineSnapshot` containing the base64 CRDT
   document, serialized action history, and registered policy names.

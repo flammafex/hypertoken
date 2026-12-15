@@ -18,7 +18,6 @@
     "ai/bridge/**/*.ts",
     "cli/**/*.ts",
     "mcp/**/*.ts",
-    "benchmark/ActionProfiler.ts",
     "examples/blackjack/Blackjack*.ts",
     "examples/cuttle/CuttleGame.ts",
     "examples/cuttle/CuttleAEC.ts",

@@ -16,6 +16,7 @@
 
 import { randomBytes } from "node:crypto";
 import { mixMulberry32, MULBERRY32_INCREMENT } from "../core/random.js";
+import { isPromiseLike } from "./gameData.js";
 
 const WORD_RANGE = 0x1_0000_0000;
 export const GAME_RANDOM_ALGORITHM = "mulberry32-v1";
@@ -85,10 +86,6 @@ export function createGameRandom(initial: number) {
     get cursor() { return cursor; },
     close() { open = false; },
   };
-}
-
-function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
-  return typeof (value as PromiseLike<T> | null | undefined)?.then === "function";
 }
 
 /** Close the capability at callback exit, before yielding for a synchronous result. */

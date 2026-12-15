@@ -7,7 +7,7 @@ categories or invented action names. There is no built-in `persist:*`,
 Attach a `StorageAdapter`, then use the Engine methods:
 
 ```js
-import { MemoryAdapter } from "./core/storage/MemoryAdapter.js";
+import { MemoryAdapter } from "hypertoken-monorepo/storage";
 
 engine.useStorage(new MemoryAdapter());
 await engine.persist("round-1", "after setup");

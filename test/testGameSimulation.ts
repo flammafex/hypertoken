@@ -33,7 +33,7 @@ async function test(name: string, run: () => Promise<void>) {
 }
 
 const auction = defineGame(sealedBids);
-const recorded = { seed: 42, record: true };
+const recorded = { seed: 42, record: true } as const;
 
 await test("agents see only their own seat and produce the same record as direct checked play", async () => {
   const host = await auction.create({ opponent: 4, third: 9 }, recorded);
@@ -93,6 +93,7 @@ await test("public status needs no private projection; scheduling honors changed
   const result = await simulateMatch(match, { agents: { Alice: choose, Bob: choose }, maxDecisions: 5 });
   deepStrictEqual(order, ["Bob", "Alice"]);
   deepStrictEqual(result, { status: "stalled", activePlayers: ["Cy"], decisionCount: 2 });
+  // @ts-expect-error unrecorded matches also reject export at runtime
   throws(() => match.exportRecord(), /not recording/);
 });
 
@@ -102,6 +103,7 @@ await test("draws, exhausted budgets and no active seats are distinct, including
   const options = { agents: { Alice: pass, Bob: pass }, maxDecisions: 1 };
   deepStrictEqual(await simulateMatch(match, options), { status: "limit", activePlayers: ["Bob"], decisionCount: 1 });
   const resumed = auction.restore(match.snapshot());
+  ok(resumed.recording);
   deepStrictEqual(await simulateMatch(resumed, options), { status: "finished", winners: [], decisionCount: 1 });
   deepStrictEqual(await simulateMatch(resumed, { agents: {}, maxDecisions: 0 }),
     { status: "finished", winners: [], decisionCount: 0 });
@@ -265,6 +267,7 @@ await test("missing or invalid observations fail before handing anything to an a
   }).create({ opponent: 1 }, { seed: 0 });
   let calls = 0;
   const options = { maxDecisions: 1, agents: { Unknown: () => calls++ } };
+  // @ts-expect-error a JavaScript caller can still pass an unprojected match
   for (const result of [await simulateMatch(plain, options), await simulateMatch(invalid, options)]) {
     ok(result.status === "failed" && result.stage === "observation" && !result.decisionCount);
   }

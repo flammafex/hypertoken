@@ -1,12 +1,14 @@
 # Stack Actions
 
-Operations on the primary card stack. The stack is a stack-based collection with shuffling, drawing, and manipulation capabilities.
+These actions operate on the Engine's attached `Stack`. The bottom card
+is at index `0`, the top at `stack.size - 1`. Await each dispatch before
+reading the result. Events listed below are emitted by the Stack.
 
 [← Back to Action Reference](../ACTIONS.md)
 
 ---
 
-## Actions (10)
+## Actions (11)
 
 1. [stack:shuffle](#stackshuffle) - Randomize stack order
 2. [stack:draw](#stackdraw) - Draw cards from top
@@ -18,6 +20,7 @@ Operations on the primary card stack. The stack is a stack-based collection with
 8. [stack:removeAt](#stackremoveat) - Remove card at position
 9. [stack:swap](#stackswap) - Swap two cards
 10. [stack:reverse](#stackreverse) - Reverse stack order
+11. [stack:discard](#stackdiscard) - Add a card to the discards
 
 ---
 
@@ -27,10 +30,10 @@ Randomize the order of cards in the stack.
 
 ```javascript
 // Random shuffle
-engine.dispatch("stack:shuffle");
+await engine.dispatch("stack:shuffle");
 
 // Deterministic shuffle with seed
-engine.dispatch("stack:shuffle", { seed: 42 });
+await engine.dispatch("stack:shuffle", { seed: 42 });
 ```
 
 **Parameters:**
@@ -38,7 +41,7 @@ engine.dispatch("stack:shuffle", { seed: 42 });
 
 **Returns:** void
 
-**Events:** `stack:shuffled`
+**Events:** `shuffle`
 
 **Use cases:** 
 - Start of game
@@ -49,11 +52,8 @@ engine.dispatch("stack:shuffle", { seed: 42 });
 ```javascript
 const engine = new Engine({ stack: myStack });
 
-// Random shuffle
-engine.dispatch("stack:shuffle");
-
-// Same shuffle every time
-engine.dispatch("stack:shuffle", { seed: 12345 });
+// The same starting order and seed give the same shuffle.
+await engine.dispatch("stack:shuffle", { seed: 12345 });
 ```
 
 ---
@@ -64,20 +64,20 @@ Draw one or more cards from the top of the stack.
 
 ```javascript
 // Draw 1 card
-const card = engine.dispatch("stack:draw");
+const [card] = await engine.dispatch("stack:draw");
 
 // Draw 5 cards
-const cards = engine.dispatch("stack:draw", { count: 5 });
+const cards = await engine.dispatch("stack:draw", { count: 5 });
 ```
 
 **Parameters:**
 - `count` (number, default: 1): Number of cards to draw
 
-**Returns:** 
-- Single card if count=1
-- Array of cards if count>1
+**Returns:** An array of up to `count` cards, top first. The array is empty
+if the stack is empty. Direct `stack.draw()` without a count, in contrast,
+returns one card or `undefined`.
 
-**Events:** `stack:draw`
+**Events:** `draw` on the Stack when cards are drawn; `engine:action` on a successful dispatch.
 
 **Use cases:**
 - Agent draws cards
@@ -87,8 +87,8 @@ const cards = engine.dispatch("stack:draw", { count: 5 });
 **Example:**
 ```javascript
 // Deal starting hands
-const aliceHand = engine.dispatch("stack:draw", { count: 7 });
-const bobHand = engine.dispatch("stack:draw", { count: 7 });
+const aliceHand = await engine.dispatch("stack:draw", { count: 7 });
+const bobHand = await engine.dispatch("stack:draw", { count: 7 });
 ```
 
 ---
@@ -98,14 +98,14 @@ const bobHand = engine.dispatch("stack:draw", { count: 7 });
 Reset stack to original unshuffled state.
 
 ```javascript
-engine.dispatch("stack:reset");
+await engine.dispatch("stack:reset");
 ```
 
 **Parameters:** none
 
 **Returns:** void
 
-**Events:** `stack:reset`
+**Events:** `reset`
 
 **Use cases:**
 - Starting a new game
@@ -115,11 +115,11 @@ engine.dispatch("stack:reset");
 **Example:**
 ```javascript
 // Play a round
-engine.dispatch("stack:shuffle");
-playGame();
+await engine.dispatch("stack:shuffle");
+await playGame();
 
 // Reset for next game
-engine.dispatch("stack:reset");
+await engine.dispatch("stack:reset");
 ```
 
 ---
@@ -130,18 +130,18 @@ Discard N cards from top of stack without drawing them.
 
 ```javascript
 // Burn 1 card
-engine.dispatch("stack:burn");
+await engine.dispatch("stack:burn");
 
 // Burn 3 cards
-engine.dispatch("stack:burn", { count: 3 });
+await engine.dispatch("stack:burn", { count: 3 });
 ```
 
 **Parameters:**
 - `count` (number, default: 1): Number of cards to burn
 
-**Returns:** void
+**Returns:** Array of burned cards.
 
-**Events:** `stack:burn`
+**Events:** `burn` when cards are burned
 
 **Use cases:**
 - Poker (burn before flop/turn/river)
@@ -152,8 +152,8 @@ engine.dispatch("stack:burn", { count: 3 });
 **Example:**
 ```javascript
 // Texas Hold'em
-engine.dispatch("stack:burn");  // Burn before flop
-const flop = engine.dispatch("stack:draw", { count: 3 });
+await engine.dispatch("stack:burn");  // Burn before flop
+const flop = await engine.dispatch("stack:draw", { count: 3 });
 ```
 
 ---
@@ -164,10 +164,10 @@ Look at top N cards without removing them.
 
 ```javascript
 // Peek at top card
-const topCard = engine.dispatch("stack:peek");
+const [topCard] = await engine.dispatch("stack:peek");
 
 // Peek at top 3 cards
-const top3 = engine.dispatch("stack:peek", { count: 3 });
+const top3 = await engine.dispatch("stack:peek", { count: 3 });
 ```
 
 **Parameters:**
@@ -175,7 +175,7 @@ const top3 = engine.dispatch("stack:peek", { count: 3 });
 
 **Returns:** Array of cards (stack unchanged)
 
-**Events:** `stack:peeked`
+**Events:** No Stack mutation event.
 
 **Use cases:**
 - Scrying abilities
@@ -185,11 +185,9 @@ const top3 = engine.dispatch("stack:peek", { count: 3 });
 
 **Example:**
 ```javascript
-// AI looks ahead to decide strategy
-const nextCard = engine.dispatch("stack:peek");
-if (nextCard.meta.value >= 10) {
-  // Play aggressively
-}
+// Host inspection; players get only the views allowed by the game.
+const [nextCard] = await engine.dispatch("stack:peek");
+if (nextCard) console.log(nextCard.id);
 ```
 
 ---
@@ -200,15 +198,15 @@ Cut the stack at a position.
 
 ```javascript
 // Cut at middle
-engine.dispatch("stack:cut");
+await engine.dispatch("stack:cut", { position: Math.floor(engine.stack.size / 2) });
 
 // Cut at specific position
-engine.dispatch("stack:cut", { position: 26, topToBottom: true });
+await engine.dispatch("stack:cut", { position: 26 });
 ```
 
 **Parameters:**
-- `position` (number, optional): Where to cut (default: middle)
-- `topToBottom` (boolean, default: true): Direction of cut
+- `position` (number, optional): Number of bottom cards to move to the top,
+  from `0` to the stack size. Defaults to `0` (no change).
 
 **Returns:** void
 
@@ -222,8 +220,8 @@ engine.dispatch("stack:cut", { position: 26, topToBottom: true });
 **Example:**
 ```javascript
 // Traditional shuffle + cut
-engine.dispatch("stack:shuffle");
-engine.dispatch("stack:cut");
+await engine.dispatch("stack:shuffle");
+await engine.dispatch("stack:cut", { position: 1 });
 ```
 
 ---
@@ -233,19 +231,19 @@ engine.dispatch("stack:cut");
 Insert a card at a specific position in the stack.
 
 ```javascript
-engine.dispatch("stack:insertAt", { 
-  card: myCard, 
-  position: 5 
+await engine.dispatch("stack:insertAt", {
+  card: myCard,
+  position: 5
 });
 ```
 
 **Parameters:**
 - `card` (Token, required): Card to insert
-- `position` (number, default: 0): Index to insert at (0 = top)
+- `position` (number, default: 0): Insertion index (`0` = bottom, `stack.size` = top)
 
 **Returns:** void
 
-**Events:** `stack:inserted`
+**Events:** `stack:insert`
 
 **Use cases:**
 - Putting cards back
@@ -255,12 +253,9 @@ engine.dispatch("stack:insertAt", {
 
 **Example:**
 ```javascript
-// "Search your stack for a card and put it on top"
-const searchedCard = findCardInStack(engine.stack);
-engine.dispatch("stack:insertAt", { 
-  card: searchedCard, 
-  position: 0 
-});
+// Return a drawn card to the top.
+const [card] = await engine.dispatch("stack:draw");
+if (card) await engine.dispatch("stack:insertAt", { card, position: engine.stack.size });
 ```
 
 ---
@@ -270,7 +265,7 @@ engine.dispatch("stack:insertAt", {
 Remove and return card at specific position.
 
 ```javascript
-const card = engine.dispatch("stack:removeAt", { position: 10 });
+const card = await engine.dispatch("stack:removeAt", { position: 10 });
 ```
 
 **Parameters:**
@@ -278,7 +273,7 @@ const card = engine.dispatch("stack:removeAt", { position: 10 });
 
 **Returns:** The removed card
 
-**Events:** `stack:removed`
+**Events:** `stack:remove`
 
 **Use cases:**
 - Removing specific cards
@@ -288,10 +283,7 @@ const card = engine.dispatch("stack:removeAt", { position: 10 });
 **Example:**
 ```javascript
 // Remove bottom card
-const stackSize = engine.stack.cards.length;
-const bottomCard = engine.dispatch("stack:removeAt", { 
-  position: stackSize - 1 
-});
+const bottomCard = await engine.dispatch("stack:removeAt", { position: 0 });
 ```
 
 ---
@@ -301,19 +293,16 @@ const bottomCard = engine.dispatch("stack:removeAt", {
 Swap two cards in the stack by position.
 
 ```javascript
-engine.dispatch("stack:swap", { 
-  position1: 0, 
-  position2: 10 
-});
+await engine.dispatch("stack:swap", { i: 0, j: 10 });
 ```
 
 **Parameters:**
-- `position1` (number, required): First card position
-- `position2` (number, required): Second card position
+- `i` (number, required): First card position
+- `j` (number, required): Second card position
 
 **Returns:** void
 
-**Events:** `stack:swapped`
+**Events:** `stack:swap`
 
 **Use cases:**
 - Stack manipulation
@@ -323,11 +312,8 @@ engine.dispatch("stack:swap", {
 **Example:**
 ```javascript
 // Swap top and bottom cards
-const last = engine.stack.cards.length - 1;
-engine.dispatch("stack:swap", { 
-  position1: 0, 
-  position2: last 
-});
+const last = engine.stack.size - 1;
+if (last > 0) await engine.dispatch("stack:swap", { i: 0, j: last });
 ```
 
 ---
@@ -337,14 +323,14 @@ engine.dispatch("stack:swap", {
 Reverse the entire stack order.
 
 ```javascript
-engine.dispatch("stack:reverse");
+await engine.dispatch("stack:reverse");
 ```
 
 **Parameters:** none
 
 **Returns:** void
 
-**Events:** `stack:reversed`
+**Events:** `stack:reverseRange`
 
 **Use cases:**
 - Stack manipulation
@@ -354,7 +340,19 @@ engine.dispatch("stack:reverse");
 **Example:**
 ```javascript
 // Flip stack upside down
-engine.dispatch("stack:reverse");
+await engine.dispatch("stack:reverse");
+```
+
+---
+
+## `stack:discard`
+
+Add a card to the discards. This action doesn't remove it from another
+container. It returns the submitted card and emits `discard`.
+
+```javascript
+const [card] = await engine.dispatch("stack:draw");
+if (card) await engine.dispatch("stack:discard", { card });
 ```
 
 ---
@@ -363,26 +361,26 @@ engine.dispatch("stack:reverse");
 
 ### Standard Game Setup
 ```javascript
-const stack = new Stack(createStandardCards());
+import { Chronicle, Engine, Stack } from "hypertoken-monorepo/engine";
+
+const stack = new Stack(new Chronicle(), [{ id: "ace-spades" }, { id: "two-spades" }]);
 const engine = new Engine({ stack });
 
-engine.dispatch("stack:shuffle");
-// Deal to agents...
+await engine.dispatch("stack:shuffle", { seed: 42 });
 ```
 
 ### Deterministic Shuffle (for testing)
 ```javascript
-// Always the same shuffle
-engine.dispatch("stack:shuffle", { seed: 42 });
-// Cards will be in identical order every run
+// Restore the original order before repeating the shuffle.
+await engine.dispatch("stack:reset");
+await engine.dispatch("stack:shuffle", { seed: 42 });
 ```
 
 ### Card Counting / Peeking
 ```javascript
 // Count high cards remaining
-const remaining = engine.stack.cards.length;
-const next5 = engine.dispatch("stack:peek", { count: 5 });
-const highCards = next5.filter(c => c.meta.value >= 10).length;
+const next5 = await engine.dispatch("stack:peek", { count: 5 });
+const highCards = next5.filter(c => c.meta?.value >= 10).length;
 
 console.log(`${highCards} high cards in next 5`);
 ```
@@ -390,9 +388,11 @@ console.log(`${highCards} high cards in next 5`);
 ### Manipulate Stack Order
 ```javascript
 // Put specific card on top
-const aceOfSpades = findCard(engine.stack, 'ace-spades');
-engine.dispatch("stack:removeAt", { position: aceIndex });
-engine.dispatch("stack:insertAt", { card: aceOfSpades, position: 0 });
+const position = engine.stack.tokens.findIndex(card => card.id === "ace-spades");
+if (position >= 0) {
+  const card = await engine.dispatch("stack:removeAt", { position });
+  await engine.dispatch("stack:insertAt", { card, position: engine.stack.size });
+}
 ```
 
 ---
