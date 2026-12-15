@@ -61,7 +61,7 @@ export async function checkPackageGuides(root, directory, run) {
   const files = new Map();
   for (const page of [
     "README.md", "docs/quick-start.md", "docs/examples/custom-game.md",
-    "docs/examples/liars-dice.md", "docs/examples/coup.md",
+    "docs/examples/liars-dice.md", "docs/examples/coup.md", "docs/examples/hanabi.md",
     "docs/concepts/deterministic-replay.md", "docs/testing-games.md", "docs/ai/mcp.md",
   ]) {
     const markdown = await readPage(page);
@@ -83,6 +83,8 @@ export async function checkPackageGuides(root, directory, run) {
     "test/fixtures/liarsDice09.ts", "test/testLiarsDice.ts",
     "examples/coup/CoupGame.ts", "examples/coup/CoupBot.ts", "examples/coup/CoupAEC.ts", "examples/coup/index.ts",
     "test/fixtures/coup09.ts", "test/testCoup.ts",
+    "examples/hanabi/HanabiGame.ts", "examples/hanabi/HanabiAEC.ts", "examples/hanabi/index.ts",
+    "test/fixtures/hanabi09.ts", "test/testHanabi.ts",
   ];
   await Promise.all(referenceFiles.map(async name => {
     const destination = join(work, name);
@@ -102,8 +104,11 @@ export async function checkPackageGuides(root, directory, run) {
   deepStrictEqual(output("out/play.js"), ["declare-winner", "Bo"]);
   deepStrictEqual(output("out/play-dice.js"), ["2, 6", "player_0 won in 16 moves."]);
   deepStrictEqual(output("out/play-coup.js"), ["player_1, player_2", "assassin, captain, duke, captain", "player_0 won in 38 moves."]);
+  const hanabi = output("out/play-hanabi.js");
+  deepStrictEqual(hanabi, ["? 1 1 ? ?", "Played green 1", "5 points in 26 moves."]);
   output("out/test/testLiarsDice.js");
   output("out/test/testCoup.js");
+  output("out/test/testHanabi.js");
   deepStrictEqual(output("out/seats.js"), ["7", "null"]);
   deepStrictEqual(output("out/continue.js"), ["Bo 3", "Bo", "2"]);
   strictEqual(output("out/replay.js").at(-1), "Bo Ada");
@@ -111,10 +116,15 @@ export async function checkPackageGuides(root, directory, run) {
     output(`out/${name}.js`);
   }
   await playMcpSeat(work);
-  console.log(`Package guides passed: ${documented.length} actions, README, quick start, TypeScript games, Liar's Dice and Coup conformance, MCP stdio, replay, privacy and recovery.`);
+  console.log(`Package guides passed: ${documented.length} actions, README, quick start, TypeScript games, Liar's Dice, Coup and Hanabi conformance, MCP stdio, replay, privacy and recovery.`);
 
   const browser = await readPage("docs/browser/index.md");
   const html = /^```html\n([\s\S]*?)^```$/m.exec(browser)?.[1];
   ok(html, "Missing browser quick start");
-  return { html, game: files.get("first-game.mjs"), outcome: firstGame.at(-1) };
+  return {
+    html, game: files.get("first-game.mjs"), outcome: firstGame.at(-1),
+    hanabi: hanabi.at(-1),
+    modules: await Promise.all(["play-hanabi.js", "examples/hanabi/HanabiGame.js"].map(async name =>
+      [`/${name}`, await readFile(join(work, "out", name))])),
+  };
 }

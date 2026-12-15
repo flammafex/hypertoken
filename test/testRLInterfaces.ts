@@ -149,7 +149,8 @@ async function main(): Promise<void> {
     class Episode extends SessionAEC<CoupPlayerView, CoupMoves> {
       constructor(players: string[]) {
         super({
-          players, policy: coupRL(),
+          players,
+          policy: { ...coupRL(), reward: ({ view }) => view.exchangeOptions ? 0.5 : 0 },
           async createMatch(seed) {
             const game = await coup.create({}, { seed });
             matches.push(game);
@@ -177,10 +178,17 @@ async function main(): Promise<void> {
       const rules = new RuleEngine(engine);
       engine.useRuleEngine(rules);
       rules.addRule("after-commit", () => true, () => new Promise<void>(resolve => setImmediate(resolve)));
+      env.observe("player_0").fill(1);
+      env.actionMask("player_1").fill(false);
+      assert(!env.observe("player_0").slice(-20).some(Boolean), "observation exposed mutable episode data");
+      assert(env.actionMask("player_1")[23], "mask exposed mutable episode data");
       await env.step(23);
       strictEqual(engine.isIdle, true, "the next seat must be able to act immediately");
       strictEqual(env.agentSelection(), "player_0");
       assert(env.observe("player_0").slice(-20).some(Boolean), "exchange should be visible");
+      deepStrictEqual(env.rewards(), { player_0: 0.5, player_1: 0 });
+      strictEqual(env.last().reward, 0.5);
+      strictEqual(env.last().reward, 0, "reading a frame twice must not award it twice");
       await env.reset(42);
       strictEqual(matches[1].engine.isClosed, true);
       assert(!env.observe("player_0").slice(-20).some(Boolean), "old exchange survived reset");

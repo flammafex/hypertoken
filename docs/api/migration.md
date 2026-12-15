@@ -72,30 +72,33 @@ recorded continuation](../testing-games.md) with the new build.
 ## Port one game at a time
 
 Use a decision that changes both public and private information as your
-first end-to-end check. The checkout has two worked examples:
-[a Liar’s Dice challenge](../examples/liars-dice.md#what-a-seat-can-see)
-and [a private exchange in Coup](../examples/coup.md#follow-a-private-exchange).
+first end-to-end check. The checkout has three worked examples:
+[a Liar’s Dice challenge](../examples/liars-dice.md#what-a-seat-can-see),
+[a private exchange in Coup](../examples/coup.md#follow-a-private-exchange)
+and [a Hanabi hint through a draw](../examples/hanabi.md#follow-a-hint-through-a-draw).
 
 1. **Capture the old behavior first.** Save setup inputs, seeds, decisions,
    each seat's view and ordered choices, and any policy features, masks and
-   rewards. Include a terminal turn. `test/fixtures/liarsDice09.ts` and
-   `test/fixtures/coup09.ts` come from the previous implementations,
-   independently of the new replay code.
+   rewards. Include a terminal turn. The `liarsDice09.ts`, `coup09.ts` and
+   `hanabi09.ts` files under `test/fixtures/` come from the previous
+   implementations, independently of the new replay code.
 2. **Move the rules into one definition.** Put setup and draws in callbacks
    that use `random`. Preserve the draw order and mapping if seeds must match.
    Liar’s Dice rolls with `1 + Math.floor(random.next() * 6)`. Coup's old
    shuffler took one seed per shuffle, so it uses
    `shuffleArray(cards, random.int(2 ** 32))` with `shuffleArray` from `/engine`.
+   Hanabi's old shuffle scaled one draw per swap, so it uses
+   `Math.floor(random.next() * (i + 1))` instead of `random.shuffle`.
 3. **Reconnect one seat at a time.** Explicitly select fields in `view`.
    Generate `legalMoves` from that projection. Give each player a session,
    keep bot randomness independent, and map policy IDs separately from menu
    indices. Compare observations while changing just an opponent's hidden
-   die or the cards they keep in an exchange.
+   die, the cards they keep in an exchange, or a player's own hidden card.
 4. **Verify the boundary.** Fork, snapshot and persist immediately before
    a random move. Submit it to each continuation and compare the resulting
    state and record. Verify the record, then corrupt a checkpoint and check
-   that replay reports the right decision. See `test/testLiarsDice.ts` and
-   `test/testCoup.ts`.
+   that replay reports the right decision. See `test/testLiarsDice.ts`,
+   `test/testCoup.ts` and `test/testHanabi.ts`.
 5. **Run the real consumers.** Exercise the browser and bridge and compile
    the example against an installed package. Once the fixtures agree, remove
    the old rules and keep those comparisons as regression tests.
@@ -112,3 +115,12 @@ Choose a priority policy on the host. For a [Coup response window](../examples/c
 a single pass means *everyone declined*. Collect provisional answers before
 submitting that pass. For training, [SessionAEC](../ai/rl-environments.md#host-a-defined-game)
 and `simulateMatch` select the first active seat.
+
+### When the team wins or scores together
+
+List every seat in `winners` for a shared victory. Use an empty list for a
+finish that is neither a win nor a loss, such as a partial Hanabi score.
+The default RL reward then gives every seat `0`, so return a public signal
+such as the score change from `reward(observation)`. The view must include
+that value. [SessionAEC](../ai/rl-environments.md#host-a-defined-game)
+collects it from every seat after each accepted move.

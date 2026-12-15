@@ -1,174 +1,50 @@
-# HyperToken Hanabi Environment
+# Hanabi
 
-Cooperative card game for multi-agent reinforcement learning. Players work together to build firework stacks but cannot see their own cards—only what others hold.
+One [`defineGame()` definition](HanabiGame.ts) runs player sessions,
+simulations, the training environment and verified replay. See the
+[worked example](../../docs/examples/hanabi.md) to follow a hint through a
+draw, or the [migration steps](../../docs/api/migration.md#port-one-game-at-a-time)
+for your own game.
 
-## Why Hanabi for RL Research?
+## Rules
 
-Hanabi is a benchmark for:
-- **Theory of Mind**: Understanding what other agents know
-- **Cooperative MARL**: All agents share the same goal
-- **Imperfect Information**: Can't see your own cards
-- **Communication Constraints**: Limited hint tokens
+Two to five players hold five cards each, or four cards with four or more
+players. You see every hand except your own. The team builds one firework
+per color from 1 to 5. The deck has three 1s, two each of 2–4 and one 5 per
+color.
 
-Key papers: [Hanabi Challenge (Bard et al., 2019)](https://arxiv.org/abs/1902.00506), [Other-Play (Hu et al., 2020)](https://arxiv.org/abs/2003.02979)
+On your turn, do one of the following:
 
-## Quick Start
+- **Hint:** spend one of eight information tokens. Name a color or number
+  present in a teammate's hand. Every matching card is marked; the others
+  record that they are not that value.
+- **Discard:** return a token. You can't discard with all eight available.
+- **Play:** the next number for its color scores one point. Completing a
+  firework returns a token. A misplay costs one of three lives.
 
-### Start Bridge Server
+You draw after playing or discarding. Play ends at 25 points, on the third
+misplay, or after a final round. The draw that empties the deck counts as
+the first turn of that round. Every player wins at 25; other finishes have
+no winners and a team score.
 
-```bash
-# 2 players (default)
-npm run bridge -- --env hanabi
-
-# 3-5 players
-npm run bridge -- --env hanabi --players 4
-```
-
-### Connect from Python
-
-```python
-import websocket
-import json
-import random
-
-ws = websocket.create_connection("ws://localhost:9999")
-
-# Get environment info
-ws.send(json.dumps({"cmd": "env_info"}))
-info = json.loads(ws.recv())
-print(f"Players: {info['possible_agents']}")
-print(f"Obs shape: {info['observation_spaces']['player_0']['shape']}")
-
-# Reset
-ws.send(json.dumps({"cmd": "reset"}))
-ws.recv()
-
-# Game loop
-while True:
-    ws.send(json.dumps({"cmd": "agent_selection"}))
-    agent = json.loads(ws.recv())["agent"]
-
-    ws.send(json.dumps({"cmd": "action_mask", "agent": agent}))
-    mask = json.loads(ws.recv())["mask"]
-
-    # Choose valid action
-    valid = [i for i, v in enumerate(mask) if v]
-    action = random.choice(valid)
-
-    ws.send(json.dumps({"cmd": "step", "action": action}))
-    ws.recv()
-
-    ws.send(json.dumps({"cmd": "terminations"}))
-    if json.loads(ws.recv())["terminations"][agent]:
-        break
-
-ws.send(json.dumps({"cmd": "infos"}))
-print(f"Final score: {json.loads(ws.recv())['infos']['player_0']['score']}")
-ws.close()
-```
-
-## Game Rules
-
-- **Players**: 2-5 (hand size: 5 cards for 2-3 players, 4 cards for 4-5)
-- **Deck**: 5 colors × 5 numbers (50 cards total)
-  - Three 1s, two 2s/3s/4s, one 5 per color
-- **Goal**: Build 5 firework stacks (one per color) from 1→5
-- **Max Score**: 25 (all stacks complete)
-
-### Tokens
-- **Information tokens**: 8 (spend to give hints, recover on discard or completing a 5)
-- **Life tokens**: 3 (lose one on misplay, game over at 0)
-
-### Actions
-1. **Play**: Place a card on a firework stack
-   - Success: Card matches (stack value + 1)
-   - Failure: Lose a life, card discarded
-2. **Discard**: Remove a card, gain 1 info token
-3. **Hint**: Tell another player about their cards
-   - Costs 1 info token
-   - Must indicate ALL cards of one color OR one number
-
-### Game End
-- Perfect score (25) - Win!
-- Lose all 3 lives - Lose
-- Deck empty + one round - Final score
-
-## Observation Space
-
-The observation encodes everything a player can see:
-
-| Feature Group | Size | Description |
-|--------------|------|-------------|
-| My card knowledge | handSize × 10 | Color/number hints for own cards |
-| Other hands | (players-1) × handSize × 10 | Visible cards of other players |
-| Fireworks | 5 × 6 | Stack state per color (one-hot 0-5) |
-| Info tokens | 9 | One-hot encoding (0-8) |
-| Life tokens | 4 | One-hot encoding (0-3) |
-| Deck size | 1 | Normalized (0-1) |
-| Current player | players | One-hot |
-| Discard pile | 25 | Count per color/number |
-
-Total observation size: 171 features for two players and 274 for five players.
-
-## Action Space
-
-Actions are encoded as integers:
-
-| Range | Action Type |
-|-------|-------------|
-| 0 to handSize-1 | Play card at position |
-| handSize to 2×handSize-1 | Discard card at position |
-| 2×handSize onwards | Give hint (color/number to player) |
-
-Total actions: 20 for two players and 48 for five players.
-
-## Cooperative Rewards
-
-All players receive the same reward:
-- **+1** for each successful play (score increases)
-- **0** otherwise
-
-Final score ranges from 0-25. Scores:
-- 0-5: Horrible
-- 6-10: Poor
-- 11-15: Decent
-- 16-20: Good
-- 21-24: Excellent
-- 25: Perfect!
-
-## Configuration Options
+## Train
 
 ```bash
-npm run bridge -- --env hanabi [options]
-
-Options:
-  -n, --players <num>   Number of players (2-5, default: 2)
-  -s, --seed <num>      Random seed for reproducibility
-  -p, --port <port>     Server port (default: 9999)
+npm run bridge -- --env hanabi --players 3
 ```
 
-## Research Directions
+`HanabiAEC` hosts one match per episode. `hanabiRL({ numPlayers })` encodes
+one seat for `createRLAdapter`, and `hanabiActionId` maps a legal move to its
+policy slot. Both keep the previous layout: 171 to 274 features and 20 to 48
+actions, depending on table size. Each accepted step gives every player the
+public score change. See the [guide](../../docs/examples/hanabi.md#train-a-cooperative-policy).
 
-1. **Ad-hoc teamplay**: Train agents that cooperate with unseen partners
-2. **Convention learning**: Discover implicit signaling strategies
-3. **Theory of mind**: Model what teammates know vs. don't know
-4. **Population-based training**: Self-play with diverse partners
+## Files
 
-## Module Exports
-
-```typescript
-import {
-  // Core game
-  HanabiGame, HanabiConfig, HanabiGameState,
-  HanabiCard, HanabiAction, CardKnowledge,
-
-  // Environment
-  HanabiAEC, HanabiAECConfig,
-
-  // Action encoding
-  encodeAction, decodeAction, getActionSpaceSize,
-
-  // Constants
-  COLORS, NUMBERS,
-} from "./examples/hanabi/index.js";
-```
+- [`HanabiGame.ts`](HanabiGame.ts) owns setup, the seat projection, the
+  legal menu, all three moves and public status. Pass the match seed
+  separately from setup options.
+- [`HanabiAEC.ts`](HanabiAEC.ts) exports the training encoding, the stable
+  action mapping and `HanabiAEC`.
+- `test/testHanabi.ts` compares the game with traces from the previous
+  implementation and checks privacy, continuation, replay and simulations.

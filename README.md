@@ -76,7 +76,7 @@ Use [player adapters](docs/examples/custom-game.md#player-adapters) to mix a hum
 | [Blackjack](docs/examples/blackjack.md) | `npm run blackjack`, browser, MCP, Gym, or AEC |
 | [Cuttle](docs/examples/cuttle.md) | `npm run cuttle`, browser, authoritative multiplayer, MCP, or AEC |
 | [Poker](docs/examples/poker.md) | `npm run poker` for heads-up Hold’em, or AEC |
-| [Hanabi](docs/examples/hanabi.md) | Cooperative card play in AEC |
+| [Hanabi](docs/examples/hanabi.md) | Follow a hint through a draw, train a cooperative AEC policy, or simulate and replay a team game |
 | [Coup](docs/examples/coup.md) | Play Ouster in the browser, answer a claim from an MCP or RL seat, or simulate and replay a private exchange |
 | [Liar’s Dice](docs/examples/liars-dice.md) | One `defineGame()` for browser play, bots, MCP and RL seats, AEC, simulation and replay |
 | [Prisoner’s Dilemma](docs/examples/prisoners-dilemma.md) | `npm run prisoners-dilemma`, `npm run pd:tournament`, or simultaneous RL in TypeScript |

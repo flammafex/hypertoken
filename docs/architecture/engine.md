@@ -8,7 +8,7 @@
 
 The position returned by the game is still complete: an omitted field is removed, not merged in from the previous position. An accepted move that changes neither the position nor the cursor still enters Engine history. For an unrecorded match it adds no document change.
 
-`engine/PlayerObservation.ts` compiles the optional [observation callbacks](../examples/custom-game.md#player-observations). `match.observe(player)` reads a frozen copy of the committed position without dispatching an action. The same projection runs inside `game:play` to check seat membership, turn eligibility and the submitted command before the move's own validation.
+`engine/PlayerObservation.ts` compiles the optional [observation callbacks](../examples/custom-game.md#player-observations). `match.observe(player)` reads a frozen copy of the committed position without dispatching an action. Status checks, observations and the next move's validation share that copy until the document changes. The same projection runs inside `game:play` to check seat membership, turn eligibility and the submitted command before the move's own validation.
 
 `match.forPlayer(player)` binds a [player session](../examples/custom-game.md#player-sessions) to that match's observation and checked play functions. The session captures the seat ID, reads current observations on demand, and returns only the move status and a limited set of rejection codes. The Engine and full move results stay with the host.
 

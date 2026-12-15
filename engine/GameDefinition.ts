@@ -311,6 +311,20 @@ export function defineGame<State extends object, Moves extends object, Options =
     return { state: game as State, seed: random.seed, cursor: random.cursor };
   }
 
+  // Status checks, seat projections and move validation often read the same
+  // revision. A change, load or merge that alters content produces a new
+  // document object, so each revision can share one frozen copy.
+  const positions = new WeakMap<HyperTokenState, DeepReadonly<State>>();
+  function committedPosition(doc: HyperTokenState) {
+    const { state, seed, cursor } = readPosition(doc);
+    let frozen = positions.get(doc);
+    if (!frozen) {
+      frozen = snapshot(state, { source: "document", orderedKeys: orderedObservationKeys });
+      positions.set(doc, frozen);
+    }
+    return { state: frozen, seed, cursor };
+  }
+
   function readRecord(doc: HyperTokenState): GameRecord<Moves> {
     const stored = doc.gameRecord as StoredGameRecord;
     if (!isPlainObject(stored) || typeof stored.header !== "string" || !Array.isArray(stored.decisions) ||
@@ -415,8 +429,8 @@ export function defineGame<State extends object, Moves extends object, Options =
   const play: ActionHandler = async (engine, { player, move }: PlayCommand, context) => {
     if (typeof player !== "string" || !player.trim()) throw new MoveRejection("INVALID_PLAYER", "Player is required.");
     const before = engine.session.state;
-    const start = readPosition(before);
-    const state = snapshot(start.state, { source: "document", orderedKeys: orderedObservationKeys });
+    const start = committedPosition(before);
+    const { state } = start;
     const input = Object.freeze({ state, player, reject });
     // Check current membership before distinguishing declared and unknown moves.
     const observation = project && observe(state, player);
@@ -493,10 +507,8 @@ export function defineGame<State extends object, Moves extends object, Options =
 
   function bind(engine: Engine, freshCheckpoint?: GameReplayCheckpoint): BoundMatch<State, Moves, View> {
     const doc = engine.session.state;
-    const current = readPosition(doc);
-    const state = snapshot(current.state, {
-      source: "document", orderedKeys: doc.gameRecord !== undefined && orderedObservationKeys && !freshCheckpoint,
-    });
+    const current = committedPosition(doc);
+    const { state } = current;
     if (doc.gameRecord !== undefined) {
       const record = readRecord(doc);
       if (record.seed !== current.seed) throw new TypeError("Game record seed does not match the document.");
@@ -523,7 +535,7 @@ export function defineGame<State extends object, Moves extends object, Options =
 
     function observationState() {
       requireOpen(engine);
-      return snapshot(readPosition(engine.session.state).state, { source: "document", orderedKeys: orderedObservationKeys });
+      return committedPosition(engine.session.state).state;
     }
 
     function readObservation(player: string) {

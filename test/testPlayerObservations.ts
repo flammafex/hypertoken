@@ -314,6 +314,33 @@ await test("sessions share the host's busy and stale-position checks", async () 
   assert(retry.status === "rejected" && retry.code === "ILLEGAL_MOVE", "session reused a stale move list");
 });
 
+await test("existing sessions follow a replaced document, including a change of roster and legal hand", async () => {
+  const game = defineGame(definition);
+  const live = await game.create({ opponent: 1, third: 3 }, { seed: 7 });
+  const other = await game.create({ opponent: 9 }, { seed: 7 });
+  try {
+    const bob = live.forPlayer("Bob");
+    const cy = live.forPlayer("Cy");
+    const oldBid = bob.observe().legalMoves[0];
+    const saved = live.snapshot();
+    await other.play("Alice", { type: "pass" });
+    live.engine.restore(other.snapshot().engine);
+    const status = live.status();
+    assert(status.phase === "playing" && status.activePlayers.join() === "Bob", "stale active players");
+    expectError(() => cy.observe(), /unavailable/);
+    assert(bob.observe().view.hand[0] === 9, "loaded the wrong hand");
+    const stale = await bob.play(oldBid);
+    assert(stale.status === "rejected" && stale.code === "ILLEGAL_MOVE", "accepted the prior document's bid");
+    const accepted = await bob.play(bob.observe().legalMoves[0]);
+    assert(accepted.status === "accepted" && live.status().phase === "finished", "new bid did not settle");
+    live.engine.restore(saved.engine);
+    assert(cy.observe().legalMoves.length === 2 && bob.observe().view.hand[0] === 1, "old roster was not restored");
+  } finally {
+    await live.close();
+    await other.close();
+  }
+});
+
 await test("reconstruction preserves projections, decision order, independent play and draws", async () => {
   const callbacks = { ...observations };
   const game = defineGame({ ...definition, observations: callbacks });

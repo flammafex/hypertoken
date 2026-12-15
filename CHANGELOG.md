@@ -13,7 +13,8 @@ available via `git log`.
 ### Added
 - `SessionAEC` in `hypertoken-monorepo/rl` hosts a turn-based episode
   using one RL adapter per player. It owns the match, selects the first
-  eligible seat and handles terminal rewards and cleanup.
+  eligible seat and handles rewards and cleanup. With a custom `reward`, every
+  seat collects its signal once per accepted step, including waiting seats.
 - A one-file Node and browser quick start, game API reference, migration
   guide and worked examples for testing privacy and recovering a failed
   simulation. Package checks now compile and run the tutorials, play an MCP
@@ -66,13 +67,25 @@ available via `git log`.
 - Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.
 
 ### Changed
+- Hanabi now uses one `hanabi` definition for player adapters, simulation,
+  training and verified replay. Use `hanabi.create({ numPlayers }, { seed })`
+  and typed `play`, `discard` and `hint` moves instead of `new HanabiGame()`.
+  `hanabiRL()` and `hanabiActionId()` replace `encodeAction`, `decodeAction`
+  and `getActionSpaceSize`; the unused `rainbow` option is gone. Card
+  exclusions are now arrays. Seeded deals, features, action slots and the
+  shared score reward match the previous game.
+- Defined games share one frozen copy of each committed position among
+  status checks, seat observations and move validation. `SessionAEC` also
+  reads each seat's frame once per step. Together these make Hanabi training
+  episodes about 29% faster.
 - Coup now uses one `coup` definition for the Ouster browser, player
   adapters, bots, training, simulation and replay. Use `coup.create(options,
   { seed })` and typed moves instead of `new CoupGame()` and action strings.
   `createCoupBot(style)` takes its evidence from a seat's view. Seeded deals,
   challenge outcomes and the 40 policy slots match the previous game.
-- `CoupAEC` and `LiarsDiceAEC` share `SessionAEC`. Both reference games
-  and their conformance tests run against an isolated package installation.
+- `CoupAEC`, `HanabiAEC` and `LiarsDiceAEC` share `SessionAEC`. The three
+  reference games and their conformance tests run against an isolated
+  package installation.
 - Liar’s Dice now uses one `liarsDice` definition for browser play, bots,
   player adapters, training and replay. Use `await liarsDice.create(options,
   { seed })` and typed `bid` and `liar` moves in place of the example's
@@ -98,6 +111,8 @@ available via `git log`.
   handlers without returning a value.
 
 ### Fixed
+- A Hanabi hint that matches no card is rejected before it can mark the
+  target's other cards as excluded.
 - The `/rl` source entry point marks type-only exports explicitly so the
   checkout's TypeScript loader can load the same imports as an installed game.
 - The offline package check now works after `npm ci` with a fresh cache.

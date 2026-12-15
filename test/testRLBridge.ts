@@ -173,5 +173,50 @@ await test("Coup: first responder, private exchanges, fixed keep slots and elimi
   }
 });
 
+await test("Hanabi: hints update only the right slots and waiting seats share the score", async () => {
+  const server = new EnvServer({ port: 0, envType: "hanabi", envOptions: { numPlayers: 3 }, apiToken: "smoke-test" });
+  await server.start();
+  const socket = new WebSocket(`ws://127.0.0.1:${server.port}?token=smoke-test`);
+  try {
+    await once(socket, "open");
+    const meta = await request(socket, { cmd: "env_info" });
+    assert("observation_spaces" in meta, "metadata before reset");
+    const [a, b, c] = meta.possible_agents;
+    deepStrictEqual(meta.observation_spaces[a].shape, [222]);
+    strictEqual(meta.action_spaces[b].n, 30);
+    const step = async (action: number) => deepStrictEqual(await request(socket, { cmd: "step", action }), { ok: true });
+    async function ones(agent: string) {
+      const frame = await request(socket, { cmd: "observe", agent });
+      assert("observation" in frame, "numeric observation");
+      return Array.from({ length: 5 }, (_, i) => frame.observation[10 * i + 5]);
+    }
+    deepStrictEqual(await request(socket, { cmd: "reset", seed: 7 }), { ok: true });
+    const unknown = new Array(5).fill(0.2);
+    deepStrictEqual(await ones(b), unknown);
+    deepStrictEqual(await request(socket, { cmd: "step", action: 10 }), { error: "Illegal action" }); // No red in B.
+    await step(20); // All ones in B's hand
+    deepStrictEqual(await request(socket, { cmd: "agent_selection" }), { agent: b });
+    deepStrictEqual(await ones(b), [0, 1, 1, 0, 0]);
+    deepStrictEqual(await ones(c), unknown);
+    const waiting = await request(socket, { cmd: "action_mask", agent: a });
+    assert("mask" in waiting && waiting.mask?.every(v => !v), "waiting seat has no choices");
+    await step(1); // Green 1
+    deepStrictEqual(await ones(b), [0, 1, 0, 0, 0.2]);
+    deepStrictEqual(await request(socket, { cmd: "rewards" }), { rewards: { [a]: 1, [b]: 1, [c]: 1 } });
+    const last = await request(socket, { cmd: "last", agent: a });
+    assert("reward" in last && last.reward === 1 && last.info.lastResult === "Played green 1", "shared point");
+    for (const action of [10, 0, 21, 5, 0, 0, 0, 0, 0, 0, 0, 0]) await step(action);
+    deepStrictEqual(await request(socket, { cmd: "agents" }), { agents: [] });
+    for (const agent of [a, b, c]) {
+      const result = await request(socket, { cmd: "last", agent });
+      assert("terminated" in result && result.terminated && result.info.score === 7, "terminal team info");
+      strictEqual(result.reward, agent === a ? 6 : 7);
+    }
+  } finally {
+    socket.terminate();
+    server.stop();
+  }
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

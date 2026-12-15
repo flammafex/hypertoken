@@ -23,15 +23,20 @@ framework work; they are independent of the [versions inside saved data](api/mig
 1. [Liar’s Dice](examples/liars-dice.md) checks private rolls, public reveals,
    mixed players, seeded simulations and verified replay.
 2. [Coup](examples/coup.md) adds multi-seat response windows, private exchanges
-   and moves that resume after a challenge. Both games now use
-   [SessionAEC](ai/rl-environments.md#host-a-defined-game) for training.
+   and moves that resume after a challenge.
+3. [Hanabi](examples/hanabi.md) adds hidden own cards, accumulated hint
+   knowledge, team victories and rewards shared by waiting players.
+
+All three use [SessionAEC](ai/rl-environments.md#host-a-defined-game) for training.
 
 The [migration pattern](api/migration.md#port-one-game-at-a-time) includes
 fixtures from the previous game and an isolated package consumer.
 
-Phase 3 is [Hanabi](examples/hanabi.md). Reassess the framework after those three games
-before tackling Poker, Prisoner’s Dilemma, Blackjack and Cuttle. Repeated
-adapter or rules work across games is evidence for a shared API change.
+Before Poker, Prisoner’s Dilemma, Blackjack and Cuttle, reassess the
+framework using these three games. Repeated adapter or rules work across
+games is evidence for a shared API change. Each accepted move also writes
+its position into the game document. In Hanabi that write is the largest
+cost in a training step, so storage is part of the review.
 
 ## Longer-term work
 

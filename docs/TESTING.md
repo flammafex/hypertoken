@@ -48,6 +48,7 @@ node test/run-all.js --filter GameReplay  # Record verification, replay debugger
 node test/run-all.js --only conformance   # Fixed v2 replay, 1,000 seeded cases and reference games
 node test/run-all.js --filter LiarsDice   # Liar's Dice conformance
 node test/run-all.js --filter Coup        # Coup conformance
+node test/run-all.js --filter Hanabi      # Hanabi conformance
 npm run test:liars-dice                   # Reveal and privacy stress checks, 420 seeded bot games
 npm run test:coup                         # Challenge and block regressions, 200 seeded bot games
 npm run release:check                      # Strict types, full suite and isolated package consumer
@@ -80,9 +81,9 @@ window and the recovered game across runtimes.
 
 #### Reference games
 
-`test/testLiarsDice.ts` and `test/testCoup.ts` run in the default suite and
-again against an isolated package installation. Both use historical traces
-from `f539ba7`. Compare mismatches to that revision rather than regenerating
+`test/testLiarsDice.ts`, `test/testCoup.ts` and `test/testHanabi.ts` run in
+the default suite and again against an isolated package installation. All
+three use historical traces from `f539ba7`. Compare mismatches to that revision rather than regenerating
 fixtures with the new rules.
 
 `test/referenceGame.ts` hashes sorted-key JSON with SHA-256 and keeps the
@@ -99,12 +100,16 @@ actor, rewards, infos and terminations, before each move and at game end.
   the 0.9 comparison. `npm run test:coup` checks five more hashes, one per
   table size, covering the ordered `[seat, action]` pairs and winners of
   40 bot games each.
+- `test/fixtures/hanabi09.ts` hashes the host position, including the deck,
+  before every move and at the end. Three games cover three, four and five
+  players and end on lives, deck exhaustion and a perfect 25. The new
+  `scoreChange` field is checked separately against the score.
 
-The suites compare the same challenge or private exchange after a fork,
-snapshot restore, storage resume and verified replay. `npm run test:rl`
-checks `SessionAEC` selection, reset and cleanup. `npm run test:rl:bridge`
-exercises discovery before reset, private features, action masks and
-terminal rewards over WebSocket. See the
+The suites compare the same challenge, private exchange or hint after a
+fork, snapshot restore, storage resume and verified replay. `npm run test:rl`
+checks `SessionAEC` selection, per-step rewards, reset and cleanup.
+`npm run test:rl:bridge` exercises discovery before reset, private
+features, action masks, shared rewards and terminal rewards over WebSocket. See the
 [migration steps](api/migration.md#port-one-game-at-a-time).
 
 #### Network Tests
@@ -142,11 +147,11 @@ and exchanges a replay and save with the Node.js entry point.
 
 `test/packageGuides.js` extracts the JavaScript and TypeScript blocks from
 the README, [quick start](quick-start.md), [TypeScript tutorial](examples/custom-game.md),
-[Liar’s Dice](examples/liars-dice.md), [Coup](examples/coup.md),
+[Liar’s Dice](examples/liars-dice.md), [Coup](examples/coup.md), [Hanabi](examples/hanabi.md),
 [replay](concepts/deterministic-replay.md), [testing](testing-games.md) and
 [MCP](ai/mcp.md) guides. It compiles the TypeScript in strict NodeNext mode
 and runs the programs against the offline installation. A real stdio client
-observes Bo's hand, submits a bid and checks the winner. Both reference games
+observes Bo's hand, submits a bid and checks the winner. All three reference games
 and their conformance tests are copied into the consumer as TypeScript, without
 the checkout's `tsconfig.json` paths, source loader or other examples.
 
@@ -166,8 +171,9 @@ CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" npm ru
 
 This serves the installed module unchanged on a temporary loopback port and
 launches headless Chrome with a fresh profile. It checks the [browser quick
-start](browser/index.md#run-the-quick-start-in-a-browser) against Node's result
-and runs conformance with IndexedDB. An invalid executable, early exit,
+start](browser/index.md#run-the-quick-start-in-a-browser) and the compiled
+[Hanabi guide](examples/hanabi.md#follow-a-hint-through-a-draw) against Node's
+results and runs conformance with IndexedDB. An invalid executable, early exit,
 timeout or mismatch fails the check.
 
 ### Composite Commands

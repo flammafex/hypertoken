@@ -14,30 +14,22 @@
  * limitations under the License.
  */
 
-/**
- * HyperToken Hanabi Module
- *
- * Cooperative card game for multi-agent reinforcement learning.
- */
-
 export {
-  HanabiGame,
-  HanabiConfig,
-  HanabiGameState,
-  HanabiCard,
-  HanabiAction,
-  HintAction,
-  PlayAction,
-  DiscardAction,
-  CardKnowledge,
-  PlayerHand,
+  hanabi,
+  seatId,
+  type HanabiConfig,
+  type HanabiGameState,
+  type HanabiMatch,
+  type HanabiMove,
+  type HanabiMoves,
+  type HanabiPlayerView,
+  type HanabiCard,
+  type CardKnowledge,
+  type PlayerHand,
   COLORS,
   NUMBERS,
-  Color,
-  CardNumber,
-  encodeAction,
-  decodeAction,
-  getActionSpaceSize,
+  type Color,
+  type CardNumber,
 } from "./HanabiGame.js";
 
-export { HanabiAEC, HanabiAECConfig } from "./HanabiAEC.js";
+export { HanabiAEC, hanabiActionId, hanabiRL, type HanabiAECConfig } from "./HanabiAEC.js";

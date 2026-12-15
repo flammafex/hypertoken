@@ -83,6 +83,8 @@ const requiredFiles = [
   "package/dist/examples/cuttle/CuttleGame.js",
   "package/dist/examples/coup/CoupGame.js",
   "package/dist/examples/coup/CoupAEC.js",
+  "package/dist/examples/hanabi/HanabiGame.js",
+  "package/dist/examples/hanabi/HanabiAEC.js",
   "package/dist/examples/liars-dice/LiarsDiceGame.js",
   "package/dist/examples/liars-dice/LiarsDiceAEC.js",
   "package/LICENSE",

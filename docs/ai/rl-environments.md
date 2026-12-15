@@ -41,7 +41,7 @@ Import the environment classes and their types from `hypertoken-monorepo/rl`:
 | Blackjack (`BlackjackAEC`) | AEC | One round against the dealer, bankroll-delta reward. |
 | Blackjack (`BlackjackEnv`) | Gym | One round with surrender and additional hand features. |
 | [Cuttle](../examples/cuttle.md) (`CuttleAEC`) | AEC | Two-player card combat; per-state shaping and win/loss rewards. |
-| [Hanabi](../examples/hanabi.md) (`HanabiAEC`) | AEC | Cooperative card play; each player receives the team score change. |
+| [Hanabi](../examples/hanabi.md) (`HanabiAEC`) | AEC | Cooperative hints; every seat receives each score change, 171–274 features. |
 | [Coup](../examples/coup.md) (`CoupAEC`) | AEC | First eligible responder, private exchanges, 120 features and 40 fixed action slots. |
 | [Liar's Dice](../examples/liars-dice.md) (`LiarsDiceAEC`) | AEC | Escalating bids about hidden dice; last player with dice wins. |
 | [Poker](../examples/poker.md) (`PokerAEC`) | AEC | One fresh heads-up Hold'em hand; net chip reward by default, optional shaping. |
@@ -55,8 +55,8 @@ Use `await env.close()` when finished so the environment can release its match.
 ## Host a defined game
 
 Extend `SessionAEC<View, Moves>` when a fixed roster of players uses the
-same encoding and action space. See `examples/coup/CoupAEC.ts` and
-`examples/liars-dice/LiarsDiceAEC.ts` in the checkout.
+same encoding and action space. See `CoupAEC.ts`, `HanabiAEC.ts` and
+`LiarsDiceAEC.ts` under `examples/` in the checkout.
 
 - Pass `players`, `policy`, `createMatch` and an optional default `seed`
   to `super()`. `policy` is the same `RLPlayerOptions` used for a single
@@ -72,8 +72,14 @@ same encoding and action space. See `examples/coup/CoupAEC.ts` and
 - Implement `onStep(after)` and `render()`. After a successful step, `after`
   is the **acting seat's** observation of the resulting position. Use public
   fields for shared infos. For example, `CoupAEC` uses `addReward()` to
-  give `-0.5` to a seat eliminated while play continues. The host applies
-  each adapter's terminal reward once and ends all seats together.
+  give `-0.5` to a seat eliminated while play continues. The host ends all
+  seats together.
+- Without `policy.reward`, the host adds each seat's win, loss or draw signal
+  once at the end. With it, every seat's reward is added once after **each**
+  accepted step, including seats that are waiting. `HanabiAEC` returns the
+  public score change, so a successful play gives every player `+1`.
+- `observe()` and `actionMask()` return copies. Each seat's frame is read
+  at most once per position. Only `step()` advances the match.
 
 ## Run an episode
 
