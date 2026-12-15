@@ -11,6 +11,9 @@ available via `git log`.
 ## [Unreleased]
 
 ### Added
+- `SessionAEC` in `hypertoken-monorepo/rl` hosts a turn-based episode
+  using one RL adapter per player. It owns the match, selects the first
+  eligible seat and handles terminal rewards and cleanup.
 - A one-file Node and browser quick start, game API reference, migration
   guide and worked examples for testing privacy and recovering a failed
   simulation. Package checks now compile and run the tutorials, play an MCP
@@ -63,6 +66,13 @@ available via `git log`.
 - Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.
 
 ### Changed
+- Coup now uses one `coup` definition for the Ouster browser, player
+  adapters, bots, training, simulation and replay. Use `coup.create(options,
+  { seed })` and typed moves instead of `new CoupGame()` and action strings.
+  `createCoupBot(style)` takes its evidence from a seat's view. Seeded deals,
+  challenge outcomes and the 40 policy slots match the previous game.
+- `CoupAEC` and `LiarsDiceAEC` share `SessionAEC`. Both reference games
+  and their conformance tests run against an isolated package installation.
 - Liar’s Dice now uses one `liarsDice` definition for browser play, bots,
   player adapters, training and replay. Use `await liarsDice.create(options,
   { seed })` and typed `bid` and `liar` moves in place of the example's

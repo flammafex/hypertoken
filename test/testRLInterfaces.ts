@@ -14,13 +14,14 @@
  * limitations under the License.
  */
 
-import { deepStrictEqual, strictEqual } from "node:assert";
+import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert";
+import { mulberry32, RuleEngine } from "hypertoken-monorepo/engine";
+import { SessionAEC } from "hypertoken-monorepo/rl";
 import type { Observation, Space } from "../ai/interface/Gym.js";
 import type { AECEnvironment } from "../ai/interface/PettingZoo.js";
-import { mulberry32 } from "../core/random.js";
 import { BlackjackAEC } from "../examples/blackjack/BlackjackAEC.js";
 import { BlackjackEnv } from "../examples/blackjack/BlackjackEnv.js";
-import { CoupAEC } from "../examples/coup/CoupAEC.js";
+import { coup, CoupAEC, coupRL, type CoupMatch, type CoupMoves, type CoupPlayerView } from "../examples/coup/index.js";
 import { CuttleAEC } from "../examples/cuttle/CuttleAEC.js";
 import { HanabiAEC } from "../examples/hanabi/HanabiAEC.js";
 import { LiarsDiceAEC } from "../examples/liars-dice/LiarsDiceAEC.js";
@@ -142,6 +143,53 @@ async function main(): Promise<void> {
       }
     });
   }
+
+  await test("SessionAEC selects the match actor and releases even a partially bound episode", async () => {
+    const matches: CoupMatch[] = [];
+    class Episode extends SessionAEC<CoupPlayerView, CoupMoves> {
+      constructor(players: string[]) {
+        super({
+          players, policy: coupRL(),
+          async createMatch(seed) {
+            const game = await coup.create({}, { seed });
+            matches.push(game);
+            // Start at a response window: the actor is not the first agent.
+            await game.play("player_0", { type: "exchange" });
+            return game;
+          },
+        });
+      }
+      protected onStep() {}
+      render() {}
+    }
+    throws(() => new Episode(["player_0", "player_0"]), RangeError);
+    const invalid = new Episode(["player_0", "unknown"]);
+    await rejects(invalid.reset(7));
+    strictEqual(matches[0].engine.isClosed, true);
+    deepStrictEqual(invalid.agents, []);
+    throws(() => invalid.observe("player_0"));
+
+    const env = new Episode(["player_0", "player_1"]);
+    try {
+      await env.reset(7);
+      strictEqual(env.agentSelection(), "player_1");
+      const engine = matches[1].engine;
+      const rules = new RuleEngine(engine);
+      engine.useRuleEngine(rules);
+      rules.addRule("after-commit", () => true, () => new Promise<void>(resolve => setImmediate(resolve)));
+      await env.step(23);
+      strictEqual(engine.isIdle, true, "the next seat must be able to act immediately");
+      strictEqual(env.agentSelection(), "player_0");
+      assert(env.observe("player_0").slice(-20).some(Boolean), "exchange should be visible");
+      await env.reset(42);
+      strictEqual(matches[1].engine.isClosed, true);
+      assert(!env.observe("player_0").slice(-20).some(Boolean), "old exchange survived reset");
+    } finally {
+      await env.close();
+    }
+    strictEqual(matches[2].engine.isClosed, true);
+    throws(() => env.observe("player_0"));
+  });
 
   await test("Vectorized Poker retains both terminal rewards across auto-reset", async () => {
     async function run() {

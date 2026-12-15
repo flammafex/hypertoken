@@ -1,6 +1,6 @@
 # Liar’s Dice
 
-Liar’s Dice is the reference game for [migrating to `defineGame()`](../api/migration.md#port-one-game-at-a-time).
+Liar’s Dice is a reference game for [migrating to `defineGame()`](../api/migration.md#port-one-game-at-a-time).
 The browser table, bots and training environment all use `liarsDice` from
 `examples/liars-dice/LiarsDiceGame.ts`. A challenge is a useful test of a
 hidden-information game: everyone learns the old roll, but each player sees
@@ -107,8 +107,9 @@ rerolling.
 npm run bridge -- --env liars-dice --players 3 --dice 5
 ```
 
-`LiarsDiceAEC` hosts one match per episode. It uses the same RL adapter for
-each seat. Use it in [TypeScript](../ai/rl-environments.md) or through the
+`LiarsDiceAEC` uses [SessionAEC](../ai/rl-environments.md#host-a-defined-game)
+to host one match per episode and bind an RL adapter to each seat.
+Use it in [TypeScript](../ai/rl-environments.md) or through the
 [Python bridge](../ai/python-bridge.md).
 
 - **Action IDs** stay fixed as bids disappear. `0` challenges; a bid maps to

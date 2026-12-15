@@ -15,14 +15,10 @@
  */
 
 // Ouster web app: one person against 1 to 5 computer players on this device.
-// Ouster is the player-facing name; the engine underneath is examples/coup
-// (CoupGame, CoupBot), and the 7-coin "Oust" move is the engine's coup:<n>.
+// Ouster is the player-facing name; the 7-coin "Oust" move is called coup.
 //
-// Hidden information: the table is drawn only from game.getObservation(me)
-// (deep-copied). Bots get their own copied observation plus the public log of
-// {player, action} moves, minus exchange keeps and lose-a-card choices. The
-// feed is written here from that same log and from what everyone can see
-// change (coins, revealed cards). Raw engine messages are never shown.
+// The human adapter supplies the table and the menu. Bots decide behind
+// their own sessions. The feed uses public moves and visible changes.
 
 // ============================================================================
 // Constants
@@ -62,11 +58,13 @@ const STYLES = {
   balanced: { label: 'Balanced', blurb: 'Bluffs now and then' },
   bold: { label: 'Bold', blurb: 'Bluffs and challenges a lot' },
 };
-const ACTION_ROLE = { tax: 'duke', assassinate: 'assassin', steal: 'captain', exchange: 'ambassador' };
 const STORE_KEY = 'coup:setup';
 const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
 // ?pace=0.1 speeds the computer up for automated checks; normal play ignores it.
-const PACE = Math.min(1, Math.max(0.01, Number(new URLSearchParams(location.search).get('pace')) || 1));
+const params = new URLSearchParams(location.search);
+const PACE = Math.min(1, Math.max(0.01, Number(params.get('pace')) || 1));
+const seedParam = params.get('seed');
+const FIXED_SEED = /^\d+$/.test(seedParam) && Number(seedParam) <= 0xffffffff ? Number(seedParam) : null;
 
 // ============================================================================
 // DOM
@@ -102,15 +100,13 @@ const S = {
   game: null,
   n: 0,
   me: 0,
-  players: [],      // { name, shape, style, human, bot }
+  players: [],      // { name, shape, style, human }
   token: 0,
-  log: [],          // public { player, action } moves (no keep:/lose:)
-  feed: [],         // { kind: 'turn'|'event', text, seat }
   claims: [],       // per player: { role: { n, status: null|'proven'|'caught' } }
   tags: new Map(),  // seat -> { text, kind } (short-lived: "lets it go")
   fx: [],           // pending seat effects: { seat, kind, text }
   thinking: null,
-  ask: null,        // { kind, valid, resolve }
+  ask: null,        // { kind, menu, resolve }
   aim: null,        // 'steal' | 'assassinate' | 'coup' while picking a target
   exSel: new Set(),
   event: '',
@@ -189,13 +185,10 @@ function seatOrder() {
   return out;
 }
 
-function obsOf(i) {
-  return JSON.parse(JSON.stringify(S.game.getObservation(i)));
-}
-
 /** Everything the human may see, as plain data. */
 function view() {
-  const o = obsOf(S.me);
+  const menu = S.game.observe();
+  const o = menu.view;
   const seats = [];
   for (let i = 0; i < S.n; i++) {
     if (i === S.me) {
@@ -206,7 +199,11 @@ function view() {
       seats.push({ coins: p.coins, hidden: p.cardCount, revealed: [...p.revealedCards], alive: p.alive });
     }
   }
-  return { o, seats };
+  return { o, seats, menu };
+}
+
+function forcedOust(menu) {
+  return menu.choices.length > 0 && menu.choices.every(c => c.move.type === 'coup');
 }
 
 // ============================================================================
@@ -282,27 +279,30 @@ async function startGame() {
   S.token += 1;
   const token = S.token;
   if (S.ask) { const a = S.ask; S.ask = null; a.resolve(null); }
+  S.onWatch?.();
+  S.onWatch = null;
   releasePause();
 
   const n = setup.count + 1;
-  const seed = crypto.getRandomValues(new Uint32Array(1))[0];
-  const game = new mod.CoupGame(new mod.Engine(), { numPlayers: n, seed });
-  await game.ready;
-  if (!live(token)) return;
+  const seed = FIXED_SEED ?? crypto.getRandomValues(new Uint32Array(1))[0];
+  const me = FIXED_SEED === null ? Math.floor(Math.random() * n) : 0;
+  const game = await mod.openTable({ seed, me, styles: setup.styles.slice(0, n - 1) });
+  if (!live(token)) return game.close();
 
+  const previous = S.game;
   S.game = game;
+  await previous?.close();
+  if (!live(token)) return;
   S.n = n;
-  S.me = Math.floor(Math.random() * n);
+  S.me = me;
   S.players = [];
   for (let i = 0; i < n; i++) S.players.push(null);
-  S.players[S.me] = { name: 'You', shape: 'star', style: null, human: true, bot: null };
+  S.players[S.me] = { name: 'You', shape: 'star', style: null, human: true };
   seatOrder().forEach((seat, k) => {
     const r = RIVALS[k];
     const style = setup.styles[k];
-    S.players[seat] = { name: r.name, shape: r.shape, style, human: false, bot: mod.createCoupBot({ style, seed: (seed + 7919 * (k + 1)) >>> 0 }) };
+    S.players[seat] = { name: r.name, shape: r.shape, style, human: false };
   });
-  S.log = [];
-  S.feed = [];
   S.claims = S.players.map(() => ({}));
   S.tags.clear();
   S.fx = [];
@@ -354,19 +354,20 @@ async function actionTurn(token, o) {
   if (p === S.me) {
     const choice = await askHuman('action');
     if (!live(token) || !choice) return null;
-    return submit(token, p, choice);
+    return submit(token, choice);
   }
   await think(token, p, 'action');
   if (!live(token)) return null;
-  return submit(token, p, botChoose(p));
+  return submit(token, S.game.chooseBot(p));
 }
 
 function respondersFor(o) {
   const actor = o.phase === 'block_challenge' ? o.pendingBlock?.player : o.pendingAction?.player;
+  const active = S.game.activeSeats();
   const order = [];
   for (let k = 1; k < S.n; k++) {
     const i = (actor + k) % S.n;
-    if (S.game.getValidActions(i).length) order.push(i);
+    if (active.includes(i)) order.push(i);
   }
   return order;
 }
@@ -375,23 +376,26 @@ async function responseWindow(token, o) {
   const order = respondersFor(o);
   if (!order.length) return false;
   S.tags.clear();
+  let pass;
   const passTag = o.phase === 'block' ? (o.pendingAction?.type === 'foreign_aid' ? "Doesn't block" : 'Lets it happen') : 'Lets it go';
   if (order.includes(S.me)) {
     const choice = await askHuman(o.phase);
     if (!live(token) || !choice) return null;
-    if (choice !== 'pass') return submit(token, S.me, choice);
+    if (!choice.passes) return submit(token, choice);
+    pass = choice;
     S.tags.set(S.me, { text: passTag, kind: 'pass' });
   }
   for (const b of order) {
     if (b === S.me) continue;
     await think(token, b, 'respond');
     if (!live(token)) return null;
-    const choice = botChoose(b);
-    if (choice !== 'pass') return submit(token, b, choice);
+    const choice = S.game.chooseBot(b);
+    if (!choice.passes) return submit(token, choice);
+    pass ??= choice;
     S.tags.set(b, { text: passTag, kind: 'pass' });
     render();
   }
-  return submit(token, order.includes(S.me) ? S.me : order[0], 'pass', { allPassed: true });
+  return submit(token, pass);
 }
 
 async function solo(token, p, kind) {
@@ -399,11 +403,11 @@ async function solo(token, p, kind) {
   if (p === S.me) {
     const choice = await askHuman(kind);
     if (!live(token) || !choice) return null;
-    return submit(token, p, choice);
+    return submit(token, choice);
   }
   await think(token, p, kind === 'exchange' ? 'action' : 'respond');
   if (!live(token)) return null;
-  return submit(token, p, botChoose(p));
+  return submit(token, S.game.chooseBot(p));
 }
 
 function askHuman(kind) {
@@ -411,35 +415,23 @@ function askHuman(kind) {
     S.thinking = null;
     S.aim = null;
     S.exSel = new Set();
-    S.ask = { kind, valid: S.game.getValidActions(S.me), resolve };
-    const { o } = view();
+    const menu = S.game.observe();
+    S.ask = { kind, menu, resolve };
     // Forced oust at 10+ coins: go straight to picking a target.
-    if (kind === 'action' && o.myCoins >= 10) S.aim = 'coup';
+    if (forcedOust(menu)) S.aim = 'coup';
     render();
     if (kind === 'exchange') openExchange();
     else focusActions();
   });
 }
 
-function answer(action) {
+function answer(choice) {
   const a = S.ask;
-  if (!a || !a.valid.includes(action)) return;
+  if (!a || !choice) return;
   S.ask = null;
   S.aim = null;
   closeDialog(el.exchangeDialog);
-  a.resolve(action);
-}
-
-function botChoose(p) {
-  const valid = S.game.getValidActions(p);
-  let choice = null;
-  try {
-    choice = S.players[p].bot.chooseAction(obsOf(p), valid, S.log.map((e) => ({ ...e })), p);
-  } catch {
-    choice = null;
-  }
-  if (!valid.includes(choice)) choice = valid.includes('pass') ? 'pass' : valid[0];
-  return choice;
+  a.resolve(S.game.chooseHuman(a.menu, choice));
 }
 
 function pace() { return PACE * (S.watching ? 0.4 : setup.fast ? 0.45 : 1); }
@@ -474,14 +466,13 @@ function releasePause() {
   rs.forEach((r) => r());
 }
 
-async function submit(token, p, action, opts = {}) {
+async function submit(token, choice) {
   const before = view();
-  const res = await S.game.action(p, action);
+  const move = await choice.submit();
   if (!live(token)) return null;
-  if (!res.success) return false;
-  if (!/^(keep|lose):/.test(action)) S.log.push({ player: p, action });
+  if (!move) return false;
   const after = view();
-  narrate(p, action, before, after, opts);
+  narrate(choice.seat, move, before, after);
   S.tags.clear();
   render();
 
@@ -498,9 +489,8 @@ async function submit(token, p, action, opts = {}) {
 // ============================================================================
 // Narration: one feed entry per move, built from public changes only
 // ============================================================================
-function narrate(p, action, before, after, opts) {
-  const [verb, arg] = action.split(':');
-  const t = arg !== undefined && /^\d+$/.test(arg) ? Number(arg) : null;
+function narrate(p, move, before, after) {
+  const verb = move.type;
   const bo = before.o;
   const ao = after.o;
   const pa = bo.pendingAction;
@@ -511,8 +501,8 @@ function narrate(p, action, before, after, opts) {
 
   switch (bo.phase) {
     case 'action':
-      lines.push(describeMove(p, verb, t));
-      markClaim(p, ACTION_ROLE[verb]);
+      lines.push(describeMove(p, verb, move.payload?.target));
+      markClaim(p, ao.pendingAction?.claimedRole);
       break;
     case 'challenge':
       if (verb === 'challenge') {
@@ -538,8 +528,8 @@ function narrate(p, action, before, after, opts) {
       break;
     case 'block':
       if (verb === 'block') {
-        lines.push(blockSentence(pa, { player: p, claimedRole: arg }));
-        markClaim(p, arg);
+        lines.push(blockSentence(pa, ao.pendingBlock));
+        markClaim(p, move.payload.role);
         if (p === S.me) S.stats.blocks += 1;
       } else if (pa.type === 'foreign_aid') {
         lines.push('Nobody blocks the foreign aid.');
@@ -579,7 +569,9 @@ function narrate(p, action, before, after, opts) {
   for (let i = 0; i < S.n; i++) {
     const was = before.seats[i];
     const now = after.seats[i];
-    const fresh = now.revealed.slice(was.revealed.length);
+    // The second loss may be the first card in hand order.
+    const fresh = [...now.revealed];
+    for (const role of was.revealed) fresh.splice(fresh.indexOf(role), 1);
     for (const r of fresh) {
       lines.push(`${who(i)} ${vb(i, 'reveal', 'reveals')} ${/^[aeiou]/i.test(r) ? 'an' : 'a'} ${roleName(r)} and ${vb(i, 'lose', 'loses')} that influence.`);
     }
@@ -626,7 +618,6 @@ function narrate(p, action, before, after, opts) {
 }
 
 function addFeed(entry) {
-  S.feed.push(entry);
   const li = document.createElement('li');
   li.className = `dispatch dispatch-${entry.kind}`;
   if (entry.kind === 'turn') {
@@ -659,9 +650,8 @@ function render() {
 function targetVerbs() {
   if (!S.ask || S.ask.kind !== 'action' || !S.aim) return new Map();
   const map = new Map();
-  for (const a of S.ask.valid) {
-    const [verb, arg] = a.split(':');
-    if (verb === S.aim) map.set(Number(arg), a);
+  for (const { label, move } of S.ask.menu.choices) {
+    if (move.type === S.aim) map.set(move.payload.target, label);
   }
   return map;
 }
@@ -770,7 +760,7 @@ function renderStage(v) {
       if (p === S.me) {
         kicker = 'Your move';
         tone = 'is-you';
-        body = o.myCoins >= 10
+        body = forcedOust(v.menu)
           ? `<p class="stage-lede">You have ${o.myCoins} coins, so you must oust someone.</p><p class="stage-note">Tap the player you want to knock a card from.</p>`
           : S.aim
             ? `<p class="stage-lede">${esc(aimPrompt(S.aim))}</p><p class="stage-note">Tap a highlighted player, or pick them in the bar below.</p>`
@@ -784,7 +774,7 @@ function renderStage(v) {
     case 'challenge':
       kicker = 'Challenge?';
       tone = 'is-claim';
-      body = pendingBlockHtml(pa) + `<p class="stage-note">${esc(windowNote(o))}</p>`;
+      body = pendingBlockHtml(pa) + `<p class="stage-note">${esc(windowNote(v))}</p>`;
       break;
     case 'block':
       kicker = 'Block?';
@@ -794,7 +784,7 @@ function renderStage(v) {
     case 'block_challenge':
       kicker = 'Challenge the block?';
       tone = 'is-claim';
-      body = pendingBlockHtml(pa, true) + claimBlock(pb.player, pb.claimedRole, blockSentence(pa, pb)) + `<p class="stage-note">${esc(windowNote(o))}</p>`;
+      body = pendingBlockHtml(pa, true) + claimBlock(pb.player, pb.claimedRole, blockSentence(pa, pb)) + `<p class="stage-note">${esc(windowNote(v))}</p>`;
       break;
     case 'lose_influence': {
       const m = o.mustLoseInfluence;
@@ -830,10 +820,9 @@ function renderStage(v) {
   }
 }
 
-function windowNote(o) {
-  const eligible = respondersFor(o);
+function windowNote({ o, menu }) {
   if (o.phase === 'challenge' && o.pendingAction.player === S.me) return 'Waiting to see if anyone challenges you.';
-  if (eligible.includes(S.me)) return 'If the claim is a lie, the liar loses a card. If it\'s true, you do.';
+  if (menu.choices.length) return 'If the claim is a lie, the liar loses a card. If it\'s true, you do.';
   return 'Waiting to see if anyone challenges.';
 }
 
@@ -871,7 +860,7 @@ function cardFace(role, extra = '') {
 function renderMe(v) {
   const o = v.o;
   const me = v.seats[S.me];
-  const losing = S.ask?.kind === 'lose';
+  const losses = S.ask?.kind === 'lose' ? S.ask.menu.choices : [];
   el.me.classList.toggle('is-turn', o.currentPlayer === S.me && o.phase === 'action');
   el.me.classList.toggle('is-out', !me.alive);
   el.me.classList.toggle('is-acting', !!S.ask);
@@ -882,8 +871,9 @@ function renderMe(v) {
     if (c.revealed) {
       return `<div class="card role-${c.role} is-lost" role="img" aria-label="${roleName(c.role)}, lost">${cardFace(c.role, '<span class="card-stamp" aria-hidden="true">Lost</span>')}</div>`;
     }
-    if (losing) {
-      return `<button class="card role-${c.role} is-pickable" type="button" data-act="lose:${idx}" aria-label="Reveal your ${roleName(c.role)} and lose it">${cardFace(c.role)}</button>`;
+    const loss = losses.find(choice => choice.move.payload.index === idx);
+    if (loss) {
+      return `<button class="card role-${c.role} is-pickable" type="button" data-act="${loss.label}" aria-label="Reveal your ${roleName(c.role)} and lose it">${cardFace(c.role)}</button>`;
     }
     return `<div class="card role-${c.role}" role="img" aria-label="${roleName(c.role)}: ${ROLE[c.role].does}. ${ROLE[c.role].blocks}.">${cardFace(c.role)}</div>`;
   }).join('');
@@ -924,18 +914,21 @@ function renderBar(v) {
     prompt = pa.type === 'foreign_aid'
       ? `${claimSentence(pa)} Block it by claiming Duke?`
       : `${claimSentence(pa)} Block?`;
-    const blocks = a.valid.filter((x) => x.startsWith('block:'));
-    html = blocks.map((b) => {
-      const role = b.split(':')[1];
+    const blocks = a.menu.choices.filter(c => c.move.type === 'block');
+    html = blocks.map(({ label, move }) => {
+      const { role } = move.payload;
       const held = o.myCards.some((c) => !c.revealed && c.role === role);
-      return moveButton({ act: b, name: `Block as ${roleName(role)}`, sub: ROLE[role].blocks, role, held });
+      return moveButton({ act: label, name: `Block as ${roleName(role)}`, sub: ROLE[role].blocks, role, held });
     }).join('') + `<button class="move" type="button" data-act="pass" data-key="p"><span class="move-name">${pa.type === 'foreign_aid' ? 'Let it through' : 'Let it happen'}</span><span class="move-sub">${esc(passSub(pa))}</span></button>`;
   } else if (a.kind === 'lose') {
-    const hidden = o.myCards.map((c, i) => ({ c, i })).filter((x) => !x.c.revealed);
-    prompt = hidden.length === 1 ? 'Reveal your last card. You will be out.' : 'Pick a card to reveal. You lose its influence.';
-    html = hidden.map(({ c, i }) => `<button class="move role-${c.role} has-role" type="button" data-act="lose:${i}">${glyph(c.role, 'glyph-sm')}<span class="move-name">Reveal ${roleName(c.role)}</span><span class="move-sub">${hidden.length === 1 ? 'Your last card' : `Keep the other`}</span></button>`).join('');
+    const last = a.menu.choices.length === 1;
+    prompt = last ? 'Reveal your last card. You will be out.' : 'Pick a card to reveal. You lose its influence.';
+    html = a.menu.choices.map(({ label, move }) => {
+      const { role } = o.myCards[move.payload.index];
+      return `<button class="move role-${role} has-role" type="button" data-act="${label}">${glyph(role, 'glyph-sm')}<span class="move-name">Reveal ${roleName(role)}</span><span class="move-sub">${last ? 'Your last card' : 'Keep the other'}</span></button>`;
+    }).join('');
   } else if (a.kind === 'exchange') {
-    const keep = o.myCards.filter((c) => !c.revealed).length;
+    const keep = keepCount();
     prompt = `Pick ${keep} ${keep === 1 ? 'card' : 'cards'} to keep.`;
     html = '<button class="move move-primary" type="button" data-ui="exchange"><span class="move-name">Choose cards</span><span class="move-sub">Open the exchange</span></button>';
   }
@@ -954,19 +947,19 @@ function passSub(pa) {
 }
 
 function actionBar(o, a) {
-  const valid = a.valid;
+  const { choices } = a.menu;
   const coins = o.myCoins;
   const hand = o.myCards.filter((c) => !c.revealed).map((c) => c.role);
   const has = (r) => hand.includes(r);
-  const targetsFor = (verb) => valid.filter((x) => x.startsWith(`${verb}:`));
+  const targetsFor = (verb) => choices.filter(c => c.move.type === verb);
 
   if (S.aim) {
-    const forced = coins >= 10;
+    const forced = forcedOust(a.menu);
     const order = seatOrder();
-    const list = targetsFor(S.aim).sort((x, y) => order.indexOf(Number(x.split(':')[1])) - order.indexOf(Number(y.split(':')[1])));
+    const list = targetsFor(S.aim).sort((x, y) => order.indexOf(x.move.payload.target) - order.indexOf(y.move.payload.target));
     const v = view();
-    const html = list.map((act) => {
-      const t = Number(act.split(':')[1]);
+    const html = list.map(({ label: act, move }) => {
+      const t = move.payload.target;
       const k = order.indexOf(t) + 1;
       return `<button class="move move-target" type="button" data-act="${act}" data-key="${k}">${badge(t, 'badge-sm')}<span class="move-name">${esc(S.players[t].name)}</span><span class="move-sub">${plural(v.seats[t].coins, 'coin')} · ${plural(v.seats[t].hidden, 'card')}</span></button>`;
     }).join('') + (forced ? '' : '<button class="move move-cancel" type="button" data-ui="cancel"><span class="move-name">Back</span><span class="move-sub">Pick another move</span></button>');
@@ -976,11 +969,8 @@ function actionBar(o, a) {
     return { prompt, html };
   }
 
-  const one = (verb) => {
-    const list = targetsFor(verb);
-    return list.length === 1 ? list[0] : null;
-  };
-  const targetName = (act) => S.players[Number(act.split(':')[1])].name;
+  const targetName = (list) => S.players[list[0].move.payload.target].name;
+  const aim = (list, verb) => list.length === 1 ? list[0].label : list.length ? `aim:${verb}` : null;
   const steal = targetsFor('steal');
   const assn = targetsFor('assassinate');
   const coup = targetsFor('coup');
@@ -990,15 +980,15 @@ function actionBar(o, a) {
     { act: 'tax', name: 'Tax', sub: '+3 coins', role: 'duke', held: has('duke') },
     { act: 'exchange', name: 'Exchange', sub: 'Swap with the deck', role: 'ambassador', held: has('ambassador') },
     {
-      act: one('steal') || (steal.length ? 'aim:steal' : null), name: one('steal') ? `Steal from ${targetName(one('steal'))}` : 'Steal',
+      act: aim(steal, 'steal'), name: steal.length === 1 ? `Steal from ${targetName(steal)}` : 'Steal',
       sub: steal.length ? 'Take 2 coins' : 'Nobody has coins', role: 'captain', held: has('captain'), disabled: !steal.length,
     },
     {
-      act: one('assassinate') || (assn.length ? 'aim:assassinate' : null), name: one('assassinate') ? `Assassinate ${targetName(one('assassinate'))}` : 'Assassi\u00ADnate',
+      act: aim(assn, 'assassinate'), name: assn.length === 1 ? `Assassinate ${targetName(assn)}` : 'Assassi\u00ADnate',
       sub: coins >= 3 ? 'Pay 3 · Contessa blocks' : 'Needs 3 coins', role: 'assassin', held: has('assassin'), disabled: !assn.length,
     },
     {
-      act: one('coup') || (coup.length ? 'aim:coup' : null), name: one('coup') ? `Oust ${targetName(one('coup'))}` : 'Oust',
+      act: aim(coup, 'coup'), name: coup.length === 1 ? `Oust ${targetName(coup)}` : 'Oust',
       sub: coins >= 7 ? 'Pay 7 · can\'t be stopped' : 'Needs 7 coins', disabled: !coup.length, primary: coup.length > 0,
     },
   ];
@@ -1058,13 +1048,14 @@ function focusActions() {
 // Input
 // ============================================================================
 function handleAct(act) {
+  if (!S.ask) return;
   if (act.startsWith('aim:')) {
     S.aim = act.slice(4);
     render();
     focusActions();
     return;
   }
-  answer(act);
+  answer(S.ask.menu.choices.find(c => c.label === act));
 }
 
 el.app.addEventListener('click', (e) => {
@@ -1087,7 +1078,7 @@ document.addEventListener('keydown', (e) => {
   if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
   const k = e.key.toLowerCase();
   if (k === 'escape') {
-    if (S.aim && S.ask && view().o.myCoins < 10) { S.aim = null; render(); focusActions(); e.preventDefault(); }
+    if (S.aim && S.ask && !forcedOust(S.ask.menu)) { S.aim = null; render(); focusActions(); e.preventDefault(); }
     else if (el.dispatches.classList.contains('is-open')) toggleLog(false);
     return;
   }
@@ -1117,11 +1108,14 @@ el.dispatchesClose.addEventListener('click', () => toggleLog(false));
 // ============================================================================
 // Exchange
 // ============================================================================
+function keepCount() {
+  return S.ask.menu.choices[0].move.payload.indices.length;
+}
+
 function openExchange() {
   if (!S.ask || S.ask.kind !== 'exchange') return;
-  const o = view().o;
-  const options = o.exchangeOptions || [];
-  const keep = o.myCards.filter((c) => !c.revealed).length;
+  const options = S.ask.menu.view.exchangeOptions;
+  const keep = keepCount();
   el.exchangeTitle.textContent = `Pick ${keep} ${keep === 1 ? 'card' : 'cards'} to keep`;
   el.exchangeCards.innerHTML = options.map((r, i) => {
     const from = i < keep ? 'In your hand' : 'From the deck';
@@ -1146,9 +1140,9 @@ function syncExchange(keep) {
 
 el.exchangeCards.addEventListener('click', (e) => {
   const b = e.target.closest('[data-ex]');
-  if (!b) return;
+  if (!b || S.ask?.kind !== 'exchange') return;
   const i = Number(b.dataset.ex);
-  const keep = view().o.myCards.filter((c) => !c.revealed).length;
+  const keep = keepCount();
   if (S.exSel.has(i)) S.exSel.delete(i);
   else {
     if (keep === 1) S.exSel.clear();
@@ -1158,8 +1152,8 @@ el.exchangeCards.addEventListener('click', (e) => {
 });
 
 el.exchangeConfirm.addEventListener('click', () => {
-  const act = `keep:${[...S.exSel].sort((x, y) => x - y).join(',')}`;
-  if (S.ask?.valid.includes(act)) answer(act);
+  if (S.ask?.kind !== 'exchange' || S.exSel.size !== keepCount()) return;
+  answer(S.ask.menu.choices.find(c => c.move.payload.indices.every(i => S.exSel.has(i))));
 });
 
 // ============================================================================
@@ -1199,7 +1193,8 @@ function finish(winner) {
   el.watchGame.hidden = true;
   S.onWatch = null;
   closeDialog(el.overDialog);
-  setTimeout(() => openDialog(el.overDialog, { focus: el.playAgain }), reduceMotion.matches ? 0 : 900);
+  const token = S.token;
+  setTimeout(() => { if (live(token)) openDialog(el.overDialog, { focus: el.playAgain }); }, reduceMotion.matches ? 0 : 900);
 }
 
 function listJoin(names) {

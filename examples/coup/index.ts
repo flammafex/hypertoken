@@ -21,18 +21,24 @@
  */
 
 export {
-  CoupGame,
-  CoupConfig,
-  CoupGameState,
-  CoupCard,
-  PlayerState,
-  GamePhase,
-  PendingAction,
+  coup,
+  coupMoveName,
+  seatId,
+  type CoupConfig,
+  type CoupGameState,
+  type CoupCard,
+  type CoupMatch,
+  type CoupMove,
+  type CoupMoves,
+  type CoupPlayerView,
+  type PlayerState,
+  type GamePhase,
+  type PendingAction,
   ROLES,
   ACTIONS,
-  Role,
-  ActionType,
-  getActionSpaceSize,
+  type Role,
+  type ActionType,
 } from "./CoupGame.js";
 
-export { CoupAEC, CoupAECConfig } from "./CoupAEC.js";
+export { createCoupBot, type CoupBot, type CoupBotStyle } from "./CoupBot.js";
+export { CoupAEC, coupActionId, coupRL, type CoupAECConfig } from "./CoupAEC.js";

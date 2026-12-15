@@ -27,12 +27,13 @@ create a new match and bind a new adapter to its player session.
 
 ## Environment interfaces
 
-Import the three environment classes and their types from `hypertoken-monorepo/rl`:
+Import the environment classes and their types from `hypertoken-monorepo/rl`:
 
 | Interface | How play advances |
 |---|---|
 | `GymEnvironment` | One policy takes one action; `step()` returns observation, reward, and done flags. |
 | `AECEnvironment` | Agents take turns. `agentSelection()` identifies the actor and `observe(agent)` returns that seat's numeric features. |
+| `SessionAEC` | An AEC host for a `defineGame()` match with one RL adapter per seat. |
 | `ParallelEnvironment` | One action dictionary advances a simultaneous round; `step()` returns maps keyed by agent. |
 
 | Environment | Interface | Episode |
@@ -41,16 +42,40 @@ Import the three environment classes and their types from `hypertoken-monorepo/r
 | Blackjack (`BlackjackEnv`) | Gym | One round with surrender and additional hand features. |
 | [Cuttle](../examples/cuttle.md) (`CuttleAEC`) | AEC | Two-player card combat; per-state shaping and win/loss rewards. |
 | [Hanabi](../examples/hanabi.md) (`HanabiAEC`) | AEC | Cooperative card play; each player receives the team score change. |
-| [Coup](../examples/coup.md) (`CoupAEC`) | AEC | Bluffing and challenges; surviving player wins. |
+| [Coup](../examples/coup.md) (`CoupAEC`) | AEC | First eligible responder, private exchanges, 120 features and 40 fixed action slots. |
 | [Liar's Dice](../examples/liars-dice.md) (`LiarsDiceAEC`) | AEC | Escalating bids about hidden dice; last player with dice wins. |
 | [Poker](../examples/poker.md) (`PokerAEC`) | AEC | One fresh heads-up Hold'em hand; net chip reward by default, optional shaping. |
 | [Prisoner's Dilemma](../examples/prisoners-dilemma.md) (`PrisonersDilemmaParallel`) | Parallel | A fixed number of simultaneous cooperate/defect rounds in TypeScript. |
 
 Call `await env.reset(seed)` before play. For a controlled run, keep policy randomness separate from game randomness and record the environment configuration, reset seed, and sequence of actions. For a turn-based policy, inspect `actionMask(agent)` on every turn; Cuttle's target action IDs, for example, depend on the current legal choices. AEC `last()` consumes only that agent's accrued reward, and `last(agent)` allows terminal reads after `agents` becomes empty.
 
-Use `await env.close()` when finished. An AEC environment can release resources
-asynchronously. For example, [Liar’s Dice](../examples/liars-dice.md#train-over-the-bridge)
-closes the old match on reset and binds every policy to a new player session.
+Await each `reset()` and `step()` before starting the next operation.
+Use `await env.close()` when finished so the environment can release its match.
+
+## Host a defined game
+
+Extend `SessionAEC<View, Moves>` when a fixed roster of players uses the
+same encoding and action space. See `examples/coup/CoupAEC.ts` and
+`examples/liars-dice/LiarsDiceAEC.ts` in the checkout.
+
+- Pass `players`, `policy`, `createMatch` and an optional default `seed`
+  to `super()`. `policy` is the same `RLPlayerOptions` used for a single
+  seat. The bridge can read the roster and spaces before the first reset.
+  The default `observationSpace()` reports bounds of 0 and 1. Override it
+  if your features use different bounds.
+- `await env.reset(seed)` closes the previous match, calls `createMatch(seed)`
+  and binds a new session per player. The host passes the low 32 bits of an
+  integer seed to the factory. Without a seed the game chooses one.
+- `agentSelection()` follows the first ID in `status.activePlayers`.
+  Only this seat has a nonempty mask, even if several players could
+  [answer a claim](../examples/coup.md#response-windows) in the live match.
+- Implement `onStep(after)` and `render()`. After a successful step, `after`
+  is the **acting seat's** observation of the resulting position. Use public
+  fields for shared infos. For example, `CoupAEC` uses `addReward()` to
+  give `-0.5` to a seat eliminated while play continues. The host applies
+  each adapter's terminal reward once and ends all seats together.
+
+## Run an episode
 
 The example environments live in the checkout. After `npm run build`, run
 this example from the repository root:

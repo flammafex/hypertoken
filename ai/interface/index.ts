@@ -32,6 +32,7 @@ export { createRLAdapter, type RLPlayerFrame, type RLPlayerOptions } from "./RLP
 
 // PettingZoo AEC interface (multi-agent, turn-based)
 export { AECEnvironment, type AECStepResult } from "./PettingZoo.js";
+export { SessionAEC, type SessionAECOptions } from "./SessionAEC.js";
 
 // PettingZoo Parallel interface (multi-agent, simultaneous)
 export {

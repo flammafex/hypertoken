@@ -70,6 +70,7 @@ const requiredFiles = [
   "package/dist/engine/PlayerSession.d.ts",
   "package/dist/engine/PlayerAdapter.d.ts",
   "package/dist/ai/interface/RLPlayer.d.ts",
+  "package/dist/ai/interface/SessionAEC.d.ts",
   "package/dist/mcp/PlayerTools.d.ts",
   "package/dist/mcp/PlayerServer.d.ts",
   "package/dist/network/PeerConnection.js",
@@ -80,6 +81,8 @@ const requiredFiles = [
   "package/dist/examples/blackjack/game.js",
   "package/dist/examples/blackjack/token-sets/standard-deck.json",
   "package/dist/examples/cuttle/CuttleGame.js",
+  "package/dist/examples/coup/CoupGame.js",
+  "package/dist/examples/coup/CoupAEC.js",
   "package/dist/examples/liars-dice/LiarsDiceGame.js",
   "package/dist/examples/liars-dice/LiarsDiceAEC.js",
   "package/LICENSE",
@@ -685,6 +688,7 @@ const { FilesystemAdapter } = await import(packageName + "/storage/filesystem");
 strictEqual(typeof network.ConsensusCore, "function");
 strictEqual(typeof network.AuthoritativeServer, "function");
 strictEqual(typeof rl.AECEnvironment, "function");
+strictEqual(typeof rl.SessionAEC, "function");
 strictEqual(rl.createRLAdapter, pkg.createRLAdapter);
 strictEqual(advanced.listActions().length, 81);
 globalThis.crypto ??= webcrypto;

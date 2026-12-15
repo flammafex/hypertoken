@@ -14,833 +14,372 @@
  * limitations under the License.
  */
 
-/**
- * Coup - Bluffing/Deception Card Game
- *
- * Players bluff about which role cards they hold to take powerful actions.
- * Other players can challenge claims - but if wrong, they lose influence.
- *
- * Roles:
- * - Duke: Tax (take 3 coins), blocks Foreign Aid
- * - Assassin: Assassinate (pay 3, target loses influence)
- * - Captain: Steal (take 2 from another), blocks stealing
- * - Ambassador: Exchange cards, blocks stealing
- * - Contessa: Blocks assassination
- *
- * Last player with influence wins.
- *
- * Engine integration: public actions commit state through game:setState.
- * Use getObservation() rather than getState() for player-facing views.
- */
-
-import { mulberry32, shuffleArray } from "../../core/random.js";
-import { Engine } from "../../engine/Engine.js";
-
-// ============================================================================
-// Types
-// ============================================================================
+import {
+  defineGame, type DeepReadonly, type GameInstance, type GameMove, type GameRandom, type MoveContext,
+} from "hypertoken-monorepo";
+import { shuffleArray } from "hypertoken-monorepo/engine";
 
 export const ROLES = ["duke", "assassin", "captain", "ambassador", "contessa"] as const;
 export type Role = (typeof ROLES)[number];
-
-export const ACTIONS = [
-  "income",      // Take 1 coin (no role)
-  "foreign_aid", // Take 2 coins (blockable by Duke)
-  "coup",        // Pay 7, force lose influence (unblockable)
-  "tax",         // Duke: Take 3 coins
-  "assassinate", // Assassin: Pay 3, target loses influence
-  "steal",       // Captain: Take 2 from target
-  "exchange",    // Ambassador: Draw 2, keep what you want
-] as const;
+export const ACTIONS = ["income", "foreign_aid", "coup", "tax", "assassinate", "steal", "exchange"] as const;
 export type ActionType = (typeof ACTIONS)[number];
+export const CLAIMS = { tax: "duke", assassinate: "assassin", steal: "captain", exchange: "ambassador" } as const;
+const BLOCKS = { foreign_aid: ["duke"], assassinate: ["contessa"], steal: ["captain", "ambassador"] } as const;
+type BlockRole = (typeof BLOCKS)[keyof typeof BLOCKS][number];
+export const COPIES_PER_ROLE = 3;
+export const COUP_COST = 7;
+const ASSASSINATE_COST = 3;
+const MUST_COUP = 10;
 
-export interface CoupCard {
-  role: Role;
-  revealed: boolean;
-}
+export interface CoupConfig { numPlayers?: number }
+export type CoupMoves = {
+  income: void;
+  foreign_aid: void;
+  coup: { target: number };
+  tax: void;
+  assassinate: { target: number };
+  steal: { target: number };
+  exchange: void;
+  challenge: void;
+  pass: void;
+  block: { role: BlockRole };
+  lose: { index: number };
+  keep: { indices: [number] | [number, number] };
+};
+export type CoupMove = GameMove<CoupMoves>;
+export type CoupMatch = GameInstance<CoupGameState, CoupMoves, CoupPlayerView>;
 
-export interface PlayerState {
-  coins: number;
-  cards: CoupCard[];
-  alive: boolean;
-}
-
+export interface CoupCard { role: Role; revealed: boolean }
+export interface PlayerState { coins: number; cards: CoupCard[]; alive: boolean }
 export type GamePhase =
-  | "action"      // Current player chooses action
-  | "challenge"   // Others can challenge the action claim
-  | "block"       // Target can attempt to block
-  | "block_challenge" // Others can challenge the block
-  | "lose_influence"  // Player must choose card to lose
-  | "exchange"    // Ambassador choosing cards
-  | "complete";
+  | "action" | "challenge" | "block" | "block_challenge" | "lose_influence" | "exchange" | "complete";
+interface Claim { player: number; claimedRole: Role }
+export type PendingAction =
+  | { type: "foreign_aid"; player: number; target?: never; claimedRole?: never }
+  | (Claim & { type: "tax" | "exchange"; target?: never })
+  | (Claim & { type: "assassinate" | "steal"; target: number });
 
-export interface PendingAction {
-  type: ActionType;
-  player: number;
-  target?: number;
-  claimedRole?: Role;
-}
-
-export interface CoupGameState {
-  players: PlayerState[];
-  deck: Role[];
+interface PublicTurn {
   currentPlayer: number;
   phase: GamePhase;
   pendingAction: PendingAction | null;
-  pendingBlock: { player: number; claimedRole: Role } | null;
+  pendingBlock: Claim | null;
   mustLoseInfluence: number | null;
-  exchangeCards: Role[] | null;
   winner: number | null;
   lastAction: string | null;
+}
+export interface CoupGameState extends PublicTurn {
+  players: PlayerState[];
+  deck: Role[];
+  exchangeCards: Role[] | null;
   turnNumber: number;
+  /** One slot per public decision. Private keeps and losses never enter this window. */
+  claimWindow: (Claim | null)[];
+}
+export interface CoupPlayerView extends PublicTurn {
+  myCards: CoupCard[];
+  myCoins: number;
+  otherPlayers: {
+    playerIndex: number; coins: number; cardCount: number; revealedCards: Role[]; alive: boolean;
+  }[];
+  exchangeOptions: Role[] | null;
+  recentClaims: Claim[];
 }
 
-export interface CoupConfig {
-  numPlayers?: number;
-  seed?: number | null;
-}
+type Position = DeepReadonly<CoupGameState>;
 
-// ============================================================================
-// Constants
-// ============================================================================
-
-const CARDS_PER_ROLE = 3;
-const STARTING_COINS = 2;
-const COUP_COST = 7;
-const ASSASSINATE_COST = 3;
-const MUST_COUP_THRESHOLD = 10;
-
-// Which roles can block which actions
-const BLOCK_ROLES: Record<string, Role[]> = {
-  foreign_aid: ["duke"],
-  assassinate: ["contessa"],
-  steal: ["captain", "ambassador"],
-};
-
-// ============================================================================
-// Seeded Random
-// ============================================================================
-
-class SeededRandom {
-  private readonly next: () => number;
-
-  constructor(seed = Date.now()) {
-    this.next = mulberry32(seed);
+export function playerCount({ numPlayers = 2 }: CoupConfig): number {
+  if (!Number.isInteger(numPlayers) || numPlayers < 2 || numPlayers > 6) {
+    throw new RangeError("Coup requires 2–6 players");
   }
+  return numPlayers;
+}
 
-  shuffle<T>(array: T[]): T[] {
-    return shuffleArray([...array], Math.floor(this.next() * 2 ** 32));
+export const seatId = (index: number) => `player_${index}`;
+export const seatIndex = (player: string) => Number(player.slice("player_".length));
+
+/** Stable labels for the existing policy slots and browser controls. */
+export function coupMoveName(move: CoupMove): string {
+  switch (move.type) {
+    case "coup": case "assassinate": case "steal": return `${move.type}:${move.payload.target}`;
+    case "block": return `block:${move.payload.role}`;
+    case "lose": return `lose:${move.payload.index}`;
+    case "keep": return `keep:${move.payload.indices.join(",")}`;
+    default: return move.type;
   }
 }
 
-// ============================================================================
-// CoupGame Class
-// ============================================================================
+function shuffle(cards: Role[], random: GameRandom): Role[] {
+  // The original deal and each reshuffle consumed one word to seed Fisher–Yates.
+  return shuffleArray(cards, random.int(2 ** 32));
+}
 
-export class CoupGame {
-  readonly engine: Engine;
-  private config: Required<CoupConfig>;
-  private rng: SeededRandom;
-  readonly ready: Promise<void>;
+// A response window is one decision. Every eligible seat may submit it;
+// the host chooses priority. Seat order gives AEC and simulation their first responder.
+function activeSeats(state: Position): string[] {
+  const { phase, pendingAction, pendingBlock, currentPlayer, mustLoseInfluence } = state;
+  if (phase === "lose_influence") return [seatId(mustLoseInfluence!)];
+  if (phase === "action" || phase === "exchange") return [seatId(currentPlayer)];
+  if (phase === "block" && pendingAction?.target !== undefined) return [seatId(pendingAction.target)];
+  const claimant = phase === "block_challenge" ? pendingBlock!.player : currentPlayer;
+  return state.players.flatMap((p, i) => p.alive && i !== claimant ? [seatId(i)] : []);
+}
 
-  constructor(engine: Engine, config: CoupConfig = {}) {
-    const numPlayers = config.numPlayers ?? 2;
-    if (numPlayers < 2 || numPlayers > 6) {
-      throw new Error("Coup requires 2-6 players");
-    }
-
-    this.engine = engine;
-    this.config = {
-      numPlayers,
-      seed: config.seed ?? null,
-    };
-
-    this.rng = new SeededRandom(this.config.seed ?? undefined);
-    this.ready = this._initState();
-  }
-
-  // ── CRDT state helpers ─────────────────────────────────────────────────────
-
-  private get state(): CoupGameState {
-    return this.engine.session.state.coup as unknown as CoupGameState;
-  }
-
-  private async mergeState(updates: Partial<CoupGameState>): Promise<void> {
-    await this.engine.dispatch("game:setState", { key: "coup", value: updates });
-  }
-
-  private async updateState(update: (draft: CoupGameState) => void): Promise<void> {
-    const draft = this.getState();
-    update(draft);
-    await this.mergeState(draft);
-  }
-
-  // ── Initialization ─────────────────────────────────────────────────────────
-
-  private async _initState(): Promise<void> {
-    const initialState = this._computeInitialState();
-
-    await this.engine.dispatch("game:setState", { key: "coup", value: initialState, replace: true });
-
-    // Create engine agents — influence tracked as a resource
-    for (let i = 0; i < this.config.numPlayers; i++) {
-      await this.engine.dispatch("agent:create", { name: `player-${i}`, meta: { playerIndex: i } });
-      await this.engine.dispatch("agent:giveResource", {
-        name: `player-${i}`,
-        resource: "influence",
-        amount: 2,
-      });
-    }
-
-    await this.engine.dispatch("game:loopInit", { maxTurns: 1000 });
-    await this.engine.dispatch("game:loopStart");
-  }
-
-  private _computeInitialState(): CoupGameState {
-    // Create and shuffle deck (3 of each role)
-    const deck: Role[] = [];
-    for (const role of ROLES) {
-      for (let i = 0; i < CARDS_PER_ROLE; i++) {
-        deck.push(role);
+function menu(view: DeepReadonly<CoupPlayerView>): CoupMove[] {
+  const moves: CoupMove[] = [];
+  switch (view.phase) {
+    case "action": {
+      const targets = view.otherPlayers.filter(p => p.alive);
+      if (view.myCoins < MUST_COUP) moves.push({ type: "income" }, { type: "foreign_aid" });
+      if (view.myCoins >= COUP_COST) {
+        for (const p of targets) moves.push({ type: "coup", payload: { target: p.playerIndex } });
       }
+      if (view.myCoins >= MUST_COUP) break;
+      // Claims and blocks are available even without the corresponding card.
+      moves.push({ type: "tax" });
+      if (view.myCoins >= ASSASSINATE_COST) {
+        for (const p of targets) moves.push({ type: "assassinate", payload: { target: p.playerIndex } });
+      }
+      for (const p of targets) {
+        if (p.coins > 0) moves.push({ type: "steal", payload: { target: p.playerIndex } });
+      }
+      moves.push({ type: "exchange" });
+      break;
     }
-    const shuffledDeck = this.rng.shuffle(deck);
-
-    // Deal 2 cards to each player
-    const players: PlayerState[] = [];
-    for (let i = 0; i < this.config.numPlayers; i++) {
-      players.push({
-        coins: STARTING_COINS,
-        cards: [
-          { role: shuffledDeck.pop()!, revealed: false },
-          { role: shuffledDeck.pop()!, revealed: false },
-        ],
-        alive: true,
+    case "challenge": case "block_challenge":
+      return [{ type: "challenge" }, { type: "pass" }];
+    case "block": {
+      const type = view.pendingAction!.type;
+      if (type === "tax" || type === "exchange") throw new Error("Unblockable claim");
+      for (const role of BLOCKS[type]) moves.push({ type: "block", payload: { role } });
+      moves.push({ type: "pass" });
+      break;
+    }
+    case "lose_influence":
+      view.myCards.forEach((card, index) => {
+        if (!card.revealed) moves.push({ type: "lose", payload: { index } });
       });
+      break;
+    case "exchange": {
+      const count = view.exchangeOptions!.length;
+      // Two draws plus one or two live cards. Keep indices are strictly increasing.
+      for (let i = 0; i < count; i++) {
+        if (count === 3) moves.push({ type: "keep", payload: { indices: [i] } });
+        else for (let j = i + 1; j < count; j++) moves.push({ type: "keep", payload: { indices: [i, j] } });
+      }
+      break;
     }
+  }
+  return moves;
+}
 
+// Retain the same 30 public decisions used by the bots, plus the claim
+// currently being challenged. No bot needs a host log or mutable memory.
+const CLAIM_MEMORY = 30;
+function publicMove<Payload = void>(
+  play: (context: MoveContext<CoupGameState>, payload: Payload) => Position,
+) {
+  return {
+    apply(context: MoveContext<CoupGameState>, payload: Payload): Position {
+      const next = play(context, payload);
+      const claim = next.phase === "challenge" ? next.pendingAction : next.phase === "block_challenge" ? next.pendingBlock : null;
+      const entry = claim?.claimedRole ? { player: claim.player, claimedRole: claim.claimedRole } : null;
+      return { ...next, claimWindow: [...context.state.claimWindow.slice(-CLAIM_MEMORY), entry] };
+    },
+  };
+}
+
+function coins(state: Position, seat: number, amount: number): Position {
+  return { ...state, players: state.players.map((p, i) => i === seat ? { ...p, coins: p.coins + amount } : p) };
+}
+
+function hand(state: Position, seat: number, cards: CoupCard[]): Position {
+  const players = [...state.players];
+  players[seat] = { ...players[seat], cards, alive: cards.some(c => !c.revealed) };
+  return { ...state, players };
+}
+
+function advance(state: Position, lastAction: string): Position {
+  let next = state.currentPlayer;
+  do next = (next + 1) % state.players.length;
+  while (!state.players[next].alive);
+  return {
+    ...state, phase: "action", currentPlayer: next, turnNumber: state.turnNumber + 1,
+    pendingAction: null, pendingBlock: null, lastAction,
+  };
+}
+
+function attack(state: Position, target: number, lastAction: string): Position {
+  // An attack is spent. Only challenge losses may have an action to resume.
+  return {
+    ...state, phase: "lose_influence", mustLoseInfluence: target,
+    pendingAction: null, pendingBlock: null, lastAction,
+  };
+}
+
+function resolveAction(state: Position, allowBlock: boolean): Position {
+  const pending = state.pendingAction!;
+  const { player, target } = pending;
+  if (allowBlock && target !== undefined) {
+    return { ...state, phase: "block", lastAction: "No challenge - proceeding to block phase" };
+  }
+  switch (pending.type) {
+    case "foreign_aid": return advance(coins(state, player, 2), "Foreign aid successful (+2 coins)");
+    case "tax": return advance(coins(state, player, 3), "Tax successful (+3 coins)");
+    case "assassinate":
+      return attack(state, pending.target, `Assassination proceeds - player ${pending.target} must lose influence`);
+    case "steal": {
+      const stolen = Math.min(2, state.players[pending.target].coins);
+      return advance(coins(coins(state, pending.target, -stolen), player, stolen), `Steal successful (${stolen} coins)`);
+    }
+    case "exchange": {
+      const held = state.players[player].cards.filter(c => !c.revealed).map(c => c.role);
+      return {
+        ...state, phase: "exchange", deck: state.deck.slice(0, -2),
+        exchangeCards: [...held, ...state.deck.slice(-2).reverse()], lastAction: "Exchange - choose cards to keep",
+      };
+    }
+  }
+}
+
+function challenge({ state, player, random }: MoveContext<CoupGameState>): Position {
+  const challenger = seatIndex(player);
+  const block = state.pendingBlock;
+  const claim = block ?? state.pendingAction!;
+  const claimant = claim.player;
+  const role = claim.claimedRole!;
+  const cards = [...state.players[claimant].cards];
+  const proof = cards.findIndex(c => !c.revealed && c.role === role);
+  if (proof >= 0) {
+    const deck = shuffle([...state.deck, role], random);
+    cards[proof] = { role: deck.pop()!, revealed: false };
     return {
-      players,
-      deck: shuffledDeck,
-      currentPlayer: 0,
-      phase: "action",
-      pendingAction: null,
-      pendingBlock: null,
-      mustLoseInfluence: null,
-      exchangeCards: null,
-      winner: null,
-      lastAction: null,
-      turnNumber: 0,
+      ...hand(state, claimant, cards), deck, phase: "lose_influence", mustLoseInfluence: challenger,
+      pendingAction: block ? null : state.pendingAction,
+      lastAction: block ? `Block challenge FAILS - blocker had ${role}`
+        : `Player ${challenger} challenges - FAILS! Player ${claimant} had ${role}`,
     };
   }
+  const refund = !block && state.pendingAction?.type === "assassinate";
+  return {
+    ...refund ? coins(state, claimant, ASSASSINATE_COST) : state,
+    phase: "lose_influence", mustLoseInfluence: claimant, pendingAction: block ? state.pendingAction : null,
+    lastAction: block ? `Block challenge SUCCESS - blocker didn't have ${role}`
+      : `Player ${challenger} challenges - SUCCESS! Player ${claimant} didn't have ${role}`,
+  };
+}
 
-  async reset(seed?: number): Promise<void> {
-    await this.ready;
-    if (seed !== undefined) {
-      this.rng = new SeededRandom(seed);
-    } else if (this.config.seed !== null) {
-      this.rng = new SeededRandom(this.config.seed);
-    } else {
-      this.rng = new SeededRandom();
-    }
-
-    // Remove existing agents before re-creating
-    for (let i = 0; i < this.config.numPlayers; i++) {
-      await this.engine.dispatch("agent:remove", { name: `player-${i}` });
-    }
-
-    await this._initState();
+function lose(state: Position, index: number): Position {
+  const seat = state.mustLoseInfluence!;
+  const cards = [...state.players[seat].cards];
+  cards[index] = { ...cards[index], revealed: true };
+  const next = { ...hand(state, seat, cards), mustLoseInfluence: null };
+  const message = `Player ${seat} loses ${cards[index].role}`;
+  const { pendingAction: pending, pendingBlock, players } = next;
+  if (!pending || players.filter(p => p.alive).length === 1 ||
+      (pending.target !== undefined && !players[pending.target].alive)) {
+    return advance(next, message);
   }
+  // A proven action still allows a block. A disproven block cannot be tried again.
+  const resumed = resolveAction({ ...next, pendingBlock: null }, !pendingBlock);
+  return { ...resumed, lastAction: `${message}. ${resumed.lastAction}` };
+}
 
-  // ── Public API ─────────────────────────────────────────────────────────────
-
-  getState(): CoupGameState {
-    return JSON.parse(JSON.stringify(this.state));
-  }
-
-  /**
-   * Get observation for a player (can only see own cards, others' revealed cards)
-   */
-  getObservation(playerIndex: number) {
-    const s = this.state;
-    const player = s.players[playerIndex];
-
+export const coup = defineGame<CoupGameState, CoupMoves, CoupConfig, CoupPlayerView>({
+  id: "coup",
+  version: 1,
+  setup(options, { random }) {
+    const numPlayers = playerCount(options);
+    const deck = shuffle(ROLES.flatMap(role => Array<Role>(COPIES_PER_ROLE).fill(role)), random);
+    const players = Array.from({ length: numPlayers }, () => ({
+      coins: 2, alive: true, cards: Array.from({ length: 2 }, () => ({ role: deck.pop()!, revealed: false })),
+    }));
     return {
-      myCards: player.cards.map(c => ({ role: c.role, revealed: c.revealed })),
-      myCoins: player.coins,
-      otherPlayers: s.players.map((p, i) => ({
-        playerIndex: i,
-        coins: p.coins,
-        cardCount: p.cards.filter(c => !c.revealed).length,
-        revealedCards: p.cards.filter(c => c.revealed).map(c => c.role),
-        alive: p.alive,
-      })).filter((_, i) => i !== playerIndex),
-      currentPlayer: s.currentPlayer,
-      phase: s.phase,
-      pendingAction: s.pendingAction,
-      pendingBlock: s.pendingBlock,
-      mustLoseInfluence: s.mustLoseInfluence,
-      exchangeOptions: s.exchangeCards && s.phase === "exchange" && s.currentPlayer === playerIndex
-        ? s.exchangeCards
-        : null,
-      winner: s.winner,
-      lastAction: s.lastAction,
+      players, deck, currentPlayer: 0, phase: "action", pendingAction: null, pendingBlock: null,
+      mustLoseInfluence: null, exchangeCards: null, winner: null, lastAction: null, turnNumber: 0, claimWindow: [],
     };
-  }
-
-  get numPlayers(): number {
-    return this.config.numPlayers;
-  }
-
-  /**
-   * Get valid actions for a player in current state
-   */
-  getValidActions(playerIndex: number): string[] {
-    const s = this.state;
-    const actions: string[] = [];
-    const player = s.players[playerIndex];
-
-    if (!player?.alive || s.winner !== null) {
-      return [];
-    }
-
-    switch (s.phase) {
-      case "action":
-        if (playerIndex !== s.currentPlayer) return [];
-
-        // Must coup if 10+ coins
-        if (player.coins >= MUST_COUP_THRESHOLD) {
-          for (let t = 0; t < this.config.numPlayers; t++) {
-            if (t !== playerIndex && s.players[t].alive) {
-              actions.push(`coup:${t}`);
-            }
-          }
-          return actions;
-        }
-
-        // Basic actions
-        actions.push("income");
-        actions.push("foreign_aid");
-
-        // Coup if can afford
-        if (player.coins >= COUP_COST) {
-          for (let t = 0; t < this.config.numPlayers; t++) {
-            if (t !== playerIndex && s.players[t].alive) {
-              actions.push(`coup:${t}`);
-            }
-          }
-        }
-
-        // Role actions (can claim even without the role - bluffing!)
-        actions.push("tax"); // Claim Duke
-
-        if (player.coins >= ASSASSINATE_COST) {
-          for (let t = 0; t < this.config.numPlayers; t++) {
-            if (t !== playerIndex && s.players[t].alive) {
-              actions.push(`assassinate:${t}`);
-            }
-          }
-        }
-
-        for (let t = 0; t < this.config.numPlayers; t++) {
-          if (t !== playerIndex && s.players[t].alive && s.players[t].coins > 0) {
-            actions.push(`steal:${t}`);
-          }
-        }
-
-        actions.push("exchange");
-        break;
-
-      case "challenge":
-        // Anyone except action player can challenge
-        if (playerIndex === s.pendingAction?.player) {
-          return [];
-        }
-        actions.push("challenge");
-        actions.push("pass");
-        break;
-
-      case "block":
-        // Only target can block (for targeted actions) or anyone for foreign_aid
-        {
-          const pending = s.pendingAction;
-          if (!pending) return [];
-
-          if (pending.type === "foreign_aid") {
-            if (playerIndex !== pending.player) {
-              actions.push("block:duke");
-              actions.push("pass");
-            }
-          } else if (pending.target === playerIndex) {
-            const blockers = BLOCK_ROLES[pending.type];
-            if (blockers) {
-              for (const role of blockers) {
-                actions.push(`block:${role}`);
-              }
-            }
-            actions.push("pass");
-          }
-        }
-        break;
-
-      case "block_challenge":
-        // Anyone except blocker can challenge the block
-        if (playerIndex === s.pendingBlock?.player) {
-          return [];
-        }
-        actions.push("challenge");
-        actions.push("pass");
-        break;
-
-      case "lose_influence":
-        if (playerIndex !== s.mustLoseInfluence) return [];
-        {
-          const hiddenCards = player.cards
-            .map((c, i) => ({ card: c, index: i }))
-            .filter(x => !x.card.revealed);
-          for (const { index } of hiddenCards) {
-            actions.push(`lose:${index}`);
-          }
-        }
-        break;
-
-      case "exchange":
-        if (playerIndex !== s.currentPlayer) return [];
-        {
-          const numToKeep = player.cards.filter(c => !c.revealed).length;
-          const available = s.exchangeCards?.length ?? 0;
-          actions.push(...this.generateExchangeChoices(available, numToKeep));
-        }
-        break;
-    }
-
-    return actions;
-  }
-
-  private generateExchangeChoices(available: number, keep: number): string[] {
-    const choices: string[] = [];
-    const indices = Array.from({ length: available }, (_, i) => i);
-
-    function combinations(arr: number[], k: number, start: number, current: number[]): void {
-      if (current.length === k) {
-        choices.push(`keep:${current.join(",")}`);
-        return;
-      }
-      for (let i = start; i < arr.length; i++) {
-        current.push(arr[i]);
-        combinations(arr, k, i + 1, current);
-        current.pop();
-      }
-    }
-
-    combinations(indices, keep, 0, []);
-    return choices;
-  }
-
-  /**
-   * Execute an action
-   */
-  async action(playerIndex: number, actionStr: string): Promise<{ success: boolean; message: string }> {
-    await this.ready;
-    const valid = this.getValidActions(playerIndex);
-    if (!valid.includes(actionStr)) {
-      return { success: false, message: `Invalid action: ${actionStr}` };
-    }
-
-    const [action, param] = actionStr.split(":");
-    let message = "";
-
-    switch (this.state.phase) {
-      case "action":
-        message = await this.handleAction(playerIndex, action, param);
-        break;
-
-      case "challenge":
-        message = await this.handleChallenge(playerIndex, action === "challenge");
-        break;
-
-      case "block":
-        message = await this.handleBlock(playerIndex, action, param);
-        break;
-
-      case "block_challenge":
-        message = await this.handleBlockChallenge(playerIndex, action === "challenge");
-        break;
-
-      case "lose_influence":
-        message = await this.handleLoseInfluence(playerIndex, parseInt(param));
-        break;
-
-      case "exchange":
-        message = await this.handleExchange(playerIndex, param);
-        break;
-    }
-
-    await this.mergeState({ lastAction: message });
-    await this.checkWinner();
-    return { success: true, message };
-  }
-
-  private async handleAction(player: number, action: string, param?: string): Promise<string> {
-    const target = param ? parseInt(param) : undefined;
-
-    switch (action) {
-      case "income":
-        await this.updateState(draft => {
-          draft.players[player].coins += 1;
-        });
-        await this.advanceTurn();
-        return `Player ${player} takes income (1 coin)`;
-
-      case "foreign_aid":
-        await this.mergeState({ pendingAction: { type: "foreign_aid", player }, phase: "block" });
-        return `Player ${player} attempts foreign aid`;
-
-      case "coup":
-        await this.updateState(draft => {
-          draft.players[player].coins -= COUP_COST;
-          this.finishWithInfluenceLoss(draft, target!);
-        });
-        return `Player ${player} coups player ${target}`;
-
-      case "tax":
-        await this.mergeState({
-          pendingAction: { type: "tax", player, claimedRole: "duke" },
-          phase: "challenge",
-        });
-        return `Player ${player} claims Duke, takes tax`;
-
-      case "assassinate":
-        await this.updateState(draft => {
-          draft.players[player].coins -= ASSASSINATE_COST;
-          draft.pendingAction = { type: "assassinate", player, target, claimedRole: "assassin" };
-          draft.phase = "challenge";
-        });
-        return `Player ${player} claims Assassin, targets ${target}`;
-
-      case "steal":
-        await this.mergeState({
-          pendingAction: { type: "steal", player, target, claimedRole: "captain" },
-          phase: "challenge",
-        });
-        return `Player ${player} claims Captain, steals from ${target}`;
-
-      case "exchange":
-        await this.mergeState({
-          pendingAction: { type: "exchange", player, claimedRole: "ambassador" },
-          phase: "challenge",
-        });
-        return `Player ${player} claims Ambassador, exchanges`;
-
-      default:
-        return "Unknown action";
-    }
-  }
-
-  private async handleChallenge(challenger: number, didChallenge: boolean): Promise<string> {
-    if (!didChallenge) {
-      return this.proceedAfterChallenge();
-    }
-
-    const pending = this.state.pendingAction!;
-    const claimedRole = pending.claimedRole!;
-    const claimant = pending.player;
-    const claimantCards = this.state.players[claimant].cards;
-
-    const hasRole = claimantCards.some(c => !c.revealed && c.role === claimedRole);
-
-    if (hasRole) {
-      // Challenge fails — claimant shuffles the card back and draws new
-      const cardIndex = claimantCards.findIndex(c => !c.revealed && c.role === claimedRole);
-      const currentDeck = [...this.state.deck, claimantCards[cardIndex].role];
-      const newDeck = this.rng.shuffle(currentDeck);
-      const newCard: CoupCard = { role: newDeck.pop()!, revealed: false };
-
-      await this.updateState(draft => {
-        draft.mustLoseInfluence = challenger;
-        draft.phase = "lose_influence";
-        draft.players[claimant].cards[cardIndex] = newCard;
-        draft.deck = newDeck;
-      });
-
-      return `Player ${challenger} challenges - FAILS! Player ${claimant} had ${claimedRole}`;
-    } else {
-      // Challenge succeeds — claimant loses influence, action cancelled
-      const refundCoins = pending.type === "assassinate" ? ASSASSINATE_COST : 0;
-
-      await this.updateState(draft => {
-        draft.mustLoseInfluence = claimant;
-        draft.phase = "lose_influence";
-        draft.pendingAction = null;
-        if (refundCoins > 0) {
-          draft.players[claimant].coins += refundCoins;
-        }
-      });
-
-      return `Player ${challenger} challenges - SUCCESS! Player ${claimant} didn't have ${claimedRole}`;
-    }
-  }
-
-  private async proceedAfterChallenge(): Promise<string> {
-    const pending = this.state.pendingAction!;
-
-    if (BLOCK_ROLES[pending.type]) {
-      await this.mergeState({ phase: "block" });
-      return "No challenge - proceeding to block phase";
-    }
-
-    return this.executeAction();
-  }
-
-  private async handleBlock(blocker: number, action: string, role?: string): Promise<string> {
-    if (action === "pass") {
-      return this.executeAction();
-    }
-
-    await this.mergeState({
-      pendingBlock: { player: blocker, claimedRole: role as Role },
-      phase: "block_challenge",
-    });
-    return `Player ${blocker} blocks with ${role}`;
-  }
-
-  private async handleBlockChallenge(challenger: number, didChallenge: boolean): Promise<string> {
-    if (!didChallenge) {
-      await this.updateState(draft => {
-        draft.pendingAction = null;
-        draft.pendingBlock = null;
-      });
-      await this.advanceTurn();
-      return "Block successful - action cancelled";
-    }
-
-    const block = this.state.pendingBlock!;
-    const blockerCards = this.state.players[block.player].cards;
-    const hasRole = blockerCards.some(c => !c.revealed && c.role === block.claimedRole);
-
-    if (hasRole) {
-      // Block challenge fails — blocker shuffles card and draws new
-      const cardIndex = blockerCards.findIndex(c => !c.revealed && c.role === block.claimedRole);
-      const currentDeck = [...this.state.deck, blockerCards[cardIndex].role];
-      const newDeck = this.rng.shuffle(currentDeck);
-      const newCard: CoupCard = { role: newDeck.pop()!, revealed: false };
-
-      await this.updateState(draft => {
-        draft.mustLoseInfluence = challenger;
-        draft.phase = "lose_influence";
-        draft.pendingAction = null;
-        draft.players[block.player].cards[cardIndex] = newCard;
-        draft.deck = newDeck;
-      });
-
-      return `Block challenge FAILS - blocker had ${block.claimedRole}`;
-    } else {
-      // Block challenge succeeds — blocker loses influence, action proceeds
-      await this.updateState(draft => {
-        draft.mustLoseInfluence = block.player;
-        draft.phase = "lose_influence";
-      });
-
-      return `Block challenge SUCCESS - blocker didn't have ${block.claimedRole}`;
-    }
-  }
-
-  private async executeAction(): Promise<string> {
-    const pending = this.state.pendingAction!;
-    const player = pending.player;
-
-    switch (pending.type) {
-      case "foreign_aid":
-        await this.updateState(draft => {
-          draft.players[player].coins += 2;
-        });
-        await this.advanceTurn();
-        return "Foreign aid successful (+2 coins)";
-
-      case "tax":
-        await this.updateState(draft => {
-          draft.players[player].coins += 3;
-        });
-        await this.advanceTurn();
-        return "Tax successful (+3 coins)";
-
-      case "assassinate":
-        await this.updateState(draft => this.finishWithInfluenceLoss(draft, pending.target!));
-        return `Assassination proceeds - player ${pending.target} must lose influence`;
-
-      case "steal": {
-        const stolen = Math.min(2, this.state.players[pending.target!].coins);
-        await this.updateState(draft => {
-          draft.players[pending.target!].coins -= stolen;
-          draft.players[player].coins += stolen;
-        });
-        await this.advanceTurn();
-        return `Steal successful (${stolen} coins)`;
-      }
-
-      case "exchange": {
-        const drawn = [this.state.deck[this.state.deck.length - 1], this.state.deck[this.state.deck.length - 2]];
-        const playerCards = this.state.players[player].cards.filter(c => !c.revealed).map(c => c.role);
-
-        await this.updateState(draft => {
-          draft.deck.splice(draft.deck.length - 2, 2);
-          draft.exchangeCards = [...playerCards, ...drawn];
-          draft.phase = "exchange";
-        });
-        return "Exchange - choose cards to keep";
-      }
-
-      default:
-        await this.advanceTurn();
-        return "Action completed";
-    }
-  }
-
-  private finishWithInfluenceLoss(draft: CoupGameState, target: number): void {
-    // A resolved attack is already spent. Only influence lost in a challenge can leave an action to resume.
-    draft.pendingAction = null;
-    draft.pendingBlock = null;
-    draft.mustLoseInfluence = target;
-    draft.phase = "lose_influence";
-  }
-
-  private async handleLoseInfluence(player: number, cardIndex: number): Promise<string> {
-    const card = this.state.players[player].cards[cardIndex];
-    const remainingHidden = this.state.players[player].cards.filter((c, i) => !c.revealed && i !== cardIndex).length;
-    const isEliminated = remainingHidden === 0;
-
-    await this.updateState(draft => {
-      draft.players[player].cards[cardIndex].revealed = true;
-      if (isEliminated) {
-        draft.players[player].alive = false;
-      }
-      draft.mustLoseInfluence = null;
-    });
-
-    if (isEliminated) {
-      await this.engine.dispatch("agent:setMeta", { name: `player-${player}`, key: "status", value: "eliminated" });
-      await this.engine.dispatch("agent:setActive", { name: `player-${player}`, active: false });
-    }
-
-    // Sync influence resource
-    await this.engine.dispatch("agent:takeResource", { name: `player-${player}`, resource: "influence", amount: 1 });
-
-    // Resume an action that was waiting on a challenge, unless its target was just eliminated.
-    const { pendingAction, pendingBlock, players } = this.state;
-    if (pendingAction && players.filter(p => p.alive).length > 1 &&
-        (pendingAction.target === undefined || players[pendingAction.target].alive)) {
-      const result = pendingBlock ? await this.executeAction() : await this.proceedAfterChallenge();
-      await this.mergeState({ pendingBlock: null });
-      return `Player ${player} loses ${card.role}. ${result}`;
-    }
-
-    await this.updateState(draft => {
-      draft.pendingAction = null;
-      draft.pendingBlock = null;
-    });
-    await this.advanceTurn();
-    return `Player ${player} loses ${card.role}`;
-  }
-
-  private async handleExchange(player: number, keepIndices: string): Promise<string> {
-    const indices = keepIndices.split(",").map(Number);
-    const allCards = this.state.exchangeCards!;
-    const keptRoles = indices.map(i => allCards[i]);
-    const returnedRoles = allCards.filter((_, i) => !indices.includes(i));
-
-    // Compute new card array for the player (replace hidden cards with kept ones)
-    const playerCards = [...this.state.players[player].cards];
-    let keptIdx = 0;
-    for (let i = 0; i < playerCards.length; i++) {
-      if (!playerCards[i].revealed) {
-        playerCards[i] = { role: keptRoles[keptIdx++], revealed: false };
-      }
-    }
-
-    const newDeck = this.rng.shuffle([...this.state.deck, ...returnedRoles]);
-
-    await this.updateState(draft => {
-      draft.players[player].cards = playerCards;
-      draft.deck = newDeck;
-      draft.exchangeCards = null;
-      draft.pendingAction = null;
-    });
-
-    await this.advanceTurn();
-    return "Exchange complete";
-  }
-
-  private async advanceTurn(): Promise<void> {
-    const s = this.state;
-    let next = (s.currentPlayer + 1) % this.config.numPlayers;
-    while (!s.players[next].alive && next !== s.currentPlayer) {
-      next = (next + 1) % this.config.numPlayers;
-    }
-
-    await this.updateState(draft => {
-      draft.phase = "action";
-      draft.turnNumber = (draft.turnNumber ?? 0) + 1;
-      draft.currentPlayer = next;
-      draft.pendingAction = null;
-      draft.pendingBlock = null;
-    });
-
-    await this.engine.dispatch("game:nextTurn", { agentCount: this.config.numPlayers });
-  }
-
-  private async checkWinner(): Promise<void> {
-    const s = this.state;
-    const alivePlayers = s.players
-      .map((p, i) => ({ alive: p.alive, index: i }))
-      .filter(p => p.alive);
-
-    if (alivePlayers.length === 1 && s.winner === null) {
-      const winnerIndex = alivePlayers[0].index;
-      await this.mergeState({ winner: winnerIndex, phase: "complete" });
-      await this.engine.dispatch("game:end", {
-        winner: `player-${winnerIndex}`,
-        reason: "last_standing",
-      });
-      await this.engine.dispatch("game:loopStop", { phase: "complete" });
-    }
-  }
-
-  render(): void {
-    const s = this.state;
-    console.log("\n" + "=".repeat(50));
-    console.log("COUP");
-    console.log("=".repeat(50));
-    console.log(`Turn: ${s.turnNumber} | Phase: ${s.phase}`);
-    console.log(`Current player: ${s.currentPlayer}`);
-
-    for (let i = 0; i < this.config.numPlayers; i++) {
-      const p = s.players[i];
-      const marker = i === s.currentPlayer ? "→ " : "  ";
-      const status = p.alive ? "" : " [ELIMINATED]";
-      const cards = p.cards.map(c => c.revealed ? `[${c.role}]` : "?").join(" ");
-      console.log(`${marker}Player ${i}: ${p.coins} coins | ${cards}${status}`);
-    }
-
-    if (s.lastAction) {
-      console.log(`\nLast: ${s.lastAction}`);
-    }
-    if (s.winner !== null) {
-      console.log(`\n*** PLAYER ${s.winner} WINS ***`);
-    }
-  }
-}
-
-// ============================================================================
-// Action Encoding
-// ============================================================================
-
-export function getActionSpaceSize(numPlayers: number): number {
-  // Simplified action space:
-  // income, foreign_aid, tax, exchange = 4
-  // coup, assassinate, steal per target = 3 * (numPlayers - 1)
-  // challenge, pass = 2
-  // block:duke, block:contessa, block:captain, block:ambassador = 4
-  // lose:0, lose:1 = 2
-  // keep combinations (up to 6 for exchange) ≈ 15
-  return 4 + 3 * (numPlayers - 1) + 2 + 4 + 2 + 15;
-}
+  },
+  observations: {
+    players: state => state.players.map((_, i) => seatId(i)),
+    status: state => state.winner === null
+      ? { phase: "playing", activePlayers: activeSeats(state) }
+      : { phase: "finished", winners: [seatId(state.winner)] },
+    view({ state, player }) {
+      const seat = seatIndex(player);
+      const me = state.players[seat];
+      const { currentPlayer, phase, pendingAction, pendingBlock, mustLoseInfluence, winner, lastAction } = state;
+      const history = phase === "challenge" || phase === "block_challenge"
+        ? state.claimWindow.slice(0, -1) : state.claimWindow.slice(-CLAIM_MEMORY);
+      return {
+        myCards: me.cards, myCoins: me.coins,
+        otherPlayers: state.players.flatMap((p, playerIndex) => playerIndex === seat ? [] : [{
+          playerIndex, coins: p.coins, alive: p.alive, cardCount: p.cards.filter(c => !c.revealed).length,
+          revealedCards: p.cards.filter(c => c.revealed).map(c => c.role),
+        }]),
+        currentPlayer, phase, pendingAction, pendingBlock, mustLoseInfluence, winner, lastAction,
+        exchangeOptions: phase === "exchange" && seat === currentPlayer ? state.exchangeCards : null,
+        recentClaims: history.filter((claim): claim is Claim => claim !== null),
+      };
+    },
+    legalMoves: ({ view }) => menu(view),
+  },
+  moves: {
+    income: publicMove(({ state }) =>
+      advance(coins(state, state.currentPlayer, 1), `Player ${state.currentPlayer} takes income (1 coin)`)),
+    foreign_aid: publicMove(({ state }) => ({
+      ...state, phase: "block", pendingAction: { type: "foreign_aid", player: state.currentPlayer },
+      lastAction: `Player ${state.currentPlayer} attempts foreign aid`,
+    })),
+    coup: publicMove<CoupMoves["coup"]>(({ state }, { target }) =>
+      attack(coins(state, state.currentPlayer, -COUP_COST), target, `Player ${state.currentPlayer} coups player ${target}`)),
+    tax: publicMove(({ state }) => ({
+      ...state, phase: "challenge", pendingAction: { type: "tax", player: state.currentPlayer, claimedRole: CLAIMS.tax },
+      lastAction: `Player ${state.currentPlayer} claims Duke, takes tax`,
+    })),
+    assassinate: publicMove<CoupMoves["assassinate"]>(({ state }, { target }) => ({
+      ...coins(state, state.currentPlayer, -ASSASSINATE_COST), phase: "challenge",
+      pendingAction: { type: "assassinate", player: state.currentPlayer, target, claimedRole: CLAIMS.assassinate },
+      lastAction: `Player ${state.currentPlayer} claims Assassin, targets ${target}`,
+    })),
+    steal: publicMove<CoupMoves["steal"]>(({ state }, { target }) => ({
+      ...state, phase: "challenge",
+      pendingAction: { type: "steal", player: state.currentPlayer, target, claimedRole: CLAIMS.steal },
+      lastAction: `Player ${state.currentPlayer} claims Captain, steals from ${target}`,
+    })),
+    exchange: publicMove(({ state }) => ({
+      ...state, phase: "challenge",
+      pendingAction: { type: "exchange", player: state.currentPlayer, claimedRole: CLAIMS.exchange },
+      lastAction: `Player ${state.currentPlayer} claims Ambassador, exchanges`,
+    })),
+    block: publicMove<CoupMoves["block"]>(({ state, player }, { role }) => ({
+      ...state, phase: "block_challenge", pendingBlock: { player: seatIndex(player), claimedRole: role },
+      lastAction: `Player ${seatIndex(player)} blocks with ${role}`,
+    })),
+    challenge: publicMove(challenge),
+    pass: publicMove(({ state }) => state.phase === "block_challenge"
+      ? advance(state, "Block successful - action cancelled")
+      : resolveAction(state, state.phase === "challenge")),
+    lose: { apply: ({ state }, { index }) => lose(state, index) },
+    keep: {
+      apply({ state, random }, { indices }) {
+        const options = state.exchangeCards!;
+        const kept = indices.map(i => options[i]);
+        const returned = options.filter((_, i) => !indices.includes(i));
+        let next = 0;
+        const cards = state.players[state.currentPlayer].cards.map(card =>
+          card.revealed ? card : { role: kept[next++], revealed: false });
+        return advance({
+          ...hand(state, state.currentPlayer, cards), exchangeCards: null,
+          deck: shuffle([...state.deck, ...returned], random),
+        }, "Exchange complete");
+      },
+    },
+  },
+  rules: [{
+    name: "last-standing",
+    resolve({ state, move }) {
+      if (move.type !== "lose" || state.winner !== null || state.players.filter(p => p.alive).length !== 1) return;
+      return { ...state, phase: "complete", winner: state.players.findIndex(p => p.alive) };
+    },
+  }],
+});

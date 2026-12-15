@@ -45,9 +45,11 @@ npm run test:policy        # Policy evaluation
 node test/run-all.js --filter GameIntegrity # Data, atomicity, observer and lifecycle regressions
 node test/run-all.js --filter Simulation  # Single matches, batches and interrupted games
 node test/run-all.js --filter GameReplay  # Record verification, replay debugger and branches
-node test/run-all.js --only conformance   # Fixed v2 replay, 1,000 seeded cases and Liar's Dice
-node test/run-all.js --filter LiarsDice   # Reference game only
+node test/run-all.js --only conformance   # Fixed v2 replay, 1,000 seeded cases and reference games
+node test/run-all.js --filter LiarsDice   # Liar's Dice conformance
+node test/run-all.js --filter Coup        # Coup conformance
 npm run test:liars-dice                   # Reveal and privacy stress checks, 420 seeded bot games
+npm run test:coup                         # Challenge and block regressions, 200 seeded bot games
 npm run release:check                      # Strict types, full suite and isolated package consumer
 ```
 
@@ -78,18 +80,31 @@ window and the recovered game across runtimes.
 
 #### Reference games
 
-`test/testLiarsDice.ts` runs in the default suite and again as an installed
-package consumer. `test/fixtures/liarsDice09.ts` captures the previous rules
-at `f539ba7`. Seeds 24 and 61 pin the dice, actor and winner before each
-move and at game end. `checks` is the first 20 hex digits of SHA-256 over
-the sorted-key JSON frame: every seat's view, ordered action IDs, numeric
-observations and masks, plus the AEC actor, rewards, infos and terminations.
-Three mixed-style bot games also pin every choice. Compare a mismatch to
-the original revision rather than regenerating fixtures from the new rules.
+`test/testLiarsDice.ts` and `test/testCoup.ts` run in the default suite and
+again against an isolated package installation. Both use historical traces
+from `f539ba7`. Compare mismatches to that revision rather than regenerating
+fixtures with the new rules.
 
-The suite checks the same challenge after a fork, snapshot restore, storage
-resume and verified replay. `npm run test:rl:bridge` exercises discovery
-before reset and a complete WebSocket episode. See the
+`test/referenceGame.ts` hashes sorted-key JSON with SHA-256 and keeps the
+first 20 hex digits. Array order matters. Each frame includes every seat's
+view, ordered action IDs, numeric observations and masks, plus the AEC
+actor, rewards, infos and terminations, before each move and at game end.
+
+- `test/fixtures/liarsDice09.ts` pins rolls, actors, winners and frame
+  hashes for seeds 24 and 61. Three mixed-style bot games pin every choice.
+- `test/fixtures/coup09.ts` includes the host position in each frame hash,
+  including the deck. Seeds 7 and 1 exercise both exchange sizes, challenges,
+  blocks, elimination, refunds and a forced coup. The new `claimWindow` and
+  `recentClaims` fields replace a separate browser log and are excluded from
+  the 0.9 comparison. `npm run test:coup` checks five more hashes, one per
+  table size, covering the ordered `[seat, action]` pairs and winners of
+  40 bot games each.
+
+The suites compare the same challenge or private exchange after a fork,
+snapshot restore, storage resume and verified replay. `npm run test:rl`
+checks `SessionAEC` selection, reset and cleanup. `npm run test:rl:bridge`
+exercises discovery before reset, private features, action masks and
+terminal rewards over WebSocket. See the
 [migration steps](api/migration.md#port-one-game-at-a-time).
 
 #### Network Tests
@@ -127,12 +142,12 @@ and exchanges a replay and save with the Node.js entry point.
 
 `test/packageGuides.js` extracts the JavaScript and TypeScript blocks from
 the README, [quick start](quick-start.md), [TypeScript tutorial](examples/custom-game.md),
-[Liar’s Dice](examples/liars-dice.md),
+[Liar’s Dice](examples/liars-dice.md), [Coup](examples/coup.md),
 [replay](concepts/deterministic-replay.md), [testing](testing-games.md) and
 [MCP](ai/mcp.md) guides. It compiles the TypeScript in strict NodeNext mode
 and runs the programs against the offline installation. A real stdio client
-observes Bo's hand, submits a bid and checks the winner. The reference game
-and its conformance test are copied into the consumer as TypeScript, without
+observes Bo's hand, submits a bid and checks the winner. Both reference games
+and their conformance tests are copied into the consumer as TypeScript, without
 the checkout's `tsconfig.json` paths, source loader or other examples.
 
 When editing these pages, put `// filename.ts` or `// filename.mjs` on the

@@ -60,7 +60,8 @@ export async function checkPackageGuides(root, directory, run) {
 
   const files = new Map();
   for (const page of [
-    "README.md", "docs/quick-start.md", "docs/examples/custom-game.md", "docs/examples/liars-dice.md",
+    "README.md", "docs/quick-start.md", "docs/examples/custom-game.md",
+    "docs/examples/liars-dice.md", "docs/examples/coup.md",
     "docs/concepts/deterministic-replay.md", "docs/testing-games.md", "docs/ai/mcp.md",
   ]) {
     const markdown = await readPage(page);
@@ -73,12 +74,15 @@ export async function checkPackageGuides(root, directory, run) {
     }
   }
 
-  // Treat the reference game as application source. A private repository
+  // Treat the reference games as application source. A private repository
   // import would fail here even if it passed the checkout's source loader.
   const referenceFiles = [
+    "test/referenceGame.ts",
     "examples/liars-dice/LiarsDiceGame.ts", "examples/liars-dice/LiarsDiceBot.ts",
     "examples/liars-dice/LiarsDiceAEC.ts", "examples/liars-dice/index.ts",
     "test/fixtures/liarsDice09.ts", "test/testLiarsDice.ts",
+    "examples/coup/CoupGame.ts", "examples/coup/CoupBot.ts", "examples/coup/CoupAEC.ts", "examples/coup/index.ts",
+    "test/fixtures/coup09.ts", "test/testCoup.ts",
   ];
   await Promise.all(referenceFiles.map(async name => {
     const destination = join(work, name);
@@ -97,7 +101,9 @@ export async function checkPackageGuides(root, directory, run) {
   deepStrictEqual(firstGame, ["Take 1 or Take 2", "Bo won in 2 moves."]);
   deepStrictEqual(output("out/play.js"), ["declare-winner", "Bo"]);
   deepStrictEqual(output("out/play-dice.js"), ["2, 6", "player_0 won in 16 moves."]);
+  deepStrictEqual(output("out/play-coup.js"), ["player_1, player_2", "assassin, captain, duke, captain", "player_0 won in 38 moves."]);
   output("out/test/testLiarsDice.js");
+  output("out/test/testCoup.js");
   deepStrictEqual(output("out/seats.js"), ["7", "null"]);
   deepStrictEqual(output("out/continue.js"), ["Bo 3", "Bo", "2"]);
   strictEqual(output("out/replay.js").at(-1), "Bo Ada");
@@ -105,7 +111,7 @@ export async function checkPackageGuides(root, directory, run) {
     output(`out/${name}.js`);
   }
   await playMcpSeat(work);
-  console.log(`Package guides passed: ${documented.length} actions, README, quick start, TypeScript games, Liar's Dice conformance, MCP stdio, replay, privacy and recovery.`);
+  console.log(`Package guides passed: ${documented.length} actions, README, quick start, TypeScript games, Liar's Dice and Coup conformance, MCP stdio, replay, privacy and recovery.`);
 
   const browser = await readPage("docs/browser/index.md");
   const html = /^```html\n([\s\S]*?)^```$/m.exec(browser)?.[1];

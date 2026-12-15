@@ -117,5 +117,61 @@ await test("Liar's Dice: discover spaces before reset, challenge, close and repl
   }
 });
 
+await test("Coup: first responder, private exchanges, fixed keep slots and elimination rewards", async () => {
+  const server = new EnvServer({ port: 0, envType: "coup", envOptions: { numPlayers: 3 }, apiToken: "smoke-test" });
+  await server.start();
+  const socket = new WebSocket(`ws://127.0.0.1:${server.port}?token=smoke-test`);
+  try {
+    await once(socket, "open");
+    const meta = await request(socket, { cmd: "env_info" });
+    assert("observation_spaces" in meta, "episode metadata before reset");
+    const [a, b, c] = meta.possible_agents;
+    deepStrictEqual(meta.observation_spaces[a].shape, [120]);
+    strictEqual(meta.action_spaces[c].n, 40);
+    const reset = async () => deepStrictEqual(await request(socket, { cmd: "reset", seed: 7 }), { ok: true });
+    async function step(...actions: number[]) {
+      for (const action of actions) deepStrictEqual(await request(socket, { cmd: "step", action }), { ok: true });
+    }
+    async function legal(agent: string) {
+      const reply = await request(socket, { cmd: "action_mask", agent });
+      assert("mask" in reply && reply.mask, "expected mask");
+      return reply.mask.flatMap((yes, i) => yes ? [i] : []);
+    }
+    await reset();
+    await step(3); // Exchange
+    deepStrictEqual(await request(socket, { cmd: "agent_selection" }), { agent: b });
+    deepStrictEqual(await legal(b), [22, 23]);
+    deepStrictEqual(await legal(c), []);
+    await step(23);
+    deepStrictEqual(await legal(a), [30, 31, 32, 33, 34, 35]);
+    for (const agent of [a, b, c]) {
+      const reply = await request(socket, { cmd: "observe", agent });
+      assert("observation" in reply, "numeric observation");
+      strictEqual(reply.observation.slice(-20).filter(Boolean).length, agent === a ? 4 : 0);
+    }
+    deepStrictEqual(await request(socket, { cmd: "step", action: 36 }), { error: "Illegal action" });
+    await step(31); // Keep 0 and 2
+    deepStrictEqual(await request(socket, { cmd: "agent_selection" }), { agent: b });
+    await reset();
+    // P1 challenges a true claim and then loses a bluffing block. P2 opens next.
+    await step(0, 0, 0, 11, 22, 28, 25, 22, 29);
+    deepStrictEqual(await request(socket, { cmd: "rewards" }), { rewards: { [a]: 0, [b]: -0.5, [c]: 0 } });
+    deepStrictEqual(await request(socket, { cmd: "agent_selection" }), { agent: c });
+    deepStrictEqual(await legal(b), []);
+    await step(3, 23, 31, 1, 24, 23, 2, 23, 18, 23, 26, 22, 28, 2, 23, 3, 23);
+    deepStrictEqual(await legal(a), [36, 37, 38]);
+    await step(38, 4, 29);
+    deepStrictEqual(await request(socket, { cmd: "agents" }), { agents: [] });
+    deepStrictEqual(await request(socket, { cmd: "rewards" }), { rewards: { [a]: -1, [b]: -1, [c]: 1 } });
+    const eliminated = await request(socket, { cmd: "last", agent: b });
+    assert("terminated" in eliminated && eliminated.terminated, "eliminated seat ends with the table");
+    strictEqual(eliminated.reward, -1.5);
+    deepStrictEqual(await request(socket, { cmd: "close" }), { ok: true });
+  } finally {
+    socket.terminate();
+    server.stop();
+  }
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

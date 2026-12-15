@@ -20,7 +20,7 @@
  *
  *   node examples/coup/web/build.js
  *
- * Bundles CoupGame, CoupBot and the HyperToken Engine from coup-entry.js into:
+ * Bundles the coup definition, human adapter and bots from coup-entry.js into:
  *   coup.bundle.min.js  - what the page loads (minified, no sourcemap)
  *   coup.bundle.js      - readable dev build with a sourcemap (not loaded)
  *   automerge.wasm      - Automerge's WASM, loaded by the page next to the bundle
@@ -30,7 +30,7 @@
  * which inlines the WASM as a 3.6 MB base64 string, it bundles the "slim"
  * entry point and ships the .wasm as its own file. That's about 25% less to
  * download, and the browser can compile the WASM while it streams in.
- * coup-web.js calls initAutomerge() before creating an Engine.
+ * coup-web.js calls initAutomerge() before creating a match.
  */
 import * as esbuild from 'esbuild';
 import { fileURLToPath } from 'url';

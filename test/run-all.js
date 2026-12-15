@@ -56,6 +56,7 @@ const CATEGORIES = {
   conformance: [
     { file: 'testGameConformance.ts', timeoutMs: 180_000 },
     { file: 'testLiarsDice.ts' },
+    { file: 'testCoup.ts' },
   ],
   safety: [
     { file: 'testDispatchOutcomes.ts' },

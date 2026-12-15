@@ -71,27 +71,44 @@ recorded continuation](../testing-games.md) with the new build.
 
 ## Port one game at a time
 
-[Liar’s Dice](../examples/liars-dice.md) is a worked example in the checkout.
 Use a decision that changes both public and private information as your
-first end-to-end check.
+first end-to-end check. The checkout has two worked examples:
+[a Liar’s Dice challenge](../examples/liars-dice.md#what-a-seat-can-see)
+and [a private exchange in Coup](../examples/coup.md#follow-a-private-exchange).
 
 1. **Capture the old behavior first.** Save setup inputs, seeds, decisions,
    each seat's view and ordered choices, and any policy features, masks and
-   rewards. Include a terminal turn. `test/fixtures/liarsDice09.ts` comes
-   from the previous implementation, independently of the new replay code.
-2. **Move the rules into one definition.** Put setup and rolls in callbacks
+   rewards. Include a terminal turn. `test/fixtures/liarsDice09.ts` and
+   `test/fixtures/coup09.ts` come from the previous implementations,
+   independently of the new replay code.
+2. **Move the rules into one definition.** Put setup and draws in callbacks
    that use `random`. Preserve the draw order and mapping if seeds must match.
-   Liar’s Dice rolls with `1 + Math.floor(random.next() * 6)`. A single
-   challenge records the old roll, removes a die and either rerolls or ends
-   the game. No UI or environment step finishes the move.
+   Liar’s Dice rolls with `1 + Math.floor(random.next() * 6)`. Coup's old
+   shuffler took one seed per shuffle, so it uses
+   `shuffleArray(cards, random.int(2 ** 32))` with `shuffleArray` from `/engine`.
 3. **Reconnect one seat at a time.** Explicitly select fields in `view`.
    Generate `legalMoves` from that projection. Give each player a session,
    keep bot randomness independent, and map policy IDs separately from menu
-   indices. Compare observations while changing just an opponent's hidden die.
+   indices. Compare observations while changing just an opponent's hidden
+   die or the cards they keep in an exchange.
 4. **Verify the boundary.** Fork, snapshot and persist immediately before
    a random move. Submit it to each continuation and compare the resulting
    state and record. Verify the record, then corrupt a checkpoint and check
-   that replay reports the right decision. See `test/testLiarsDice.ts`.
+   that replay reports the right decision. See `test/testLiarsDice.ts` and
+   `test/testCoup.ts`.
 5. **Run the real consumers.** Exercise the browser and bridge and compile
    the example against an installed package. Once the fixtures agree, remove
    the old rules and keep those comparisons as regression tests.
+
+### When several seats can respond
+
+List every eligible responder in `status.activePlayers`, in a deterministic
+order. Keep the original turn owner and any pending action in the position.
+For example, after a failed challenge in Coup, the challenger chooses a card
+to lose. The definition then either resumes the claim or advances the turn.
+The browser and RL environment never need to finish a partially applied move.
+
+Choose a priority policy on the host. For a [Coup response window](../examples/coup.md#response-windows),
+a single pass means *everyone declined*. Collect provisional answers before
+submitting that pass. For training, [SessionAEC](../ai/rl-environments.md#host-a-defined-game)
+and `simulateMatch` select the first active seat.

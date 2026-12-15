@@ -15,7 +15,6 @@
  */
 
 import { deepStrictEqual, notDeepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
-import { createHash } from "node:crypto";
 import {
   createHumanAdapter, createMcpAdapter, createRLAdapter, GameReplayDivergenceError,
   simulateBatch, simulateMatch,
@@ -27,30 +26,7 @@ import {
   type LiarsDiceMatch,
 } from "../examples/liars-dice/index.js";
 import { liarsDice09, liarsDiceBots09 } from "./fixtures/liarsDice09.js";
-
-let passed = 0;
-let failed = 0;
-
-async function test(name: string, run: () => Promise<void>) {
-  try {
-    await run();
-    passed++;
-    console.log(`✓ ${name}`);
-  } catch (error) {
-    failed++;
-    console.error(`✗ ${name}`, error);
-  }
-}
-
-// Keep the historical fixture compact without relying on the framework's
-// replay fingerprints. Preserve array order, including legal-menu order.
-function frameHash(frame: object): string {
-  const json = JSON.stringify(frame, (_, value) =>
-    value && typeof value === "object" && !Array.isArray(value)
-      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
-      : value);
-  return createHash("sha256").update(json).digest("hex").slice(0, 20);
-}
+import { finish, frameHash, test } from "./referenceGame.js";
 
 for (const { config, trace } of liarsDice09) {
   const { seed, ...options } = config;
@@ -228,5 +204,4 @@ await test("Batch seeds reproduce complete bot games and their verified records"
   }
 });
 
-console.log(`\n${passed} passed, ${failed} failed`);
-if (failed > 0) process.exit(1);
+finish();

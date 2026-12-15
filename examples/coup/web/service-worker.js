@@ -4,7 +4,7 @@
 // Images and fonts are cache-first. The game runs entirely in the page, so
 // there's no server traffic to leave alone beyond this folder.
 const CACHE_PREFIX = 'ouster-';
-const CACHE_NAME = 'ouster-v1';
+const CACHE_NAME = 'ouster-v2';
 // Caches from before the game was renamed (file paths still say coup).
 const OLD_PREFIXES = ['coup-'];
 const ASSETS_TO_CACHE = [

@@ -14,11 +14,11 @@
  * limitations under the License.
  */
 
-import { createRLAdapter, type PlayerAdapter, type RLPlayerFrame, type RLPlayerOptions } from "hypertoken-monorepo";
-import { AECEnvironment, type ActionID, type Observation, type Space } from "hypertoken-monorepo/rl";
+import type { PlayerObservation, RLPlayerOptions } from "hypertoken-monorepo";
+import { SessionAEC } from "hypertoken-monorepo/rl";
 import {
   diceConfig, liarsDice, MAX_FACE, MIN_FACE, seatId,
-  type LiarsDiceConfig, type LiarsDiceMatch, type LiarsDiceMove, type LiarsDiceMoves, type LiarsDicePlayerView,
+  type LiarsDiceConfig, type LiarsDiceMove, type LiarsDiceMoves, type LiarsDicePlayerView,
 } from "./LiarsDiceGame.js";
 
 export interface LiarsDiceAECConfig extends LiarsDiceConfig {
@@ -68,96 +68,32 @@ export function liarsDiceRL(config: LiarsDiceConfig): RLPlayerOptions<LiarsDiceP
 }
 
 /** The episode host owns the match. Policies see only their seat's numeric frame. */
-export class LiarsDiceAEC extends AECEnvironment {
+export class LiarsDiceAEC extends SessionAEC<LiarsDicePlayerView, LiarsDiceMoves> {
   private readonly config: Required<LiarsDiceConfig>;
-  private readonly seed?: number;
-  private readonly policy: RLPlayerOptions<LiarsDicePlayerView, LiarsDiceMoves>;
-  private readonly adapters = new Map<string, PlayerAdapter<RLPlayerFrame>>();
-  private match?: LiarsDiceMatch;
 
   constructor(config: LiarsDiceAECConfig = {}) {
-    super();
-    this.config = diceConfig(config);
-    this.seed = config.seed ?? undefined;
-    this.policy = liarsDiceRL(this.config);
-    // The bridge queries spaces before the first reset.
-    this._possibleAgents = Array.from({ length: this.config.numPlayers }, (_, i) => seatId(i));
+    const options = diceConfig(config);
+    super({
+      players: Array.from({ length: options.numPlayers }, (_, i) => seatId(i)),
+      seed: config.seed ?? undefined,
+      policy: liarsDiceRL(options),
+      createMatch: seed => liarsDice.create(options, { seed }),
+    });
+    this.config = options;
   }
 
-  observationSpace(_agent: string): Space {
-    const n = this.policy.observationSize;
-    return { shape: [n], low: new Array(n).fill(0), high: new Array(n).fill(1) };
-  }
-
-  actionSpace(_agent: string): Space {
-    return { shape: [1], n: this.policy.actionCount };
-  }
-
-  async reset(seed = this.seed): Promise<void> {
-    // The bridge accepts integer seeds. Keep the old low-word mapping at
-    // this boundary; the match itself always receives a uint32 or no seed.
-    if (seed !== undefined && !Number.isSafeInteger(seed)) throw new TypeError("Expected an integer seed");
-    await this.close();
-    this.match = await liarsDice.create(this.config, { seed: seed === undefined ? undefined : seed >>> 0 });
-    this.resetState(this._possibleAgents);
+  protected onStep({ view, status }: PlayerObservation<LiarsDicePlayerView, LiarsDiceMoves>): void {
     for (const agent of this._possibleAgents) {
-      this.adapters.set(agent, createRLAdapter(this.match.forPlayer(agent), this.policy));
-    }
-  }
-
-  private adapter(agent: string) {
-    const adapter = this.adapters.get(agent);
-    if (!adapter) throw new Error(`No active Liar's Dice session for ${agent}`);
-    return adapter;
-  }
-
-  observe(agent: string): Observation {
-    return [...this.adapter(agent).observe().observation];
-  }
-
-  actionMask(agent: string): boolean[] {
-    return [...this.adapter(agent).observe().actionMask];
-  }
-
-  private current() {
-    if (!this.match) throw new Error("Reset Liar's Dice before playing");
-    return this.match.observe(this._currentAgent);
-  }
-
-  async step(action: ActionID): Promise<void> {
-    this.clearStepRewards();
-    const adapter = this.adapter(this._currentAgent);
-    const frame = adapter.observe();
-    if (!frame.actionMask[action]) return;
-    const result = await adapter.play(frame.menuId, action);
-    if (result.status !== "accepted") throw new Error(`Liar's Dice move ${result.status}`);
-
-    const { view, status } = this.current();
-    for (const agent of this._possibleAgents) {
-      if (status.phase === "finished") {
-        this.addReward(agent, this.adapter(agent).observe().reward);
-        this._terminations[agent] = true;
-      }
       this._infos[agent] = {
         lastAction: view.lastAction, roundNumber: view.roundNumber,
         phase: status.phase === "finished" ? "complete" : "bid",
       };
     }
-    if (status.phase === "playing") this._currentAgent = status.activePlayers[0];
   }
 
   render(): void {
     const { roundNumber, players, lastAction } = this.current().view;
     console.info(`Round ${roundNumber} — dice remaining: ${players.map(p => p.diceCount).join(", ")}`, lastAction ?? "");
-  }
-
-  async close(): Promise<void> {
-    const match = this.match;
-    this.match = undefined;
-    this.adapters.clear();
-    this._agents = [];
-    this._currentAgent = "";
-    await match?.close();
   }
 
   getActionNames(): string[] {
