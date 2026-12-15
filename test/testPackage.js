@@ -211,7 +211,7 @@ import { FilesystemAdapter } from "${packageJson.name}/storage/filesystem";
 import { IndexedDBAdapter } from "${packageJson.name}/storage/indexeddb";
 import { PeerConnection, type SyncTransport } from "${packageJson.name}/network";
 import { createPlayerMcpServer } from "${packageJson.name}/mcp";
-import type { StepResult } from "${packageJson.name}/rl";
+import { terminalReward, type RLTransition, type StepResult } from "${packageJson.name}/rl";
 import { defineGame as webGame } from "${packageJson.name}/browser";
 // @ts-expect-error Engine is an advanced import
 import { Engine as RootEngine } from "${packageJson.name}";
@@ -488,8 +488,15 @@ async function play() {
       return [source.view.score];
     },
     actionId: command => command.type === "add" ? 1 : 0,
+    reward(transition: RLTransition<View, Moves>) {
+      // @ts-expect-error rewards compare seat observations, never host state
+      transition.after.state;
+      return transition.after.view.score - transition.before.view.score + terminalReward(transition);
+    },
+    info: ({ view }) => ({ score: view.score }),
   });
   const frame = policy.observe();
+  const reported: unknown = frame.info.score;
   const step: DeepReadonly<StepResult> = frame;
   // @ts-expect-error numeric observations are frozen
   frame.observation.push(1);

@@ -58,4 +58,6 @@ export {
   type PlayerMenu,
 } from "../engine/PlayerAdapter.js";
 export { createMcpAdapter, type McpAdapter, type McpObserveResult, type McpPlayResult } from "../mcp/PlayerTools.js";
-export { createRLAdapter, type RLPlayerFrame, type RLPlayerOptions } from "../ai/interface/RLPlayer.js";
+export {
+  createRLAdapter, type RLPlayerFrame, type RLPlayerOptions, type RLTransition,
+} from "../ai/interface/RLPlayer.js";

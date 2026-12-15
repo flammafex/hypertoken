@@ -31,7 +31,10 @@ interface Episode<View, Moves> extends GameObservations<View, Moves> {
 export interface SessionAECOptions<View, Moves> {
   /** Fixed roster and spaces are available to the bridge before the first reset. */
   readonly players: readonly string[];
-  /** Features default to [0, 1]. A custom reward is collected once per seat per accepted step. */
+  /**
+   * Encodes every seat; features default to [0, 1]. A custom reward is
+   * collected from every seat after each accepted step.
+   */
   readonly policy: RLPlayerOptions<View, Moves>;
   readonly seed?: number;
   /** Create a fresh match. Only this environment may advance it. */
@@ -42,6 +45,8 @@ export interface SessionAECOptions<View, Moves> {
 export abstract class SessionAEC<View, Moves> extends AECEnvironment {
   private readonly seats = new Map<string, { adapter: PlayerAdapter<RLPlayerFrame>; frame?: RLPlayerFrame }>();
   private match?: Episode<View, Moves>;
+  /** Infos stay empty until the first accepted step of an episode. */
+  private stepped = false;
 
   protected constructor(private readonly options: SessionAECOptions<View, Moves>) {
     super();
@@ -114,17 +119,18 @@ export abstract class SessionAEC<View, Moves> extends AECEnvironment {
     if (result.status !== "accepted") throw new Error(`Episode move ${result.status}`);
     // An attached RuleEngine can still be processing the committed move.
     await this.match!.whenIdle();
+    this.stepped = true;
     this.clearStepRewards();
-    const after = this.current();
-    this.onStep(after);
-    this.updateTurn(after.status, true);
+    this.updateTurn(this.match!.status(), true);
   }
 
-  /** Set public infos and any intermediate rewards from the acting seat after its move. */
-  protected abstract onStep(after: PlayerObservation<View, Moves>): void;
+  /** Each seat's info comes from its own latest frame, computed when read. */
+  protected override info(agent: string): Record<string, any> {
+    return this.stepped ? { ...this.frame(agent).info } : {};
+  }
 
   private updateTurn(status: GameStatus, stepped = false): void {
-    // Custom policies can score a move for waiting seats, too. The default
+    // A custom reward can score a move for waiting seats, too. The default
     // win/draw/loss signal needs no extra projections until the game ends.
     if (status.phase === "finished" || (stepped && this.options.policy.reward)) {
       for (const agent of this._possibleAgents) {
@@ -145,6 +151,7 @@ export abstract class SessionAEC<View, Moves> extends AECEnvironment {
     const match = this.match;
     this.match = undefined;
     this.seats.clear();
+    this.stepped = false;
     this._agents = [];
     this._currentAgent = "";
     if (match) {

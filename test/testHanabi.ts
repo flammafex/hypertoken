@@ -36,21 +36,16 @@ for (const { config, score, ending, actions, checks, names } of hanabi09) {
       await env.reset();
       strictEqual(frameHash(env.getActionNames()), names);
       strictEqual(checks.length, actions.length + 1);
-      let previous = 0;
       for (const [i, expected] of checks.entries()) {
         const label = `seed ${seed}, boundary ${i}`;
         const actor = env.agentSelection();
-        // 0.9 kept the deck outside getState() and computed the delta in the AEC host.
-        const { scoreChange, ...position } = game.state;
+        // 0.9 kept the deck outside getState() and reported its size.
+        const position = game.state;
         const state = { ...position, deckSize: position.deck.length };
-        strictEqual(scoreChange, state.score - previous, label);
-        previous = state.score;
         const frames = env.possibleAgents.map(player => {
           const seat = game.observe(player);
-          const { scoreChange: delta, ...view } = seat.view;
-          strictEqual(delta, scoreChange, label);
           const ids = seat.legalMoves.map(move => hanabiActionId(move, seat));
-          return { view, ids, mask: env.actionMask(player), observation: env.observe(player) };
+          return { view: seat.view, ids, mask: env.actionMask(player), observation: env.observe(player) };
         });
         const frame = { state, frames, actor, rewards: env.rewards(), infos: env.infos(), terminations: env.terminations() };
         strictEqual(frameHash(frame), expected, label);
@@ -207,6 +202,39 @@ await test("Human, MCP and RL seats continue a hint through a draw, recovery and
       error instanceof GameReplayDivergenceError && error.decisionIndex === 0 && error.component === "position");
   } finally {
     await Promise.all([game, ...copies].map(copy => copy.close()));
+  }
+});
+
+await test("A single RL seat collects teammates' points scored between its own decisions", async () => {
+  // The five-player perfect game: four teammates play before seat zero acts again.
+  const { config: { numPlayers, seed }, actions } = hanabi09[2];
+  const game = await hanabi.create({ numPlayers }, { seed });
+  try {
+    const rl = createRLAdapter(game.forPlayer("player_0"), hanabiRL({ numPlayers }));
+    const rewards: number[] = [];
+    for (const action of actions) {
+      const status = game.status();
+      ok(status.phase === "playing");
+      const [actor] = status.activePlayers;
+      if (actor === "player_0") {
+        const frame = rl.observe();
+        rewards.push(frame.reward);
+        strictEqual(frame.info.score, game.state.score);
+        deepStrictEqual(await rl.play(frame.menuId, action), { status: "accepted" });
+      } else {
+        const seat = game.observe(actor);
+        await game.play(actor, seat.legalMoves.find(move => hanabiActionId(move, seat) === action)!);
+      }
+    }
+    const end = rl.observe();
+    rewards.push(end.reward);
+    ok(end.terminated);
+    // Plays by seats 1-4, then seat 0's own play plus two more.
+    deepStrictEqual(rewards.slice(0, 3), [0, 4, 3]);
+    strictEqual(rewards.reduce((sum, reward) => sum + reward, 0), 25);
+    strictEqual(rl.observe().reward, end.reward, "rereading a frame returns the same reward");
+  } finally {
+    await game.close();
   }
 });
 

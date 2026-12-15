@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { PlayerObservation, RLPlayerOptions } from "hypertoken-monorepo";
+import type { RLPlayerOptions } from "hypertoken-monorepo";
 import { SessionAEC } from "hypertoken-monorepo/rl";
 import {
   diceConfig, liarsDice, MAX_FACE, MIN_FACE, seatId,
@@ -43,6 +43,10 @@ export function liarsDiceRL(config: LiarsDiceConfig): RLPlayerOptions<LiarsDiceP
     actionId: liarsDiceActionId,
     // Own dice, counts (self first), bid, last bidder, actor flag, total, round.
     observationSize: startingDice * MAX_FACE + numPlayers + 1 + BID_FACES + numPlayers + 3,
+    info: ({ view, status }) => ({
+      lastAction: view.lastAction, roundNumber: view.roundNumber,
+      phase: status.phase === "finished" ? "complete" : "bid",
+    }),
     encode({ view }) {
       const features: number[] = [];
       for (let i = 0; i < startingDice; i++) {
@@ -80,15 +84,6 @@ export class LiarsDiceAEC extends SessionAEC<LiarsDicePlayerView, LiarsDiceMoves
       createMatch: seed => liarsDice.create(options, { seed }),
     });
     this.config = options;
-  }
-
-  protected onStep({ view, status }: PlayerObservation<LiarsDicePlayerView, LiarsDiceMoves>): void {
-    for (const agent of this._possibleAgents) {
-      this._infos[agent] = {
-        lastAction: view.lastAction, roundNumber: view.roundNumber,
-        phase: status.phase === "finished" ? "complete" : "bid",
-      };
-    }
   }
 
   render(): void {

@@ -127,6 +127,9 @@ agent has a nonempty mask. `getActionNames()` lists the slots.
 
 Features encode your cards and coins, five padded opponent slots, phase,
 turn owner, pending action and block, then four private exchange slots.
-`CoupAEC` gives `-0.5` for elimination before the final move. All seats
-terminate together with `+1` for the winner and `-1` for every other seat.
-An eliminated player can still read the accumulated reward with `last(agent)`.
+`coupRL()` gives `-0.5` to a seat that loses its last card before the final
+move, and `+1` to the winner and `-1` to every other seat at the end. A
+single seat receives the penalty in its next frame. In `CoupAEC` all seats
+terminate together, and an eliminated player can still read the accumulated
+reward with `last(agent)`. Each seat's `info` reports the phase, its coins,
+whether it is still in and the last public action.

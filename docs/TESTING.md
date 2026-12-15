@@ -102,8 +102,8 @@ actor, rewards, infos and terminations, before each move and at game end.
   40 bot games each.
 - `test/fixtures/hanabi09.ts` hashes the host position, including the deck,
   before every move and at the end. Three games cover three, four and five
-  players and end on lives, deck exhaustion and a perfect 25. The new
-  `scoreChange` field is checked separately against the score.
+  players and end on lives, deck exhaustion and a perfect 25. The perfect
+  game also checks that a single RL seat collects teammates' points.
 
 The suites compare the same challenge, private exchange or hint after a
 fork, snapshot restore, storage resume and verified replay. `npm run test:rl`

@@ -81,8 +81,8 @@ Give each participant a single `match.forPlayer(id)` session. Bind it to
   `null`. `notColors` and `notNumbers` list excluded values in hint order.
 - `otherHands` lists the other seats in table order, with their actual cards.
   The menu can offer a hint only for a value present in one of those hands.
-- Fireworks, discards, token counts, deck size, score, score change and the
-  last action and result are public. The deck order, complete hands, seed,
+- Fireworks, discards, token counts, deck size, score and the last action
+  and result are public. The deck order, complete hands, seed,
   snapshots and [record](../concepts/deterministic-replay.md) belong to the host.
   The training bridge is also a host: a client can query multiple seats.
 
@@ -125,6 +125,10 @@ the first number hint to that hand. `hanabiActionId(move, observation)`
 maps a legal move to its policy ID. A simulation agent instead returns an
 index in `legalMoves`.
 
-`hanabiRL()` returns the public `scoreChange` as its reward. Each accepted
-step gives all players `+1` for a successful play and `0` otherwise, including
-the last turn. `last(agent)` consumes only that seat's accumulated points.
+`hanabiRL()` rewards the change in the team score since the seat's
+previous frame. Every successful play is worth `+1` to every player, and
+a seat that only looks on its own turn still collects its teammates'
+points. A complete episode adds up to the final score. `HanabiAEC` reads
+every seat after each step, and `last(agent)` consumes only that seat's
+accumulated points. Each seat's `info` reports the score, tokens and last
+action and result.

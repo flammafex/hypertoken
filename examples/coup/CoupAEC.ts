@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-import type { PlayerObservation, RLPlayerOptions } from "hypertoken-monorepo";
-import { SessionAEC } from "hypertoken-monorepo/rl";
+import type { RLPlayerOptions } from "hypertoken-monorepo";
+import { SessionAEC, terminalReward } from "hypertoken-monorepo/rl";
 import {
   ACTIONS, ROLES, coup, coupMoveName, playerCount, seatId,
   type CoupConfig, type CoupMove, type CoupMoves, type CoupPlayerView,
@@ -41,12 +41,23 @@ export function coupActionId(move: CoupMove): number {
   return ACTION_NAMES.indexOf(coupMoveName(move));
 }
 
-/** The same fixed encoding is used for a single RL seat and an entire episode. */
+function alive(view: { readonly myCards: readonly { readonly revealed: boolean }[] }): boolean {
+  return view.myCards.some(card => !card.revealed);
+}
+
+/** The same fixed encoding and rewards serve a single RL seat and an entire episode. */
 export function coupRL(): RLPlayerOptions<CoupPlayerView, CoupMoves> {
   return {
     actionCount: ACTION_NAMES.length,
     actionId: coupActionId,
     observationSize: 120,
+    // Losing your last card costs 0.5 while play continues. The final result replaces it.
+    reward(transition) {
+      const { before, after } = transition;
+      if (after.status.phase === "finished") return terminalReward(transition);
+      return alive(before.view) && !alive(after.view) ? -0.5 : 0;
+    },
+    info: ({ view }) => ({ phase: view.phase, coins: view.myCoins, alive: alive(view), lastAction: view.lastAction }),
     encode({ view }) {
       const features: number[] = [];
       function oneHot(values: readonly string[], selected?: string) {
@@ -85,17 +96,6 @@ export class CoupAEC extends SessionAEC<CoupPlayerView, CoupMoves> {
       policy: coupRL(),
       createMatch: seed => coup.create({ numPlayers }, { seed }),
     });
-  }
-
-  protected onStep({ player, view, status }: PlayerObservation<CoupPlayerView, CoupMoves>): void {
-    const { phase, lastAction, myCoins, myCards, otherPlayers } = view;
-    const alive = myCards.some(c => !c.revealed);
-    // Only an acting seat can reveal its last card. Terminal rewards take precedence.
-    if (!alive && status.phase === "playing") this.addReward(player, -0.5);
-    this._infos[player] = { phase, coins: myCoins, alive, lastAction };
-    for (const other of otherPlayers) {
-      this._infos[seatId(other.playerIndex)] = { phase, coins: other.coins, alive: other.alive, lastAction };
-    }
   }
 
   render(): void {

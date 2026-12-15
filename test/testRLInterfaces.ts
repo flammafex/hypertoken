@@ -150,7 +150,11 @@ async function main(): Promise<void> {
       constructor(players: string[]) {
         super({
           players,
-          policy: { ...coupRL(), reward: ({ view }) => view.exchangeOptions ? 0.5 : 0 },
+          policy: {
+            ...coupRL(),
+            reward: ({ before, after }) => !before.view.exchangeOptions && after.view.exchangeOptions ? 0.5 : 0,
+            info: ({ view }) => ({ exchanging: view.exchangeOptions !== null }),
+          },
           async createMatch(seed) {
             const game = await coup.create({}, { seed });
             matches.push(game);
@@ -160,7 +164,6 @@ async function main(): Promise<void> {
           },
         });
       }
-      protected onStep() {}
       render() {}
     }
     throws(() => new Episode(["player_0", "player_0"]), RangeError);
@@ -174,6 +177,7 @@ async function main(): Promise<void> {
     try {
       await env.reset(7);
       strictEqual(env.agentSelection(), "player_1");
+      deepStrictEqual(env.infos(), { player_0: {}, player_1: {} }, "infos start empty");
       const engine = matches[1].engine;
       const rules = new RuleEngine(engine);
       engine.useRuleEngine(rules);
@@ -187,11 +191,13 @@ async function main(): Promise<void> {
       strictEqual(env.agentSelection(), "player_0");
       assert(env.observe("player_0").slice(-20).some(Boolean), "exchange should be visible");
       deepStrictEqual(env.rewards(), { player_0: 0.5, player_1: 0 });
+      deepStrictEqual(env.infos(), { player_0: { exchanging: true }, player_1: { exchanging: false } });
       strictEqual(env.last().reward, 0.5);
       strictEqual(env.last().reward, 0, "reading a frame twice must not award it twice");
       await env.reset(42);
       strictEqual(matches[1].engine.isClosed, true);
       assert(!env.observe("player_0").slice(-20).some(Boolean), "old exchange survived reset");
+      deepStrictEqual(env.infos().player_0, {}, "old infos survived reset");
     } finally {
       await env.close();
     }

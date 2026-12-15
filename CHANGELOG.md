@@ -13,8 +13,10 @@ available via `git log`.
 ### Added
 - `SessionAEC` in `hypertoken-monorepo/rl` hosts a turn-based episode
   using one RL adapter per player. It owns the match, selects the first
-  eligible seat and handles rewards and cleanup. With a custom `reward`, every
-  seat collects its signal once per accepted step, including waiting seats.
+  eligible seat and handles rewards, infos and cleanup. Rewards and infos come
+  from the same `RLPlayerOptions` as a single seat. With a custom `reward`,
+  every seat collects its signal once per accepted step, including waiting
+  seats.
 - A one-file Node and browser quick start, game API reference, migration
   guide and worked examples for testing privacy and recovering a failed
   simulation. Package checks now compile and run the tutorials, play an MCP
@@ -55,6 +57,10 @@ available via `git log`.
 - Human, MCP and RL adapters share player sessions and reject stale choices.
   They expose labelled menus, MCP tools, or fixed-size numeric observations
   with action masks and rewards. `createPlayerMcpServer()` serves one seat.
+- An RL frame's reward covers what the seat earned since its previous frame:
+  `reward({ before, after })` compares two of its observations. The default
+  `terminalReward`, exported from `/rl`, gives the result once. An optional
+  `info(observation)` fills each frame's JSON info.
 - `defineGame()` creates independent matches with typed moves and automatic
   rules. `play()` and `playChecked()` stage the whole move before one position
   update. `playChecked()` reports acceptance, rejection, or execution failure.
@@ -73,7 +79,8 @@ available via `git log`.
   `hanabiRL()` and `hanabiActionId()` replace `encodeAction`, `decodeAction`
   and `getActionSpaceSize`; the unused `rainbow` option is gone. Card
   exclusions are now arrays. Seeded deals, features, action slots and the
-  shared score reward match the previous game.
+  shared score reward match the previous game. A single RL seat now also
+  collects the points that teammates score between its turns.
 - Defined games share one frozen copy of each committed position among
   status checks, seat observations and move validation. `SessionAEC` also
   reads each seat's frame once per step. Together these make Hanabi training

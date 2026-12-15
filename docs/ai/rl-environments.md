@@ -17,10 +17,28 @@ move or when another seat acts.
   A waiting seat has no valid actions and `terminated` is false.
 - The frame is deeply read-only, including the numeric `observation` and
   `actionMask` arrays. It includes the `StepResult` fields. `terminated` means the game
-  finished; `truncated` is false and `info` is empty. The default reward is
-  `+1` for a winner, `-1` for a loser, and `0` for a draw or ongoing game.
-  Override it with `reward(observation)`. This is a signal for the current
-  position: reading twice returns the same reward. Count it once.
+  finished and `truncated` is false. `info` is `{}` unless you supply
+  `info(observation)`, which must return a plain JSON object.
+- `reward` is what the seat earned since its **previous frame**, or since
+  the adapter was created. The adapter reads the seat's observation when you
+  create it, then passes `reward({ before, after })` two of that seat's
+  observations. A policy that only looks on its own turn still collects
+  teammates' points scored in between. Rereading the same frame returns the
+  same reward; add each new frame's reward once.
+- The default, `terminalReward` from `/rl`, gives `+1` to a winner, `-1` to a
+  loser and `0` for a draw, in the first frame after the game ends.
+  Otherwise it is `0`. Call it from your own `reward` to add the result to
+  intermediate signals.
+
+```ts
+import { terminalReward, type RLTransition } from "hypertoken-monorepo/rl";
+
+// Points scored by any seat since the previous frame, plus the final result.
+function reward<Moves>(transition: RLTransition<{ score: number }, Moves>): number {
+  const { before, after } = transition;
+  return after.view.score - before.view.score + terminalReward(transition);
+}
+```
 
 Use synchronous, side-effect-free callbacks. To start a new episode,
 create a new match and bind a new adapter to its player session.
@@ -69,15 +87,15 @@ same encoding and action space. See `CoupAEC.ts`, `HanabiAEC.ts` and
 - `agentSelection()` follows the first ID in `status.activePlayers`.
   Only this seat has a nonempty mask, even if several players could
   [answer a claim](../examples/coup.md#response-windows) in the live match.
-- Implement `onStep(after)` and `render()`. After a successful step, `after`
-  is the **acting seat's** observation of the resulting position. Use public
-  fields for shared infos. For example, `CoupAEC` uses `addReward()` to
-  give `-0.5` to a seat eliminated while play continues. The host ends all
-  seats together.
-- Without `policy.reward`, the host adds each seat's win, loss or draw signal
-  once at the end. With it, every seat's reward is added once after **each**
-  accepted step, including seats that are waiting. `HanabiAEC` returns the
-  public score change, so a successful play gives every player `+1`.
+- Implement `render()`. Rewards and infos come from `policy`, so a single
+  seat and the full episode report the same values.
+- Without `policy.reward`, the host adds each seat's result once at the
+  end. With it, the host reads every seat after **each** accepted step,
+  including seats that are waiting. In `HanabiAEC` a successful play gives
+  every player `+1`; in `CoupAEC` a seat that loses its last card while
+  play continues gets `-0.5`. All seats end together.
+- `infos()` and `last(agent).info` are empty until the first step, then
+  report each seat's `policy.info` for the current position.
 - `observe()` and `actionMask()` return copies. Each seat's frame is read
   at most once per position. Only `step()` advances the match.
 

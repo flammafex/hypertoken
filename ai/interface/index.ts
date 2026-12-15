@@ -28,7 +28,9 @@ export {
   type Space,
 } from "./Gym.js";
 
-export { createRLAdapter, type RLPlayerFrame, type RLPlayerOptions } from "./RLPlayer.js";
+export {
+  createRLAdapter, terminalReward, type RLPlayerFrame, type RLPlayerOptions, type RLTransition,
+} from "./RLPlayer.js";
 
 // PettingZoo AEC interface (multi-agent, turn-based)
 export { AECEnvironment, type AECStepResult } from "./PettingZoo.js";

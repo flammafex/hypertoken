@@ -170,7 +170,7 @@ export abstract class AECEnvironment {
       reward: this._cumulativeRewards[agent] ?? 0,
       terminated: this._terminations[agent] ?? false,
       truncated: this._truncations[agent] ?? false,
-      info: this._infos[agent] ?? {},
+      info: this.info(agent),
     };
 
     // Reset cumulative reward after reading
@@ -218,9 +218,14 @@ export abstract class AECEnvironment {
   infos(): Record<string, Record<string, any>> {
     const result: Record<string, Record<string, any>> = {};
     for (const agent of this._possibleAgents) {
-      result[agent] = { ...this._infos[agent] };
+      result[agent] = this.info(agent);
     }
     return result;
+  }
+
+  /** A copy of one agent's latest info. Override to compute it on demand. */
+  protected info(agent: string): Record<string, any> {
+    return { ...this._infos[agent] };
   }
 
   // === Iteration Helpers ===

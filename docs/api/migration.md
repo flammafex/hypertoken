@@ -120,7 +120,15 @@ and `simulateMatch` select the first active seat.
 
 List every seat in `winners` for a shared victory. Use an empty list for a
 finish that is neither a win nor a loss, such as a partial Hanabi score.
-The default RL reward then gives every seat `0`, so return a public signal
-such as the score change from `reward(observation)`. The view must include
-that value. [SessionAEC](../ai/rl-environments.md#host-a-defined-game)
-collects it from every seat after each accepted move.
+The default RL reward then gives every seat `0`. Instead, compare two of
+the seat's observations in [`reward({ before, after })`](../ai/rl-environments.md#control-one-seat),
+for example the change in a public score. Don't store a per-move delta in
+the position just for training: a seat that only observes on its own turn
+would miss what happened in between. [SessionAEC](../ai/rl-environments.md#host-a-defined-game)
+collects the reward from every seat after each accepted move.
+
+### Replace a training host's step hook
+
+`SessionAEC` subclasses no longer implement `onStep`. Move intermediate
+rewards to `policy.reward` and per-seat details to `policy.info`, so the
+same options give a single seat and a full episode the same values.

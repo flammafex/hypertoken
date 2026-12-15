@@ -15,11 +15,19 @@
  */
 
 import type { GameMove } from "../../engine/GameDefinition.js";
-import type { DeepReadonly } from "../../engine/gameData.js";
+import { isPlainObject, snapshot, type DeepReadonly } from "../../engine/gameData.js";
 import { adapterValue, indexedAdapter, type PlayerAdapter, type PlayerFrame } from "../../engine/PlayerAdapter.js";
-import type { GameStatus, PlayerObservation } from "../../engine/PlayerObservation.js";
+import type { PlayerObservation } from "../../engine/PlayerObservation.js";
 import type { PlayerSession } from "../../engine/PlayerSession.js";
 import type { ActionID, StepResult } from "./Gym.js";
+
+/** Two observations of the same seat. Neither includes host state. */
+export interface RLTransition<View, Moves> {
+  /** The seat's observation in its previous frame, or when the adapter was created. */
+  readonly before: PlayerObservation<View, Moves>;
+  /** The observation in the new frame. */
+  readonly after: PlayerObservation<View, Moves>;
+}
 
 export interface RLPlayerOptions<View, Moves> {
   readonly observationSize: number;
@@ -27,30 +35,38 @@ export interface RLPlayerOptions<View, Moves> {
   readonly encode: (source: PlayerObservation<View, Moves>) => readonly number[];
   /** Defaults to the move's index in the current menu. */
   readonly actionId?: (move: GameMove<Moves>, source: PlayerObservation<View, Moves>) => ActionID;
-  /** A signal for this observation, not a running total. Defaults to terminal win/draw/loss. */
-  readonly reward?: (source: PlayerObservation<View, Moves>) => number;
+  /** Reward earned since the previous frame. Defaults to terminalReward. */
+  readonly reward?: (transition: RLTransition<View, Moves>) => number;
+  /** JSON details for the frame's info. Defaults to an empty object. */
+  readonly info?: (source: PlayerObservation<View, Moves>) => Readonly<Record<string, unknown>>;
 }
 
 export interface RLPlayerFrame extends PlayerFrame, DeepReadonly<StepResult> {
-  readonly info: Readonly<Record<string, never>>;
+  readonly info: DeepReadonly<Record<string, unknown>>;
   readonly actionMask: readonly boolean[];
 }
 
-function terminalReward(status: GameStatus, player: string): number {
-  if (status.phase === "playing" || !status.winners.length) return 0;
+/** +1 for a win, -1 for a loss or 0 for a draw, once, in the first frame after the match ends. */
+export function terminalReward<View, Moves>({ before, after: { status, player } }: RLTransition<View, Moves>): number {
+  if (before.status.phase === "finished" || status.phase === "playing" || !status.winners.length) return 0;
   return status.winners.includes(player) ? 1 : -1;
 }
+
+const noInfo = Object.freeze({});
 
 /** One policy's numeric view of a live match. Episode creation belongs to the host. */
 export function createRLAdapter<View, Moves>(
   session: PlayerSession<View, Moves>,
   options: RLPlayerOptions<View, Moves>,
 ): PlayerAdapter<RLPlayerFrame> {
-  const { observationSize, actionCount, encode, actionId, reward } = options;
+  const { observationSize, actionCount, encode, actionId, reward = terminalReward, info } = options;
   if (!Number.isSafeInteger(observationSize) || observationSize < 1 ||
       !Number.isSafeInteger(actionCount) || actionCount < 1) {
     throw new RangeError("Observation size and action count must be positive integers.");
   }
+  // Rewards accrue from the seat's position when the policy joins. A seat
+  // that only looks on its own turn still collects what happened between.
+  let before = session.observe();
 
   return indexedAdapter(session, (source, menuId) => {
     const { player, status, legalMoves } = source;
@@ -68,13 +84,20 @@ export function createRLAdapter<View, Moves>(
       }
       actions[id] = move;
     });
-    const signal = reward ? adapterValue("RL reward", () => reward(source)) : terminalReward(status, player);
+    const signal = adapterValue("RL reward", () => reward(Object.freeze({ before, after: source })));
     if (!Number.isFinite(signal)) throw new TypeError("RL reward must be a finite number.");
+    const details = info ? adapterValue("RL info", () => {
+      const value = info(source);
+      if (!isPlainObject(value)) throw new TypeError("RL info must be a plain object.");
+      return snapshot(value, { label: "RL info" });
+    }) : noInfo;
     Object.freeze(observation);
     const frame = Object.freeze({
       player, menuId, observation, actionMask: Object.freeze(actions.map(Boolean)),
-      reward: signal, terminated: status.phase === "finished", truncated: false, info: Object.freeze({}),
+      reward: signal, terminated: status.phase === "finished", truncated: false, info: details,
     });
+    // Advance only once the whole frame is valid, so a failed read loses nothing.
+    before = source;
     return { frame, actions };
   });
 }

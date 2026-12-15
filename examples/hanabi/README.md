@@ -36,8 +36,8 @@ npm run bridge -- --env hanabi --players 3
 `HanabiAEC` hosts one match per episode. `hanabiRL({ numPlayers })` encodes
 one seat for `createRLAdapter`, and `hanabiActionId` maps a legal move to its
 policy slot. Both keep the previous layout: 171 to 274 features and 20 to 48
-actions, depending on table size. Each accepted step gives every player the
-public score change. See the [guide](../../docs/examples/hanabi.md#train-a-cooperative-policy).
+actions, depending on table size. Every player earns each point, including
+points scored between its own turns. See the [guide](../../docs/examples/hanabi.md#train-a-cooperative-policy).
 
 ## Files
 

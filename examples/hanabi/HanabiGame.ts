@@ -66,7 +66,6 @@ interface Table {
   currentPlayer: number;
   discardPile: HanabiCard[];
   score: number;
-  scoreChange: number;
   gameOver: boolean;
   lastAction: ({ type: "hint" } & Hint) | { type: "play" | "discard"; cardIndex: number } | null;
   lastActionResult: string | null;
@@ -156,7 +155,6 @@ function reveal(state: Position, type: "play" | "discard", cardIndex: number): P
     infoTokens: discard || (played && card.number === 5) ? Math.min(MAX_INFO, state.infoTokens + 1) : state.infoTokens,
     lifeTokens: played || discard ? state.lifeTokens : state.lifeTokens - 1,
     score: state.score + Number(played),
-    scoreChange: Number(played),
     lastAction: { type, cardIndex },
     lastActionResult: discard ? `Discarded ${label}` : played ? `Played ${label}` : `Misplayed ${label} (needed ${required})`,
   });
@@ -180,7 +178,6 @@ function giveHint(state: Position, hint: Hint): Position {
     ...state,
     hands: state.hands.map((other, i) => i === targetPlayer ? { ...hand, knowledge } : other),
     infoTokens: state.infoTokens - 1,
-    scoreChange: 0,
     lastAction: { type: "hint", ...hint },
     lastActionResult: `Hinted player ${targetPlayer}: ${value} at position(s) ${positions.join(", ")}`,
   });
@@ -188,7 +185,8 @@ function giveHint(state: Position, hint: Hint): Position {
 
 export const hanabi = defineGame<HanabiGameState, HanabiMoves, HanabiConfig, HanabiPlayerView>({
   id: "hanabi",
-  version: 1,
+  // Version 2 removed the score delta from the position.
+  version: 2,
   setup(options, { random }) {
     const { numPlayers, handSize } = hanabiConfig(options);
     const deck = dealDeck(random);
@@ -199,7 +197,7 @@ export const hanabi = defineGame<HanabiGameState, HanabiMoves, HanabiConfig, Han
     return {
       hands, deck, fireworks: { red: 0, yellow: 0, green: 0, blue: 0, white: 0 },
       infoTokens: MAX_INFO, lifeTokens: 3, currentPlayer: 0, discardPile: [],
-      score: 0, scoreChange: 0, gameOver: false, finalTurns: -1, lastAction: null, lastActionResult: null,
+      score: 0, gameOver: false, finalTurns: -1, lastAction: null, lastActionResult: null,
     };
   },
   observations: {
@@ -214,7 +212,7 @@ export const hanabi = defineGame<HanabiGameState, HanabiMoves, HanabiConfig, Han
         otherHands: state.hands.flatMap(({ cards }, playerIndex) => playerIndex === me ? [] : [{ playerIndex, cards }]),
         fireworks: state.fireworks, deckSize: state.deck.length, discardPile: state.discardPile,
         infoTokens: state.infoTokens, lifeTokens: state.lifeTokens, currentPlayer: state.currentPlayer,
-        score: state.score, scoreChange: state.scoreChange, gameOver: state.gameOver,
+        score: state.score, gameOver: state.gameOver,
         lastAction: state.lastAction, lastActionResult: state.lastActionResult,
       };
     },

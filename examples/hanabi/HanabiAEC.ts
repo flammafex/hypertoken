@@ -47,7 +47,12 @@ export function hanabiRL(config: HanabiConfig = {}): RLPlayerOptions<HanabiPlaye
     actionCount: 2 * handSize + (numPlayers - 1) * 10,
     actionId: hanabiActionId,
     observationSize: handSize * numPlayers * 10 + 30 + 9 + 4 + 1 + numPlayers + 25,
-    reward: ({ view }) => view.scoreChange,
+    // Every seat earns each point, including points scored while it waits.
+    reward: ({ before, after }) => after.view.score - before.view.score,
+    info: ({ view }) => ({
+      score: view.score, infoTokens: view.infoTokens, lifeTokens: view.lifeTokens,
+      lastAction: view.lastAction, lastResult: view.lastActionResult,
+    }),
     encode({ view }) {
       const features: number[] = [];
       for (let i = 0; i < handSize; i++) {
@@ -90,13 +95,6 @@ export class HanabiAEC extends SessionAEC<HanabiPlayerView, HanabiMoves> {
       policy: hanabiRL({ numPlayers }),
       createMatch: seed => hanabi.create({ numPlayers }, { seed }),
     });
-  }
-
-  protected onStep({ view }: Seat): void {
-    const { score, infoTokens, lifeTokens, lastAction, lastActionResult: lastResult } = view;
-    for (const agent of this._possibleAgents) {
-      this._infos[agent] = { score, infoTokens, lifeTokens, lastAction, lastResult };
-    }
   }
 
   render(): void {
