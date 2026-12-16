@@ -32,11 +32,15 @@ All three use [SessionAEC](ai/rl-environments.md#host-a-defined-game) for traini
 The [migration pattern](api/migration.md#port-one-game-at-a-time) includes
 fixtures from the previous game and an isolated package consumer.
 
-Before Poker, Prisoner’s Dilemma, Blackjack and Cuttle, reassess the
-framework using these three games. Repeated adapter or rules work across
-games is evidence for a shared API change. Each accepted move also writes
-its position into the game document. In Hanabi that write is the largest
-cost in a training step, so storage is part of the review.
+The reassessment after these three games changed two shared contracts.
+RL rewards now compare two of a seat's observations, so a single seat and a
+full episode earn the same rewards. Each position and its random cursor are
+stored as one immutable value, which made training episodes about three
+times faster.
+
+Poker, Prisoner’s Dilemma, Blackjack and Cuttle follow. The game definition,
+sessions and adapters are not yet stable: Cuttle's authoritative server will
+be the first network path to use them.
 
 ## Longer-term work
 

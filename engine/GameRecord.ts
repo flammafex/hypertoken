@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { ImmutableString } from "@automerge/automerge";
 import type { GameMove } from "./GameDefinition.js";
 import { isUint32 } from "./GameRandom.js";
 import { isPlainObject, snapshot } from "./gameData.js";
@@ -58,8 +59,8 @@ export interface GameRecord<Moves> extends GameRecordHeader {
   readonly decisions: readonly RecordedGameDecision<Moves>[];
 }
 
-/** Keep arbitrary JSON in portable text, outside Automerge's map and scalar encoding. */
-export type StoredGameRecord = { readonly header: string; readonly decisions: string[] };
+/** Each entry is one immutable JSON value, outside Automerge's map and text encoding. */
+export type StoredGameRecord = { readonly header: ImmutableString; readonly decisions: ImmutableString[] };
 
 export type GameReplayComponent = "position" | "random" | "observations" | "rules";
 
@@ -72,7 +73,8 @@ export class GameReplayDivergenceError extends Error {
   }
 }
 
-function canonicalJSON(value: unknown): string {
+/** Sorted-key JSON, so equal game data always produces the same text. */
+export function canonicalJSON(value: unknown): string {
   if (value === null || typeof value === "string" || typeof value === "boolean" ||
       (typeof value === "number" && Number.isFinite(value))) {
     return JSON.stringify(value);

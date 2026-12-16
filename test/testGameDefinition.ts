@@ -154,7 +154,7 @@ await test("a settled move reconciles nested maps and lists to the exact positio
   deepStrictEqual(match.state, next);
 });
 
-await test("turns and front draws write one Automerge op each and an accepted no-op writes none", async () => {
+await test("each changed position writes one Automerge op and an accepted no-op writes none", async () => {
   const deck = Array.from({ length: 52 }, (_, card) => ({ rank: card % 13 + 1, suit: Math.floor(card / 13) }));
   const initial = { table: { turn: 0, deck } };
   const match = await defineGame<typeof initial, { advance: void; wait: void; draw: void }>({
@@ -185,10 +185,11 @@ await test("turns and front draws write one Automerge op each and an accepted no
   await match.play("Alice", { type: "draw" });
   const doc = match.engine.session.state;
   assert(stats(doc).numChanges === after.numChanges + 1, "a front draw should commit one change");
-  // stats().numOps doesn't count list deletion ops; inspect the committed change.
+  // The position and cursor are one immutable value, however much of the game changed.
   const [head] = getHeads(doc);
-  deepStrictEqual(inspectChange(doc, head)?.ops.map(op => op.action), ["del"],
-    "a front draw should remove one list member without rewriting the tail");
+  const ops = inspectChange(doc, head)?.ops ?? [];
+  deepStrictEqual(ops.map(op => [op.action, op.key, typeof op.value]), [["set", "game", "string"]],
+    "a front draw should replace the stored position in a single operation");
   deepStrictEqual(match.state, { table: { turn: 5, deck: deck.slice(1) } });
 });
 
@@ -448,7 +449,7 @@ await test("a competing host write cannot be overwritten by a waiting move", asy
   }).create();
   const pending = match.playChecked("Alice", { type: "increment" });
   await entered.wait;
-  await match.engine.dispatch("game:setState", { key: "game", value: { counter: 7 } });
+  await match.engine.dispatch("game:setPosition", { value: { counter: 7 } });
   const afterHostWrite = match.engine.session.saveToBase64();
   resume.open();
   const outcome = await pending;

@@ -649,10 +649,11 @@ and its player sessions. Closing twice is safe. Close each fork separately.
 information, derive a separate view for each player. In an authoritative
 room, the server determines the player ID from the connection.
 
-`match.engine` is the host's Engine. Setup dispatches `game:setState` to
-initialize `doc.game`. Host and session play dispatch the match-local `game:play`
-action with `{ player, move }`. A local commit handler updates `doc.game` and
-the random cursor in one transaction without rewriting unchanged fields.
+`match.engine` is the host's Engine. Setup dispatches the match-local
+`game:setPosition` to initialize `doc.game`. Host and session play dispatch
+`game:play` with `{ player, move }`. A local commit handler stores the next
+position and random cursor in `doc.game` as one immutable JSON value, so
+each changed position is a single document operation.
 Return the complete next position; omitted fields are deleted. A successful
 move records one decision in history and emits one `engine:action`, even if
 the position didn't change. A rejected move adds no history entry. The separate
@@ -660,8 +661,9 @@ the position didn't change. A rejected move adds no history entry. The separate
 issue further actions asynchronously. Put required consequences in `rules` so
 all play methods wait for them.
 
-This whole-position model suits local or server-ordered play. Merging
-concurrent writes does not check that the combined position is legal. For
+This whole-position model suits local or server-ordered play. If two
+branches move concurrently, a merge keeps one branch's position and cursor
+and discards the other move; it does not combine or recheck them. For
 lower-level operations on `Stack`, `Source`, and `Space`, or field-level
 updates to shared documents, see [custom actions](../action-reference/custom-actions.md)
 and [game actions](../action-reference/game-actions.md).

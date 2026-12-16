@@ -291,8 +291,10 @@ try {
 
 For typed player moves, use [`defineGame()`](../docs/examples/custom-game.md).
 Its match-local `game:play` action resolves the move and its required rules
-before replacing `doc.game` once. `match.playChecked()` distinguishes accepted
-moves, rejections and execution failures. To add [local actions](../docs/action-reference/custom-actions.md)
+before replacing `doc.game` once. The position and random cursor are one
+immutable value; a host replaces it with the match-local `game:setPosition`.
+`match.playChecked()` distinguishes accepted moves, rejections and execution
+failures. To add [local actions](../docs/action-reference/custom-actions.md)
 directly, pass a handler table to the Engine:
 
 ```javascript

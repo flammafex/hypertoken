@@ -15,7 +15,7 @@
  */
 
 import { deepStrictEqual, match, notStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
-import { stats } from "@automerge/automerge";
+import { ImmutableString, stats } from "@automerge/automerge";
 import { defineGame, GameReplayDivergenceError } from "../core/index.js";
 import { Engine } from "../engine/index.js";
 import type { DeepReadonly, GameInstance, GameMove, GameRandom, GameReplayCheckpoint, MoveOutcome } from "../core/index.js";
@@ -571,18 +571,21 @@ await test("restore and resume reject malformed or mismatched saved journals bef
   const live = await hiddenCards().create(options(), { seed: 0, record: true });
   await live.play("Alice", draw());
   const saved = live.snapshot();
-  const tag = jsonCopy(live.engine.session.state.gameDefinition) as { random: { cursor: number } };
+  const { cursor, position } = JSON.parse(String(live.engine.session.state.game));
+  const stored = (value: object) => new ImmutableString(JSON.stringify(value));
   const storage = new MemoryAdapter();
   let installs = 0;
   const loader = hiddenCards({ install() { installs++; } });
   for (const [name, key, value] of [
-    ["position", "game", { ...live.state, pendingScore: true }],
-    ["cursor", "gameDefinition", { ...tag, random: { ...tag.random, cursor: (tag.random.cursor + 1) >>> 0 } }],
+    ["position", "game", stored({ cursor, position: { ...position, pendingScore: true } })],
+    ["cursor", "game", stored({ cursor: (cursor + 1) >>> 0, position })],
     ["malformed", "gameRecord", { header: null, decisions: [] }],
   ] as const) {
-    // Go through the raw Engine so GameInstance's capture guard doesn't hide the invalid save from the loader.
-    const raw = new Engine().restore(jsonCopy(saved.engine));
-    await raw.dispatch("game:setState", { key, value, replace: true });
+    // A raw Engine bypasses the match's checks and capture guard. The loader must still refuse the save.
+    const raw = new Engine({
+      localActions: { "test:write": engine => engine.session.change("test:write", doc => { doc[key] = value; }) },
+    }).restore(jsonCopy(saved.engine));
+    await raw.dispatch("test:write");
     await raw.useStorage(storage).persist(name);
     throws(() => loader.restore({ ...saved, engine: raw.snapshot() }), name);
     await rejects(loader.resume(storage, name), name);

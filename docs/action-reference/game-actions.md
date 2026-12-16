@@ -26,8 +26,11 @@ instances, and other non-JSON values are not a supported state format.
 With `reconcile: true`, provide the complete next JSON object as `value`.
 Unchanged data is left in place, and keys omitted from the new object are
 deleted. Don't combine `reconcile: true` with `replace: true` or `patches`.
-Defined games apply the same reconciliation when committing the position
-and random cursor together.
+
+[Defined games](../examples/custom-game.md#how-this-uses-the-engine) store
+their position and random cursor as one immutable value in `doc.game`. Don't
+write that key with `game:setState`; use the match's `game:setPosition`
+action instead.
 
 ```js
 await engine.dispatch("game:setState", {

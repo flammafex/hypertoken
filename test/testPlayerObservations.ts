@@ -303,9 +303,7 @@ await test("sessions share the host's busy and stale-position checks", async () 
   const busy = await bob.play({ type: "pass" });
   assert(busy.status === "rejected" && busy.code === "BUSY" && alice.observe().view.bid === null,
     "another seat bypassed an in-flight move or saw a partial bid");
-  await match.engine.dispatch("game:setState", {
-    key: "game", value: { ...match.state, hands: { Alice: [8], Bob: [4] } }, replace: true,
-  });
+  await match.engine.dispatch("game:setPosition", { value: { ...match.state, hands: { Alice: [8], Bob: [4] } } });
   release();
   const stale = await pending;
   assert(stale.status === "rejected" && stale.code === "STALE_POSITION" && alice.observe().view.hand[0] === 8,

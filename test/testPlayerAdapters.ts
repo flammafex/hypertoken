@@ -155,15 +155,13 @@ await test("hidden changes preserve all menus; visible changes cannot silently r
   const input = rl.observe();
   const tools = await mcp.callTool("game_observe");
   assert(!tools.isError, "MCP observation failed");
-  await match.engine.dispatch("game:setState", {
-    key: "game", replace: true, value: setupSealedBids({ opponent: 8 }),
-  });
+  await match.engine.dispatch("game:setPosition", { value: setupSealedBids({ opponent: 8 }) });
   deepStrictEqual(ui.observe(), first);
   deepStrictEqual(rl.observe(), input);
   deepStrictEqual(await mcp.callTool("game_observe"), tools);
   const next = match.state;
   next.hands.Alice = [7, 2];
-  await match.engine.dispatch("game:setState", { key: "game", replace: true, value: next });
+  await match.engine.dispatch("game:setPosition", { value: next });
   const history = match.engine.history.length;
   // Even "pass" is still legal but was chosen from a different hand.
   deepStrictEqual(await rl.play(input.menuId, 0), stale);

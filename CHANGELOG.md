@@ -81,10 +81,17 @@ available via `git log`.
   exclusions are now arrays. Seeded deals, features, action slots and the
   shared score reward match the previous game. A single RL seat now also
   collects the points that teammates score between its turns.
-- Defined games share one frozen copy of each committed position among
-  status checks, seat observations and move validation. `SessionAEC` also
-  reads each seat's frame once per step. Together these make Hanabi training
-  episodes about 29% faster.
+- Defined games store the position and random cursor as one immutable JSON
+  value in `doc.game`, and each recorded decision as one immutable entry.
+  A changed position is a single document operation, and merging concurrent
+  branches keeps one branch's position with its own cursor. Each document
+  revision is parsed once and shared by status checks, seat observations and
+  move validation. Reference-game training episodes run about three times
+  faster than when each field was stored separately, and a 1,000-move match
+  saves at a third of the size.
+- Replace a defined match's position with its local `game:setPosition`
+  action, `{ value, cursor? }`, not `game:setState`. Documents saved by
+  earlier builds of a defined game don't load.
 - Coup now uses one `coup` definition for the Ouster browser, player
   adapters, bots, training, simulation and replay. Use `coup.create(options,
   { seed })` and typed moves instead of `new CoupGame()` and action strings.
@@ -105,8 +112,7 @@ available via `git log`.
 - `Engine.apply()` is now a protected dispatch hook. Each `game:play` must
   own its public dispatch, history entry, event and policy evaluation.
   A handler's `context.mutate()` expires when that handler settles.
-- Updated the Automerge dependency to 3.5.0. Defined games now commit changes
-  to the settled position without rewriting unchanged data such as decks.
+- Updated the Automerge dependency to 3.5.0.
 - Reorganized the documentation around building TypeScript card and board games
   for humans, LLMs over MCP, and reinforcement-learning agents. Document state,
   sync, and multiplayer are now covered in an advanced section.

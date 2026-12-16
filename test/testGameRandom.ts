@@ -15,9 +15,9 @@
  */
 
 import { deepStrictEqual, notStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
-import { stats } from "@automerge/automerge";
+import { ImmutableString, isImmutableString, stats } from "@automerge/automerge";
 import { defineGame, type GameDefinition, type GameInstance, type GameRandom, type GameSnapshot } from "../core/index.js";
-import { mulberry32, type Engine } from "../engine/index.js";
+import { Engine, mulberry32 } from "../engine/index.js";
 import { MemoryAdapter } from "../core/storage/MemoryAdapter.js";
 
 const UINT32 = 2 ** 32;
@@ -41,10 +41,13 @@ async function test(name: string, run: () => Promise<void>) {
 
 type RandomMetadata = { algorithm: string; seed: number; cursor: number };
 
+// The seed is fixed in the tag. The cursor is stored with the position.
 function metadata(match: { engine: Engine }): RandomMetadata {
-  const { random } = match.engine.session.state.gameDefinition as { random?: RandomMetadata };
-  ok(random, "missing random metadata");
-  return JSON.parse(JSON.stringify(random));
+  const { gameDefinition, game } = match.engine.session.state as { gameDefinition?: { random?: RandomMetadata }; game?: unknown };
+  const random = gameDefinition?.random;
+  ok(random && isImmutableString(game), "missing random metadata");
+  const { algorithm, seed } = random;
+  return { algorithm, seed, cursor: JSON.parse(game.val).cursor };
 }
 
 await test("uint32 seeds pin the mulberry32-v1 stream and omitted seeds are reusable", async () => {
@@ -211,6 +214,36 @@ await test("skipped rules discard draws, but a fired rule advances even for an u
   strictEqual(metadata(match).cursor, (2 * MULBERRY_STEP) >>> 0);
 });
 
+await test("merging concurrent branches keeps one branch's position with its own cursor", async () => {
+  // One branch draws and one only writes a note. A field-level merge could
+  // combine the draw, the note and a cursor that no single branch produced.
+  const game = defineGame<{ last: number; note: string | null }, { draw: void; note: void }>({
+    id: "merge-pairs",
+    setup: () => ({ last: 0, note: null }),
+    moves: {
+      draw: { apply: ({ state, random }) => ({ ...state, last: random.next() }) },
+      note: { apply: ({ state }) => ({ ...state, note: "concurrent" }) },
+    },
+  });
+  for (const seed of [0, 1, 2, 3]) {
+    const base = await game.create(undefined, { seed });
+    const [drawn, noted] = [base.fork(), base.fork()];
+    try {
+      await drawn.play("Alice", { type: "draw" });
+      await noted.play("Bob", { type: "note" });
+      const branches = [drawn, noted].map(match => ({ state: match.state, random: metadata(match) }));
+      for (const [target, source] of [[drawn, noted], [noted, drawn]]) {
+        target.engine.mergeFrom(source.engine);
+        const merged = { state: target.state, random: metadata(target) };
+        ok(branches.some(branch => JSON.stringify(branch) === JSON.stringify(merged)), `seed ${seed}: mixed merge`);
+      }
+      deepStrictEqual(drawn.state, noted.state, "both replicas converge");
+    } finally {
+      await Promise.all([base, drawn, noted].map(match => match.close()));
+    }
+  }
+});
+
 function gate() {
   let open!: () => void;
   const wait = new Promise<void>(resolve => { open = resolve; });
@@ -311,25 +344,36 @@ await test("restore and resume reject absent or corrupt random metadata before i
   const game = defineGame(deckDefinition);
   const live = await game.create(undefined, { seed: 0 });
   const saved = live.snapshot();
-  const random = metadata(live);
+  const { cursor: _, ...random } = metadata(live);
   const storage = new MemoryAdapter();
   let installs = 0;
   const loader = defineGame({ ...deckDefinition, install() { installs++; } });
+  async function reject(name: string, error: RegExp, key: string, value: unknown) {
+    // A raw Engine can store values that the match's own actions refuse to write.
+    const raw = new Engine({
+      localActions: { "test:write": (engine) => engine.session.change("test:write", doc => { doc[key] = value; }) },
+    }).restore(saved.engine);
+    await raw.dispatch("test:write");
+    await raw.useStorage(storage).persist(name);
+    throws(() => loader.restore({ ...saved, engine: raw.snapshot() }), error, name);
+    await rejects(loader.resume(storage, name), error, name);
+  }
   for (const [name, value] of [
     ["missing", undefined],
     ["algorithm", { ...random, algorithm: "unknown" }],
     ["seed", { ...random, seed: UINT32 }],
-    ["cursor-negative", { ...random, cursor: -1 }],
-    ["cursor-fraction", { ...random, cursor: 0.5 }],
-    ["cursor-too-large", { ...random, cursor: UINT32 }],
   ] as const) {
-    const copy = live.fork();
     const tag = { id: game.id, version: game.version, ...(value === undefined ? {} : { random: value }) };
-    await copy.engine.dispatch("game:setState", { key: "gameDefinition", value: tag, replace: true });
-    await copy.engine.useStorage(storage).persist(name);
-    throws(() => loader.restore({ ...saved, engine: copy.engine.snapshot() }), name);
-    await rejects(loader.resume(storage, name), name);
+    await reject(name, /random state/, "gameDefinition", tag);
   }
+  const { position } = JSON.parse(String(live.engine.session.state.game));
+  for (const cursor of [-1, 0.5, UINT32, "0"]) {
+    await reject(`cursor ${cursor}`, /random cursor/, "game", new ImmutableString(JSON.stringify({ cursor, position })));
+  }
+  for (const stored of ["{", JSON.stringify({ cursor: 0 }), JSON.stringify({ cursor: 0, position, extra: 1 })]) {
+    await reject(stored, /valid position/, "game", new ImmutableString(stored));
+  }
+  await reject("text", /valid position/, "game", JSON.stringify({ cursor: 0, position }));
   strictEqual(installs, 0, "invalid saves ran install");
 });
 

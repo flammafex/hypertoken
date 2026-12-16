@@ -70,7 +70,7 @@ export function compileReplay<State, Moves, Options, View extends object>(
     let actual: RecordedGameDecision<Moves>;
     try {
       if (!match.engine.isIdle) await match.whenIdle();
-      actual = JSON.parse(progress(match, index + 1).decisions[index]);
+      actual = JSON.parse(progress(match, index + 1).decisions[index].val);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       throw new Error(`Replay decision ${index} failed: ${message}`, { cause: err });
@@ -82,7 +82,7 @@ export function compileReplay<State, Moves, Options, View extends object>(
   async function replayTo(record: GameRecord<Moves>, count: number): Promise<Match> {
     const match = await create(record.options as Options, { seed: record.seed, record: true });
     try {
-      const header: GameRecordHeader = JSON.parse(progress(match, 0).header);
+      const header: GameRecordHeader = JSON.parse(progress(match, 0).header.val);
       assertReplayCheckpoint(record.initial, header.initial, null);
       for (let index = 0; index < count; index++) await advance(match, record, index);
       return match;
