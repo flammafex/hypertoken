@@ -88,6 +88,10 @@ available via `git log`.
 - Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.
 
 ### Changed
+- `defineGame()` reuses validated positions and seat menus within a document
+  revision. Keep observation callbacks deterministic and free of side effects.
+  Public reads remain detached and frozen. Match setup uses fewer document
+  writes, and recording and replay share the position encoding with storage.
 - All four Cuttle variants use `await cuttle.create({ variant }, { seed })`
   and typed moves in place of the mutable `CuttleGame` class. The terminal,
   browser, authoritative rooms, classic MCP and AEC, simulation and replay

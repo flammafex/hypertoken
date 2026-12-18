@@ -16,10 +16,12 @@
 
 import { ImmutableString, isImmutableString } from "@automerge/automerge";
 import { Chronicle } from "../core/Chronicle.js";
+import { ORDERING_VERSION } from "../core/order.js";
 import type { StorageAdapter } from "../core/StorageAdapter.js";
 import { clone } from "../core/serialize.js";
 import type { HyperTokenState } from "../core/types.js";
 import { DispatchError, Engine } from "./Engine.js";
+import { initialGameLoop } from "./GameLoop.js";
 import { createGameRandom, GAME_RANDOM_ALGORITHM, generateGameSeed, isUint32, runWithRandom, type GameRandom } from "./GameRandom.js";
 import {
   assertReplayCheckpoint, canonicalJSON, copySetupOptions, gameFingerprint, parseGameRecord, recordHeader,
@@ -30,7 +32,7 @@ import { compileObservations, type GameStatus, type ObservationDefinition, type 
 import { bindPlayer, type PlayerSession } from "./PlayerSession.js";
 import type { ActionHandler } from "./actions.js";
 import {
-  isPlainObject, MoveRejection, sameGameData, snapshot, synchronous, type DeepReadonly, type Synchronous,
+  detached, isPlainObject, MoveRejection, sameGameData, snapshot, synchronous, type DeepReadonly, type Synchronous,
 } from "./gameData.js";
 import type { IEngineSnapshot } from "./types.js";
 
@@ -238,7 +240,9 @@ async function settle<State extends object, Moves>(
     appliedRules.push(name);
     index = 0;
   }
-  return { state, cursor, appliedRules };
+  // Rules see the preceding callback's property order. Only the final
+  // position needs the same order as a round trip through the document.
+  return { state: rules.length ? detached(state, true) : state, cursor, appliedRules };
 }
 
 /** Compile a game once. Each create() runs setup against a fresh Engine. */
@@ -268,21 +272,22 @@ export function defineGame<State extends object, Moves extends object, Options =
   const project = definition.observations === undefined
     ? undefined
     : compileObservations(definition.observations, type => moves.has(type));
-  const orderedObservationKeys = project !== undefined;
+  type Position = { readonly state: DeepReadonly<State>; readonly cursor: number; readonly seed: number };
 
-  function observe(state: DeepReadonly<State>, player: string): PlayerObservation<View, Moves> {
+  function observe(current: Position, player: string, disclose: boolean): PlayerObservation<View, Moves> {
     if (!project) throw new Error(`Game ${id} does not define player observations.`);
-    const observation = project.observe(state, player);
+    const observation = project.observe(current, player, disclose);
     if (!observation) throw new MoveRejection("INVALID_PLAYER", "Unknown player.");
     return observation;
   }
 
   // Pass detached, frozen state with ordered keys when computing observations.
   // A callback must see the same map order before and after Chronicle materializes it.
-  function checkpoint(state: DeepReadonly<State>, cursor: number): GameReplayCheckpoint {
-    const position = gameFingerprint(state);
+  function checkpoint(current: Position, json = canonicalJSON(current.state)): GameReplayCheckpoint {
+    const { cursor } = current;
+    const position = gameFingerprint(json);
     return project
-      ? { position, cursor, observations: gameFingerprint(project.all(state)) }
+      ? { position, cursor, observations: gameFingerprint(canonicalJSON(project.all(current))) }
       : { position, cursor };
   }
 
@@ -298,9 +303,9 @@ export function defineGame<State extends object, Moves extends object, Options =
   // Status checks, seat projections and move validation often read the same
   // revision. A change, load or merge that alters content produces a new
   // document object, so each revision is parsed once into a frozen copy.
-  const positions = new WeakMap<HyperTokenState, { state: DeepReadonly<State>; cursor: number }>();
+  const positions = new WeakMap<HyperTokenState, Position>();
 
-  function parsePosition(game: unknown) {
+  function parsePosition(game: unknown, seed: number): Position {
     let stored: unknown;
     try {
       stored = isImmutableString(game) ? JSON.parse(game.val) : undefined;
@@ -312,8 +317,8 @@ export function defineGame<State extends object, Moves extends object, Options =
       throw new TypeError("Game document is missing a valid position.");
     }
     if (!isUint32(cursor)) throw new TypeError("Incompatible game document: invalid random cursor.");
-    const state = snapshot<State>(value as State, { source: "document", orderedKeys: orderedObservationKeys });
-    return { state, cursor };
+    const state = snapshot<State>(value as State, { source: "document", orderedKeys: project !== undefined });
+    return { state, cursor, seed };
   }
 
   // The document is authoritative, including for adapter saves which have no
@@ -328,18 +333,39 @@ export function defineGame<State extends object, Moves extends object, Options =
       throw new TypeError("Incompatible game document: missing or invalid random state.");
     }
     let committed = positions.get(doc);
-    if (!committed) {
-      committed = parsePosition(doc.game);
+    if (!committed || committed.seed !== random.seed) {
+      committed = parsePosition(doc.game, random.seed);
       positions.set(doc, committed);
     }
-    return { state: committed.state, seed: random.seed, cursor: committed.cursor };
+    return committed;
+  }
+
+  function remember(doc: HyperTokenState, stored: ImmutableString, current: Position) {
+    // A synchronous change listener may already have read this revision or
+    // replaced the document. Never publish a staged position over either one.
+    const game = doc.game;
+    if (!positions.has(doc) && isImmutableString(game) && game.val === stored.val) {
+      positions.set(doc, current);
+    }
   }
 
   // The position and random cursor are one immutable JSON value. Replacing it
   // is a single document operation, however much of the game changed.
-  function storedPosition(state: DeepReadonly<State>, cursor: number): ImmutableString {
-    return new ImmutableString(canonicalJSON({ cursor, position: state }));
+  function storedPosition(json: string, cursor: number): ImmutableString {
+    return new ImmutableString(`{"cursor":${cursor},"position":${json}}`);
   }
+
+  // Checkpoint exactly the position bytes we are about to write. Keep the
+  // encoded value only through the commit, not in the revision cache.
+  function preparePosition(position: Position, recording: boolean) {
+    const json = canonicalJSON(position.state);
+    return {
+      position,
+      stored: storedPosition(json, position.cursor),
+      checkpoint: recording ? checkpoint(position, json) : undefined,
+    };
+  }
+  type PreparedPosition = ReturnType<typeof preparePosition>;
 
   function readRecord(doc: HyperTokenState): GameRecord<Moves> {
     const stored = doc.gameRecord as StoredGameRecord;
@@ -405,8 +431,7 @@ export function defineGame<State extends object, Moves extends object, Options =
   type PositionCommit = {
     guard: typeof commitGuard;
     before: HyperTokenState;
-    next: DeepReadonly<State>;
-    cursor: number;
+    next: PreparedPosition;
     decision?: RecordedGameDecision<Moves>;
   };
   const commitPosition: ActionHandler = (engine, commit?: PositionCommit) => {
@@ -419,7 +444,7 @@ export function defineGame<State extends object, Moves extends object, Options =
     }
     const recording = commit.decision && activeRecording(engine);
     if (recording) recording.armed = true;
-    const next = storedPosition(commit.next, commit.cursor);
+    const next = commit.next.stored;
     const current = commit.before.game;
     try {
       session.change("game:commitPosition", doc => {
@@ -429,6 +454,7 @@ export function defineGame<State extends object, Moves extends object, Options =
           (doc.gameRecord as StoredGameRecord).decisions.push(new ImmutableString(JSON.stringify(commit.decision)));
         }
       }, recording ? RECORDED_COMMIT_SOURCE : undefined);
+      remember(session.state, next, commit.next.position);
     } finally {
       if (recording) {
         recording.armed = false;
@@ -446,7 +472,7 @@ export function defineGame<State extends object, Moves extends object, Options =
     const { state } = start;
     const input = Object.freeze({ state, player, reject });
     // Check current membership before distinguishing declared and unknown moves.
-    const observation = project && observe(state, player);
+    const observation = project && observe(start, player, false);
     const handler = moves.get(move?.type);
     if (!handler) throw new MoveRejection("UNKNOWN_MOVE", `Unknown move for ${id}: ${move?.type}`);
     const { validate, apply } = handler;
@@ -460,21 +486,23 @@ export function defineGame<State extends object, Moves extends object, Options =
       if (!valid) reject(`Illegal move for ${id}: ${move.type}`);
     }
     const next = await runWithRandom(start.cursor, random => apply(Object.freeze({ ...input, random }), payload));
-    const result = await settle(rules, position<State>(next.value), next.cursor, player, move);
+    const result = await settle(rules, position<State>(next.value, !rules.length), next.cursor, player, move);
     if (engine.session.state !== before) {
       throw new MoveRejection("STALE_POSITION", "The position changed while resolving the move.");
     }
-    const decision: RecordedGameDecision<Moves> | undefined = activeRecording(engine) && {
+    const settled = preparePosition(
+      { state: result.state, cursor: result.cursor, seed: start.seed }, activeRecording(engine) !== undefined,
+    );
+    const decision: RecordedGameDecision<Moves> | undefined = settled.checkpoint && {
       player,
       move,
-      after: checkpoint(orderedObservationKeys ? snapshot<State>(result.state, { orderedKeys: true }) : result.state, result.cursor),
-      appliedRules: [...result.appliedRules],
+      after: settled.checkpoint,
+      appliedRules: result.appliedRules,
     };
     await context!.mutate("game:commitPosition", {
       guard: commitGuard,
       before,
-      next: result.state,
-      cursor: result.cursor,
+      next: settled,
       decision,
     } satisfies PositionCommit);
     return Object.freeze({ status: "accepted", appliedRules: Object.freeze(result.appliedRules) });
@@ -482,14 +510,20 @@ export function defineGame<State extends object, Moves extends object, Options =
 
   // Writes the initial position, or lets the host replace the current one.
   // Omit the cursor to keep the current one. A recording match stops recording.
+  const initializing = new WeakMap<Engine, PreparedPosition>();
   type PositionWrite = { readonly value?: unknown; readonly cursor?: unknown };
   const setPosition: ActionHandler = (engine, { value, cursor }: PositionWrite = {}) => {
     requireOpen(engine);
     if (!isPlainObject(value)) throw new TypeError("game:setPosition requires a plain position object.");
     const next = cursor === undefined ? readPosition(engine.session.state).cursor : cursor;
     if (!isUint32(next)) throw new TypeError("game:setPosition requires a uint32 random cursor.");
-    const stored = storedPosition(position<State>(value as State), next);
+    // Only create() holds this Engine until the first dispatch completes.
+    // Never trust a host-supplied value on the strength of Object.isFrozen.
+    const initial = initializing.get(engine);
+    if (initial) initializing.delete(engine);
+    const stored = initial?.stored ?? storedPosition(canonicalJSON(position<State>(value as State)), next);
     engine.session.change("game:setPosition", doc => { doc.game = stored; });
+    if (initial) remember(engine.session.state, stored, initial.position);
   };
 
   const localActions = { "game:play": play, "game:commitPosition": commitPosition, "game:setPosition": setPosition };
@@ -528,19 +562,15 @@ export function defineGame<State extends object, Moves extends object, Options =
     }
   }
 
-  function bind(engine: Engine, freshCheckpoint?: GameReplayCheckpoint): BoundMatch<State, Moves, View> {
+  function bind(engine: Engine, fresh?: PreparedPosition): BoundMatch<State, Moves, View> {
     const doc = engine.session.state;
     const current = readPosition(doc);
-    const { state } = current;
     if (doc.gameRecord !== undefined) {
       const record = readRecord(doc);
       if (record.seed !== current.seed) throw new TypeError("Game record seed does not match the document.");
       const index = record.decisions.length - 1;
-      // Creation already projected this position. Verify the stored state and
-      // cursor without running the observation callbacks a second time.
-      const actual = freshCheckpoint
-        ? { ...freshCheckpoint, position: gameFingerprint(state), cursor: current.cursor }
-        : checkpoint(state, current.cursor);
+      // Only reuse setup's checkpoint if we matched its exact committed bytes.
+      const actual = fresh?.position === current && fresh.checkpoint ? fresh.checkpoint : checkpoint(current);
       assertReplayCheckpoint(
         record.decisions[index]?.after ?? record.initial,
         actual,
@@ -556,13 +586,13 @@ export function defineGame<State extends object, Moves extends object, Options =
       return engine.dispatch("game:play", { player, move });
     }
 
-    function observationState() {
+    function observationPosition() {
       requireOpen(engine);
-      return readPosition(engine.session.state).state;
+      return readPosition(engine.session.state);
     }
 
     function readObservation(player: string) {
-      return observe(observationState(), player);
+      return observe(observationPosition(), player, true);
     }
 
     async function playChecked(player: string, move: GameMove<Moves>): Promise<MoveOutcome> {
@@ -587,14 +617,15 @@ export function defineGame<State extends object, Moves extends object, Options =
       get seed() { requireOpen(engine); return readPosition(engine.session.state).seed; },
       get state() {
         requireOpen(engine);
-        return snapshot(readPosition(engine.session.state).state as State, { mutable: true });
+        return clone(readPosition(engine.session.state).state) as State;
       },
       status() {
         if (!project) throw new Error(`Game ${id} does not define player observations.`);
-        return project.status(observationState());
+        return project.status(observationPosition());
       },
       observe: readObservation,
       forPlayer(player) {
+        observe(observationPosition(), player, false);
         return bindPlayer(player, readObservation, playChecked);
       },
       async play(player, move) {
@@ -652,8 +683,10 @@ export function defineGame<State extends object, Moves extends object, Options =
   ): Promise<BoundMatch<State, Moves, View>> {
     const seed = suppliedSeed === undefined ? generateGameSeed() : suppliedSeed;
     if (!isUint32(seed)) throw new TypeError("Game seed must be an unsigned 32-bit integer (uint32).");
-    const inputs = copySetupOptions(options);
-    const setupOptions = (inputs === undefined ? undefined : clone(inputs)) as Options;
+    const inputs = record === true ? copySetupOptions(options) : undefined;
+    const setupOptions = options === undefined ? options : inputs === undefined
+      ? snapshot(options, { mutable: true, label: "Game setup options" })
+      : clone(inputs) as Options;
     const scope = createGameRandom(seed);
     let initial: State;
     try {
@@ -664,17 +697,22 @@ export function defineGame<State extends object, Moves extends object, Options =
     const gameDefinition: GameDefinitionTag = {
       id, version, random: { algorithm: GAME_RANDOM_ALGORITHM, seed },
     };
-    const state = position(initial, record === true && orderedObservationKeys);
-    const initialCheckpoint = record === true ? checkpoint(state, scope.cursor) : undefined;
-    const gameRecord: StoredGameRecord | undefined = initialCheckpoint ? {
-      header: new ImmutableString(JSON.stringify(recordHeader(id, version, seed, inputs, initialCheckpoint))),
+    const state = position(initial, true);
+    const start = preparePosition({ state, cursor: scope.cursor, seed }, record === true);
+    const gameRecord: StoredGameRecord | undefined = start.checkpoint ? {
+      header: new ImmutableString(JSON.stringify(recordHeader(id, version, seed, inputs, start.checkpoint))),
       decisions: [],
     } : undefined;
-    const session = new Chronicle({ gameDefinition, ...(gameRecord && { gameRecord }) });
+    const session = new Chronicle({
+      gameDefinition, ...(gameRecord && { gameRecord }),
+      zoneOrderingVersion: ORDERING_VERSION,
+      gameLoop: initialGameLoop(),
+    });
     const engine = new Engine({ session, localActions });
     try {
+      initializing.set(engine, start);
       await engine.dispatch("game:setPosition", { value: state, cursor: scope.cursor });
-      return bind(engine, initialCheckpoint);
+      return bind(engine, start);
     } catch (error) {
       await discard(engine);
       throw error;

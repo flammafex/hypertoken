@@ -181,6 +181,34 @@ await test("invalid projections fail privately and cannot enter a post-move chec
   }
 });
 
+await test("recorded setup and play reuse verified projections, but a restore verifies them independently", async () => {
+  const seen: string[] = [];
+  const game = defineGame({
+    ...sealedBids,
+    observations: {
+      ...observations,
+      view(context) {
+        seen.push(context.player);
+        return observations.view(context);
+      },
+    },
+  });
+  const live = await game.create(options, recorded);
+  const alice = live.forPlayer("Alice");
+  const before = live.snapshot();
+  deepStrictEqual(seen, ["Alice", "Bob"]);
+  const invalid = Object.freeze({ ...live.state, hands: { Bob: [Infinity] } });
+  await rejects(live.engine.dispatch("game:setPosition", { value: invalid, cursor: 0 }), /finite/);
+  deepStrictEqual(live.snapshot(), before);
+  await alice.play(alice.observe().legalMoves[0]);
+  const bob = live.observe("Bob");
+  deepStrictEqual(seen, ["Alice", "Bob", "Alice", "Bob"]);
+  const restored = game.restore(live.snapshot());
+  deepStrictEqual(restored.observe("Bob"), bob);
+  deepStrictEqual(seen, ["Alice", "Bob", "Alice", "Bob", "Alice", "Bob"]);
+  await Promise.all([live.close(), restored.close()]);
+});
+
 await test("installing observers preserves recording through simulation, reconstruction and replay", async () => {
   let observed = 0;
   const game = defineGame({

@@ -22,6 +22,17 @@ import { Engine } from "./Engine.js";
 import { IGameLoopState } from "../core/types.js";
 import { IEngineAgent } from "./types.js";
 
+/** Also used when a fresh match initializes its document in one pass. */
+export function initialGameLoop(maxTurns = 100): IGameLoopState {
+  return {
+    turn: 0,
+    running: false,
+    activeAgentIndex: -1,
+    phase: "setup",
+    maxTurns: Number.isFinite(maxTurns) ? maxTurns : 100,
+  };
+}
+
 export class GameLoop extends Emitter {
   engine: Engine;
   delay: number;
@@ -46,15 +57,8 @@ export class GameLoop extends Emitter {
     this.delay = delay;
 
     if (!this.engine.session.state.gameLoop) {
-      const safeMaxTurns = Number.isFinite(maxTurns) ? maxTurns : 100;
-      this.engine.session.change("init loop", (doc: any) => {
-        doc.gameLoop = {
-          turn: 0,
-          running: false,
-          activeAgentIndex: -1,
-          phase: "setup",
-          maxTurns: safeMaxTurns,
-        };
+      this.engine.session.change("init loop", doc => {
+        doc.gameLoop = initialGameLoop(maxTurns);
       });
     }
 

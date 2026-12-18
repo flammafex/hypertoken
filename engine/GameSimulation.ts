@@ -62,7 +62,7 @@ function checkBudget(maxDecisions: number): void {
 }
 
 function simulationSeed(stream: string, seed: number, key: number | string): number {
-  return parseInt(gameFingerprint([stream, seed, key]).slice(-8), 16);
+  return parseInt(gameFingerprint(JSON.stringify([stream, seed, key])).slice(-8), 16);
 }
 
 type SimulationMatch<State, Moves, View extends object> =

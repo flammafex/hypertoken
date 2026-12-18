@@ -130,6 +130,76 @@ await test("observations are frozen reads and never invoke validation, moves or 
     "reading or refusing an action changed the position");
 });
 
+await test("a seat reuses its projection for checks without exposing revision identity", async () => {
+  const reads = { roster: 0, status: 0, view: 0, menu: 0 };
+  const game = defineGame({
+    ...definition,
+    observations: {
+      privateTurns: true,
+      players(state) { reads.roster++; return observations.players(state); },
+      status(state) { reads.status++; return observations.status(state); },
+      view(context) { reads.view++; return observations.view(context); },
+      legalMoves(context) { reads.menu++; return observations.legalMoves(context); },
+    },
+  });
+  const live = await game.create({ opponent: 4 }, { seed: 42 });
+  const branch = live.fork();
+  try {
+    const alice = live.forPlayer("Alice");
+    const first = alice.observe();
+    const checkDetached = () => {
+      const next = alice.observe();
+      assert(JSON.stringify(next) === JSON.stringify(first), "a hidden bid changed Alice's menu");
+      const a = first.legalMoves[0], b = next.legalMoves[0];
+      assert(first.view.hand !== next.view.hand && Object.isFrozen(next.view.hand) &&
+        first.status.phase === "playing" && next.status.phase === "playing" &&
+        first.status.activePlayers !== next.status.activePlayers && Object.isFrozen(next.status.activePlayers) &&
+        a.type === "bid" && b.type === "bid" && a.payload !== b.payload && Object.isFrozen(b.payload),
+        "shared or mutable data exposed the revision");
+    };
+    checkDetached();
+    live.status();
+    const denied = await alice.play({ type: "bid", payload: { card: 4, slot: 0 } });
+    assert(denied.status === "rejected" && Object.values(reads).every(n => n === 1),
+      "binding, reading or checking another command rebuilt the projection");
+    const bob = live.forPlayer("Bob");
+    const old = bob.observe().legalMoves[0];
+    await branch.play("Bob", old);
+    assert(bob.observe().legalMoves.length === 2, "fork changed the parent's menu");
+    live.engine.mergeFrom(branch.engine);
+    checkDetached();
+    assert(!bob.observe().legalMoves.length && (await bob.play(old)).status === "rejected",
+      "a pre-merge menu survived the merge");
+    live.compact();
+    checkDetached();
+    assert((await alice.play(first.legalMoves[0])).status === "accepted" && live.status().phase === "finished",
+      "compaction changed the live menu or left a stale status");
+  } finally {
+    await Promise.all([live.close(), branch.close()]);
+  }
+});
+
+await test("a replacement during publication wins over the position and menu from the move", async () => {
+  const live = await defineGame(definition).create({ opponent: 4 }, { seed: 7, record: true });
+  try {
+    const alice = live.forPlayer("Alice");
+    const old = alice.observe().legalMoves[0];
+    const next = { ...live.state, hands: { Alice: [8], Bob: [4] } };
+    let replacement: Promise<unknown> | undefined;
+    const replace = () => {
+      live.engine.off("state:updated", replace);
+      replacement = live.engine.dispatch("game:setPosition", { value: next, cursor: 0 });
+    };
+    live.engine.on("state:updated", replace);
+    await live.play("Bob", { type: "pass" });
+    assert(replacement, "missing reentrant write");
+    await replacement;
+    assert(alice.observe().view.hand[0] === 8 && (await alice.play(old)).status === "rejected",
+      "the outer commit cached its own position over the host replacement");
+    expectError(() => live.exportRecord(), /invalidated/);
+  } finally { await live.close(); }
+});
+
 await test("a pending scoring rule cannot expose a partial turn or a premature result", async () => {
   let entered!: () => void;
   let release!: () => void;

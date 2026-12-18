@@ -26,7 +26,7 @@ Give the definition a stable `id` and a positive integer `version` (default
 | `moves[name].validate({ state, player, reject }, payload)` | Optional boolean check. May be async. |
 | `moves[name].apply({ state, player, random, reject }, payload)` | Complete next position. May be async. |
 | `rules[i].resolve({ state, player, move, random, reject })` | Complete next position or `undefined` to skip. May be async. Each rule needs a unique `name`. |
-| `observations` | Synchronous `players`, `status`, `view` and `legalMoves` callbacks. [Signatures and example](../examples/custom-game.md#player-observations). |
+| `observations` | Pure, synchronous `players`, `status`, `view` and `legalMoves` callbacks. Results may be reused within one document revision. [Signatures and example](../examples/custom-game.md#player-observations). |
 | `install(engine)` | Optional synchronous host hook for fresh listeners and policies on each new Engine, including reconstruction. |
 
 Moves and rules receive frozen values. `reject(message)` refuses the entire

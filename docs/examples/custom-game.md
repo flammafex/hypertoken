@@ -302,7 +302,9 @@ console.log(round.observe("Ada").status); // { phase: "finished", winners: ["Ada
 await round.close();
 ```
 
-The four callbacks are synchronous and should have no side effects:
+Make the four callbacks synchronous and deterministic. The host can reuse
+their results while the document stays at the same revision. Derive the
+result from the supplied inputs, without side effects or mutable external state:
 
 - `players(state)` lists all seats allowed to observe, including waiting and
   finished players. Use distinct, nonempty IDs. The roster stays on the host.
@@ -324,9 +326,13 @@ names. Filtering the status alone would leave those other disclosures intact.
 
 `observe()` returns a frozen, detached `PlayerObservation<BidView, Bids>`.
 It throws for unknown seats or missing observations. Reading a view doesn't
-run move validators or effects. On submission the game rebuilds the menu and
-checks the full command, including payload values, before running `validate`,
-`apply`, and any required rules. A previously listed move may now be rejected.
+run move validators or effects. Two reads return separate objects even when
+the view is identical, so a player can't detect a hidden bid by comparing
+object references.
+
+On submission the game checks the full command, including payload values,
+against the current menu before running `validate`, `apply`, and any required
+rules. A previously listed move may now be rejected.
 
 ## Player sessions
 

@@ -85,13 +85,22 @@ export function canonicalJSON(value: unknown): string {
   return `{${Object.keys(object).sort().map(key => `${JSON.stringify(key)}:${canonicalJSON(object[key])}`).join(",")}}`;
 }
 
-/** Semantic fingerprint, not a signature or a tamper-evidence mechanism. */
-export function gameFingerprint(value: unknown): string {
-  let hash = 0xcbf29ce484222325n;
-  for (const byte of new TextEncoder().encode(canonicalJSON(value))) {
-    hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+const utf8 = new TextEncoder();
+
+/** FNV-1a of canonical JSON bytes. A semantic fingerprint, not a signature. */
+export function gameFingerprint(json: string): string {
+  const bytes = utf8.encode(json);
+  let high = 0xcbf29ce4;
+  let low = 0x84222325;
+  for (let i = 0; i < bytes.length; i++) {
+    // Multiply by 2^40 + 435 modulo 2^64, in two 32-bit words. The
+    // unsigned low product is below 2^41, so its carry is exact.
+    const word = (low ^ bytes[i]) >>> 0;
+    const product = word * 435;
+    high = (Math.imul(high, 435) + (word << 8) + Math.floor(product / 0x100000000)) >>> 0;
+    low = product >>> 0;
   }
-  return hash.toString(16).padStart(16, "0");
+  return high.toString(16).padStart(8, "0") + low.toString(16).padStart(8, "0");
 }
 
 export function assertReplayCheckpoint(

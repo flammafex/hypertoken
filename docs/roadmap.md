@@ -78,10 +78,19 @@ training CPU samples validating and copying snapshots. Reset alone took
 43% of Poker and 66% of Blackjack training time. See `test/BENCHMARKS.md`
 for reproduction and `docs/TESTING.md` for measurements.
 
-The proposed next experiment is to reduce repeated seat projections at the
-same position, then investigate setup costs in short matches. Consider a separate
-simulation backend only if shared-path improvements prove insufficient and
-the alternative passes the same conformance checks.
+Phase 8.3 reuses seat projections and validated positions, combines setup
+writes and shares the position encoding between storage and replay. In the
+matched seven-game workload, throughput rose 39.4% for simulation, 38.5% for
+training, 49.6% for recording and 43.8% for verified replay. Retained JS heap
+per open, finished match rose by a median 1.3 KiB without recording and
+5.8 KiB with it. Automerge/Wasm accounted for a median 47% of simulation
+samples and 37% of training samples across the seven games.
+
+Phase 8.4 will assess whether a lighter simulation backend would justify
+maintaining a second execution path. Compare short hands and long episodes
+against the optimized framework. Any candidate must use the same game
+definitions and pass the same checks for legality, private observations,
+random streams, rewards, failure handling and verified replay.
 
 ## Longer-term work
 

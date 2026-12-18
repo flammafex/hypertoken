@@ -19,7 +19,15 @@ that game: `liars-dice`, `coup`, `hanabi`, `poker`, `prisoners-dilemma`,
 `blackjack` or `cuttle`. The default runs a fresh Node process per game,
 one at a time. Keep the JSON from each revision and compare the same game,
 mode and runtime. `baseline` identifies the tree that supplied the workload
-hashes, not the revision being timed. See the [Phase 7 measurements](../docs/TESTING.md#seven-game-baseline).
+hashes, not the revision being timed. See the [Phase 7 measurements](../docs/TESTING.md#seven-game-baseline)
+and the [shared execution comparison](../docs/TESTING.md#shared-execution-comparison).
+
+When measuring several changes, run the named game in each checkout before
+moving to the next game. Rotate which checkout runs first. Keep dependencies
+and the three benchmark sources identical. Compare each step with the previous
+one and the final checkout with a control timed in the same run. If even the
+control moves substantially from an older baseline, report that drift rather
+than mixing timings from different runs. Collect CPU profiles separately.
 
 ### Matching the work
 

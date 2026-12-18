@@ -45,9 +45,7 @@ export function bindPlayer<View, Moves>(
   read: (player: string) => PlayerObservation<View, Moves>,
   playChecked: (player: string, move: GameMove<Moves>) => Promise<MoveOutcome>,
 ): PlayerSession<View, Moves> {
-  // Check the seat before handing out access. Never cache the initial view:
-  // membership, turn ownership and legal moves can all change.
-  read(player);
+  // The host checked membership at binding. Always follow its live position.
   const session: PlayerSession<View, Moves> = {
     player,
     observe() {

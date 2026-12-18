@@ -112,6 +112,19 @@ export function snapshot<T>(value: T, {
   return copy(value);
 }
 
+/** Copy an already validated snapshot, without repeating descriptor and cycle checks. */
+export function detached<T>(value: T, orderedKeys = false): T {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return Object.freeze(value.map(item => detached(item, orderedKeys))) as T;
+  const keys = Object.keys(value) as (keyof T & string)[];
+  // Only positions request ordering, and position validation excludes "__proto__".
+  // Spread defines own data properties for arbitrary player view keys.
+  const copy = orderedKeys ? {} as T : { ...value };
+  if (orderedKeys) keys.sort();
+  for (const key of keys) copy[key] = detached(value[key], orderedKeys);
+  return Object.freeze(copy);
+}
+
 /** Compare JSON snapshots by value. Object key order is insignificant; array order matters. */
 export function sameGameData(left: unknown, right: unknown): boolean {
   if (left === right) return true;

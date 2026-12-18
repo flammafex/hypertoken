@@ -479,15 +479,106 @@ samples in each game. In unrecorded simulation, snapshot work ranged from
 19–54% and Automerge/Wasm from 22–61%. Document costs varied substantially:
 periodic history saves alone took 6.6% of Prisoner’s Dilemma training samples.
 
-**Proposed first experiment:** measure reuse of a frozen observation for the
-same seat and committed revision. Adapters accounted for 56–83% of observation
-samples during training. `SessionAEC` reads frames, `indexedAdapter`
-rechecks the selected menu, and `game:play` projects the actor again for
-legality. Those checks have different purposes. Keep the checks, private
-eligibility and invalidation on state changes, and measure how much repeated
-projection can be avoided. The sample shares include necessary work and
-are not predicted speedups. Measure short-match setup separately before
-deciding whether a different execution backend is warranted.
+Adapters accounted for 56–83% of observation samples during training.
+`SessionAEC` reads frames, `indexedAdapter` rechecks the selected menu, and
+`game:play` checks legality. The baseline ran the projection for each of
+those checks, even at the same position.
+
+### Shared execution comparison
+
+Phase 8.3 measured four cumulative changes to the shared execution path:
+
+1. Share validated roster, status and seat projections within one document
+   revision. Public reads stay detached, and adapters still check the live menu.
+2. Reuse a validated, ordered position when it matches the committed bytes.
+   A loaded document still goes through decoding and validation.
+3. Initialize the space, loop and game metadata together. Reuse the checked
+   setup position for the initial `game:setPosition` dispatch.
+4. Encode the position once for both storage and recording. Compute the same
+   v2 FNV-1a fingerprint with two 32-bit words instead of a BigInt per byte.
+   `testGameReplay.ts` pins a multibyte UTF-8 case from the Phase 7 archive
+   alongside the existing `draw-v2.json` conformance fixture.
+
+For cache regressions, run `node test/run-all.js --filter Player` and
+`node test/run-all.js --filter Game`. They cover private turns, detached
+nested values, stale menus, reentrant position replacement, fork/merge,
+compaction and independent verification after restore.
+
+#### Matched timing and memory
+
+The control used the Phase 7 runtime with the same benchmark sources as
+the four optimized trees. Each game ran separately on all five trees,
+rotating the starting tree by game. A machine load change during Coup
+affected the first two games, so the comparison reran **all five trees**
+for Liar’s Dice and Coup. All five modes passed the Phase 7 checks on
+every tree. The control took 7–10% longer than the original run above,
+so the changes below are relative to the remeasured control.
+
+Times are **ms for the full mix**: sum each game's median ms per match
+times its match count. Divide 4,536 decisions by that total in seconds
+to get throughput. The rows are cumulative; compare adjacent rows to
+isolate a step. Small differences are sensitive to timing noise.
+
+| Version | Checked | Simulate | Record | Replay | Train |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Control | 873.5 | 985.3 | 2,062.9 | 1,949.3 | 1,285.3 |
+| + Seat projection reuse | 854.3 | 872.3 | 1,971.5 | 1,960.7 | 1,100.2 |
+| + Position reuse | 792.8 | 789.6 | 1,686.0 | 1,683.4 | 1,011.4 |
+| + Setup changes | 701.3 | 715.6 | 1,591.4 | 1,570.5 | 927.3 |
+| + Encoding and fingerprints | 707.0 | 706.8 | 1,378.8 | 1,355.1 | 928.2 |
+| Control decisions/s | 5,193 | 4,603 | 2,199 | 2,327 | 3,529 |
+| Final decisions/s | 6,415 | 6,418 | 3,290 | 3,347 | 4,887 |
+| Throughput change | +23.5% | +39.4% | +49.6% | +43.8% | +38.5% |
+
+Seat reuse reduced training time by 14.4% on its own. Position reuse
+then saved 8.1% in training and 14.5% in recording. The setup step cut
+training reset time from 0.399 to 0.265 ms in Poker and 0.312 to 0.220 ms
+in Blackjack. The last step cut recording time by 13.4% and replay time
+by 13.7%, with little change to the other modes.
+
+Training times below include reset and cleanup. Heap deltas are **KiB
+per finished match held open**, recording **off / on**, relative to the
+control. They are estimates from separate GC samples.
+
+| Game | Control ms | Final ms | Time change | Final decisions/s | Heap change KiB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Liar’s Dice | 4.670 | 3.156 | −32.4% | 9,050 | +1.1 / +3.4 |
+| Coup | 5.479 | 4.139 | −24.4% | 6,945 | +1.0 / +8.6 |
+| Hanabi | 8.609 | 5.974 | −30.6% | 3,090 | +7.4 / +20.0 |
+| Poker | 0.966 | 0.724 | −25.1% | 4,051 | +1.7 / +5.8 |
+| Prisoner’s Dilemma | 20.702 | 16.972 | −18.0% | 11,784 | −0.4 / +3.0 |
+| Blackjack | 0.555 | 0.320 | −42.3% | 3,701 | +1.3 / +5.6 |
+| Cuttle | 18.259 | 13.344 | −26.9% | 3,447 | +6.5 / +15.7 |
+
+The tradeoff is retaining the current position and requested views.
+Recording projects every seat. The median heap increase across games was
+1.3 KiB without recording and 5.8 KiB with it. The caches stay out of
+saves: mean binary saves shrank by about 40–47 bytes per match, and
+portable JSON record sizes matched Phase 7 in every game.
+
+#### Remaining costs
+
+A separate inspector run collected 93,508 samples over the 35 game/mode
+pairs. Median shares across games changed as follows. The snapshot row
+counts `snapshot()` validation and copying, excluding copies of already
+validated data. Caller and operation rows overlap.
+
+| Mode | Work | Phase 7 | Phase 8.3 |
+| --- | --- | ---: | ---: |
+| Training | `snapshot()` | 41.1% | 25.3% |
+| Training | Observation callbacks and checks | 27.1% | 18.2% |
+| Training | Position decoding | 8.0% | 0.0% |
+| Training | Automerge/Wasm | 25.9% | 37.3% |
+| Simulation | Automerge/Wasm | 37.6% | 46.7% |
+| Recording | Fingerprinting | 12.4% | 6.4% |
+| Replay | Fingerprinting | 14.2% | 6.5% |
+
+No position decode samples appeared in these local matches. They start
+from setup and play straight through; restore, resume and merge are outside
+the timing loop. A larger share of samples in document operations does not
+by itself imply those operations slowed down. In Phase 8.3, Automerge/Wasm
+accounted for 31–64% of simulation samples. This is a useful target for the
+next comparison, not a prediction of the speedup from changing backends.
 
 ### Poker training comparison
 

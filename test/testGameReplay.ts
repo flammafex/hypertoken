@@ -423,6 +423,26 @@ await test("replay reports the first setup or accepted-step divergence without a
   }
 });
 
+await test("v2 fingerprints preserve UTF-8, escapes, nested numeric keys and long views", async () => {
+  const game = defineGame({
+    id: "v2-utf8",
+    setup: () => ({ z: "©東京🎲", a: [false, null, -0, 1.25e-7, "a\n\"b"], map: { "2": 1, "10": 2 } }),
+    moves: { pass: { apply: ({ state }) => state } },
+    observations: {
+      players: () => ["Zoë"],
+      status: () => ({ phase: "playing", activePlayers: ["Zoë"] }),
+      view: ({ state }) => ({ text: state.z, symbols: "\ud800", pattern: "🂡".repeat(512) }),
+      legalMoves: () => [{ type: "pass" }],
+    },
+  });
+  const match = await game.create(undefined, { seed: 0, record: true });
+  // Captured with the Phase 7 BigInt implementation (tree f723f7b).
+  deepStrictEqual(match.exportRecord().initial, {
+    position: "20ff9bf509bc347e", cursor: 0, observations: "9bf618dc97325225",
+  });
+  await match.close();
+});
+
 await test("position fingerprints ignore object field order, not array order", async () => {
   // The previous test reverses deck/menu arrays. Reorder only object fields here.
   const reorder = ({ turn, deck, hands, scores, pendingScore }: DeepReadonly<Position>): Position => ({
@@ -466,6 +486,39 @@ await test("recorded observation checkpoints match live views and menus derived 
   const replayed = await game.replay(jsonCopy(recorded.exportRecord()));
   deepStrictEqual(restored.observe("Alice"), after);
   deepStrictEqual(replayed.observe("Alice"), after);
+});
+
+await test("rules see callback order while the committed position, menu and replay see document order", async () => {
+  type State = { fields: Record<string, number>; settled: boolean };
+  const game = defineGame<State, { submit: void }, void, { keys: string[] }>({
+    id: "ordered-rules",
+    setup: () => ({ fields: {}, settled: true }),
+    moves: { submit: { apply: () => ({ fields: { z: 0, a: 1 }, settled: false }) } },
+    rules: [{
+      name: "add-fields",
+      resolve({ state }) {
+        if (state.settled) return;
+        deepStrictEqual(Object.keys(state.fields), ["z", "a"]);
+        return { fields: { ...state.fields, 2: 2, 10: 3, m: 4 }, settled: true };
+      },
+    }],
+    observations: {
+      players: () => ["A"],
+      status: () => ({ phase: "playing", activePlayers: ["A"] }),
+      view: ({ state }) => ({ keys: Object.keys(state.fields) }),
+      legalMoves: () => [{ type: "submit" }],
+    },
+  });
+  const live = await game.create(undefined, { seed: 3, record: true });
+  await live.play("A", { type: "submit" });
+  const restored = game.restore(live.snapshot());
+  const replayed = await game.replay(live.exportRecord());
+  for (const match of [live, restored, replayed]) {
+    deepStrictEqual(match.observe("A").view.keys, ["2", "10", "a", "m", "z"]);
+    strictEqual(String(match.engine.session.state.game),
+      '{"cursor":3,"position":{"fields":{"10":3,"2":2,"a":1,"m":4,"z":0},"settled":true}}');
+    await match.close();
+  }
 });
 
 await test("a non-game document write invalidates export, including a reentrant state observer", async () => {

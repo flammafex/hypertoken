@@ -8,7 +8,9 @@
 
 The position returned by the game is still complete: an omitted field is removed, not merged in from the previous position. An accepted move that changes neither the position nor the cursor still enters Engine history. For an unrecorded match it adds no document change.
 
-`engine/PlayerObservation.ts` compiles the optional [observation callbacks](../examples/custom-game.md#player-observations). `match.observe(player)` reads a frozen copy of the committed position without dispatching an action. Status checks, observations and the next move's validation share that copy until the document changes. The same projection runs inside `game:play` to check seat membership, turn eligibility and the submitted command before the move's own validation.
+`engine/PlayerObservation.ts` compiles the optional [observation callbacks](../examples/custom-game.md#player-observations). The host caches the roster and status per document revision and a validated view and menu per requested seat. `game:play` checks membership, eligibility and the entire command against that revision before running the move's own validation. Each public observation is detached and deeply frozen, including its status and move payloads.
+
+A local commit can reuse its validated position if the stored value matches exactly. A synchronous listener can read or replace the document during publication, so the commit never overwrites an existing cache entry. Forks, loads, merges and compaction that produce a new document get independent reads. The caches use weak keys and aren't serialized.
 
 The host schedule determines eligibility before projection. `observations.privateTurns` filters that schedule for the observation and its `legalMoves` callback. [Cuttle](../examples/cuttle.md#authoritative-rooms) uses this to keep a response window from identifying the players who hold Nines.
 
@@ -21,8 +23,9 @@ The [player adapters](../examples/custom-game.md#player-adapters) keep the lates
 Optional [game recordings](../concepts/deterministic-replay.md) store the
 original setup inputs, seed, and accepted decisions in a host-only journal
 inside the document, separate from Engine history. Each decision and
-checkpoint commits atomically with the position and cursor. Replay creates a
-fresh match, uses normal move dispatch, and compares semantic checkpoints.
+checkpoint commits atomically with the position and cursor. Recording uses
+the same canonical position text for storage and its v2 fingerprint. Replay
+creates a fresh match, uses normal move dispatch, and compares semantic checkpoints.
 
 The dispatch lifecycle is:
 

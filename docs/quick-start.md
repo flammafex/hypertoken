@@ -94,7 +94,7 @@ Bo won in 2 moves.
 ```
 
 The host owns `match`. Ada's adapter sees only her session. The game
-recomputes the legal menu on submission, so Bo can take only the one
+checks each submission against the current menu, so Bo can take only the one
 remaining stone. The bot returns a **menu index**, not the number of stones.
 Replay runs the recorded moves through the rules without calling either player.
 The [browser example](browser/index.md#run-the-quick-start-in-a-browser)
