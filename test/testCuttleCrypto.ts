@@ -16,12 +16,12 @@ import { UniversalRelayServer } from "../network/UniversalRelayServer.js";
 import { E2EEncryption } from "../network/E2EEncryption.js";
 import { CuttleE2ESessionController } from "../examples/cuttle/e2e-session-controller.js";
 import {
-  getGameInstance,
+  getCuttleSnapshot, snapshotActions,
   setupCuttleSync,
   configureEncryption,
   isCuttleGameplayReady,
   setCuttleGameplayReady,
-} from "../examples/cuttle/crdt-actions.js";
+} from "./fixtures/cuttleSnapshots.js";
 import { hashCard, verifyCard, commitDeck, encryptHand, decryptHand } from "../examples/cuttle/crypto.js";
 
 let passed = 0;
@@ -367,7 +367,7 @@ async function runTests(): Promise<void> {
   });
 
   await runTest("Cuttle republish preserves state and encrypts it for refreshed sessions", async () => {
-    const engine = new Engine();
+    const engine = new Engine({ localActions: snapshotActions });
     const hostE2E = new E2EEncryption();
     const clientE2E = new E2EEncryption();
     await hostE2E.initialize("host-republish");
@@ -390,8 +390,7 @@ async function runTests(): Promise<void> {
     });
 
     await engine.dispatch("cuttle:init", { seed: 67890, variant: "classic" });
-    const game = getGameInstance(engine)!;
-    const stateBeforeReconnect = game.getState();
+    const stateBeforeReconnect = getCuttleSnapshot(engine);
 
     await hostE2E.reset();
     await clientE2E.reset();
@@ -407,7 +406,7 @@ async function runTests(): Promise<void> {
 
     assert(isCuttleGameplayReady(engine), "Host should be gameplay-ready only after republish commits");
 
-    const stateAfterRepublish = game.getState();
+    const stateAfterRepublish = getCuttleSnapshot(engine);
     assert(
       JSON.stringify(stateAfterRepublish) === JSON.stringify(stateBeforeReconnect),
       "Republish must not change the local game state",
@@ -431,7 +430,7 @@ async function runTests(): Promise<void> {
   });
 
   await runTest("Cuttle gameplay stays disabled until refreshed state is confirmed", async () => {
-    const engine = new Engine();
+    const engine = new Engine({ localActions: snapshotActions });
     const e2e = new E2EEncryption();
     await e2e.initialize("client-readiness");
     setupCuttleSync(engine);
@@ -466,8 +465,8 @@ async function runTests(): Promise<void> {
     const server = new UniversalRelayServer({ port: 9093, verbose: false });
     await server.start();
 
-    const engineA = new Engine();
-    const engineB = new Engine();
+    const engineA = new Engine({ localActions: snapshotActions });
+    const engineB = new Engine({ localActions: snapshotActions });
 
     // Set up encryption
     const e2eA = new E2EEncryption();
@@ -515,16 +514,14 @@ async function runTests(): Promise<void> {
     await sleep(2000);
 
     // A (host) has full state
-    const gameA = getGameInstance(engineA);
-    const stateA = gameA!.getState();
+    const stateA = getCuttleSnapshot(engineA);
     console.log(`    A (host): p0 hand=${stateA.players[0].hand.length}, p1 hand=${stateA.players[1].hand.length}`);
     assert(stateA.players[0].hand.length === 6, "Host should see own hand (6 cards)");
     assert(stateA.players[1].hand.length === 5, "Host should see opponent hand (5 cards)");
 
     // B (client) should have decrypted own hand, opponent's hand should be empty
-    const gameB = getGameInstance(engineB);
-    assert(gameB !== null, "Client should have a game instance");
-    const stateB = gameB!.getState();
+    assert(getCuttleSnapshot(engineB) !== null, "Client should have a game snapshot");
+    const stateB = getCuttleSnapshot(engineB);
     console.log(`    B (client): p0 hand=${stateB.players[0].hand.length}, p1 hand=${stateB.players[1].hand.length}`);
     assert(stateB.players[1].hand.length === 5, `Client should have own hand decrypted (5 cards), has ${stateB.players[1].hand.length}`);
     assert(stateB.players[0].hand.length === 0, `Client should NOT have opponent's hand (0 cards), has ${stateB.players[0].hand.length}`);

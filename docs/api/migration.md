@@ -72,18 +72,20 @@ recorded continuation](../testing-games.md) with the new build.
 ## Port one game at a time
 
 Use a decision that changes both public and private information as your
-first end-to-end check. The checkout has six worked examples:
+first end-to-end check. The checkout has seven worked examples:
 [a Liar’s Dice challenge](../examples/liars-dice.md#what-a-seat-can-see),
 [a private exchange in Coup](../examples/coup.md#follow-a-private-exchange),
 [a Hanabi hint through a draw](../examples/hanabi.md#follow-a-hint-through-a-draw),
 [a short all-in call in Poker](../examples/poker.md#follow-a-short-all-in-call),
-[a sealed choice in Prisoner’s Dilemma](../examples/prisoners-dilemma.md#follow-a-sealed-choice)
-and [the next round of Blackjack](../examples/blackjack.md#carry-a-bankroll-across-rounds).
+[a sealed choice in Prisoner’s Dilemma](../examples/prisoners-dilemma.md#follow-a-sealed-choice),
+[the next round of Blackjack](../examples/blackjack.md#carry-a-bankroll-across-rounds)
+and [a private Seven in Cuttle](../examples/cuttle.md#follow-a-private-seven).
 
 1. **Capture the old behavior first.** Save setup inputs, seeds, decisions,
    each seat's view and ordered choices, and any policy features, masks and
    rewards. Include a terminal turn. The `liarsDice09.ts`, `coup09.ts`,
-   `hanabi09.ts`, `poker09.ts`, `prisonersDilemma09.ts` and `blackjack09.ts` files under `test/fixtures/` come from the previous
+   `hanabi09.ts`, `poker09.ts`, `prisonersDilemma09.ts`, `blackjack09.ts`
+   and `cuttle09.ts` files under `test/fixtures/` come from the previous
    implementations, independently of the new replay code.
 2. **Move the rules into one definition.** Put setup and draws in callbacks
    that use `random`. Preserve the draw order and mapping if seeds must match.
@@ -92,6 +94,8 @@ and [the next round of Blackjack](../examples/blackjack.md#carry-a-bankroll-acro
    `shuffleArray(cards, random.int(2 ** 32))` with `shuffleArray` from `/engine`.
    Hanabi, Poker and Blackjack scale one draw per swap, so they use
    `Math.floor(random.next() * (i + 1))` instead of `random.shuffle`.
+   Cuttle uses the setup context's `seed` for its original deal algorithm
+   and keeps the remaining deck in the position.
 3. **Reconnect one seat at a time.** Explicitly select fields in `view`.
    Generate `legalMoves` from that projection. Give each player a session,
    keep bot randomness independent, and map policy IDs separately from menu
@@ -102,7 +106,8 @@ and [the next round of Blackjack](../examples/blackjack.md#carry-a-bankroll-acro
    state and record. Verify the record, then corrupt a checkpoint and check
    that replay reports the right decision. See `test/testLiarsDice.ts`,
    `test/testCoup.ts`, `test/testHanabi.ts`, `test/testPoker.ts`,
-   `test/testPrisonersDilemma.ts` and `test/testBlackjackIntegration.ts`.
+   `test/testPrisonersDilemma.ts`, `test/testBlackjackIntegration.ts`
+   and `test/testCuttle.ts`.
 5. **Run the real consumers.** Exercise the browser and bridge and compile
    the example against an installed package. Once the fixtures agree, remove
    the old rules and keep those comparisons as regression tests. If you
@@ -121,6 +126,29 @@ Choose a priority policy on the host. For a [Coup response window](../examples/c
 a single pass means *everyone declined*. Collect provisional answers before
 submitting that pass. For training, [SessionAEC](../ai/rl-environments.md#host-a-defined-game)
 and `simulateMatch` select the first active seat.
+
+If eligibility depends on private cards, set `observations.privateTurns`
+to `true`. Check each seat's `status`, `view`, menu and messages, including
+those sent to spectators. Use `match.status()` only on the host. A waiting
+seat may see an empty `activePlayers` even while others can act.
+
+### When a server owns the match
+
+Replace `new CuttleGame({ variant, seed })` with
+`await cuttle.create({ variant }, { seed })`. Bind a player with
+`match.forPlayer("player_1")`. Replace `getObservation()` and
+`getValidActions()` with one `session.observe()` and submit a typed
+`legalMoves` entry with `await session.play(move)`. Close the match at
+the end of the game.
+
+For [online play](../examples/cuttle.md#authoritative-rooms), keep membership
+and rematch votes outside the position. Bind each connection to a new
+adapter. A turn number alone can't distinguish two discards on the same
+turn. Send the latest `menuId` with each `cuttle:action` or `cuttle:ready`
+request and invalidate outstanding menus when a seat or match changes.
+`cuttle:action` is a room command; the match commits the corresponding
+typed decision through `game:play`. The [MCP client](../ai/mcp.md) now
+submits both the displayed menu number and the zero-based index.
 
 ### When the host starts a new round
 

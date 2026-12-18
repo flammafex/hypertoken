@@ -3,7 +3,7 @@
 // fonts are cache-first. The WebSocket to the game server is never touched,
 // and nothing from it is cached.
 const CACHE_PREFIX = 'cuttle-';
-const CACHE_NAME = 'cuttle-v3';
+const CACHE_NAME = 'cuttle-v4';
 const APP_SCRIPT = './cuttle-web.js';
 const ASSETS_TO_CACHE = [
   './',

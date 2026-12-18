@@ -71,7 +71,7 @@ function ensureSessionEvictionTimer(): void {
 
 async function disposeSession({ game }: GameSession): Promise<void> {
   try {
-    if ('dispose' in game) await game.dispose();
+    await game.dispose();
   } catch {
     // Eviction must not make an MCP request or timer callback fail.
   }
@@ -301,9 +301,10 @@ export async function runMcp(args: string[]): Promise<void> {
           inputSchema: {
             type: 'object' as const,
             properties: {
-              index: { type: 'number', description: 'Index of the action to take (from cuttle_list_actions).' },
+              menuId: { type: 'integer', description: 'Menu number returned by cuttle_list_actions.' },
+              index: { type: 'integer', description: 'Zero-based action index in that menu.' },
             },
-            required: ['index'],
+            required: ['menuId', 'index'],
           },
         },
         {
@@ -355,9 +356,9 @@ export async function runMcp(args: string[]): Promise<void> {
           const session = getOrCreateSession('cuttle');
           const cuttleGame = session.game as CuttleMCPGame;
           const variant = (toolArgs as { variant?: string })?.variant;
-          const result = cuttleGame.newGame(variant);
-          session.history.push('New cuttle game started');
-          return { content: [{ type: 'text', text: result }] };
+          const { text, isError } = await cuttleGame.newGame(variant);
+          if (!isError) session.history.push('New Cuttle game started');
+          return { content: [{ type: 'text', text }], isError };
         }
 
         case 'cuttle_list_actions': {
@@ -369,13 +370,13 @@ export async function runMcp(args: string[]): Promise<void> {
         case 'cuttle_pick_action': {
           const session = getOrCreateSession('cuttle');
           const cuttleGame = session.game as CuttleMCPGame;
-          const index = (toolArgs as { index?: number })?.index;
-          if (index === undefined) {
-            return { content: [{ type: 'text', text: 'Error: index required' }], isError: true };
+          const { index, menuId } = (toolArgs ?? {}) as { index?: number; menuId?: number };
+          if (typeof index !== 'number' || typeof menuId !== 'number') {
+            return { content: [{ type: 'text', text: 'Error: menuId and index required' }], isError: true };
           }
-          const result = cuttleGame.pickAction(index);
-          session.history.push(`Player picked action ${index}`);
-          return { content: [{ type: 'text', text: result }] };
+          const { text, isError } = await cuttleGame.pickAction(index, menuId);
+          if (!isError) session.history.push(`Player picked action ${index}`);
+          return { content: [{ type: 'text', text }], isError };
         }
 
         case 'cuttle_state': {
@@ -537,7 +538,7 @@ Quick card-effect reference (classic variant):
 Workflow:
 1. Call cuttle_new_game to start.
 2. Call cuttle_list_actions to see your numbered options.
-3. Call cuttle_pick_action with the index of your chosen action.
+3. Call cuttle_pick_action with the current menuId and the index of your chosen action.
 4. The AI will play its turn automatically. Repeat until someone wins.
 
 Strategy tips:

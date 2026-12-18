@@ -124,6 +124,8 @@ npm run poker
 
 For browser play, follow the [Blackjack](examples/blackjack.md#run-it), [Cuttle](examples/cuttle.md) or [Poker](examples/poker.md) instructions.
 The Blackjack guide also shows how to [replay a round and carry its bankroll](examples/blackjack.md#carry-a-bankroll-across-rounds).
+For multiplayer, [host a Cuttle room](examples/cuttle.md#authoritative-rooms)
+and see why two decisions in the same turn need different menus.
 
 To compare strategies in [Prisoner’s Dilemma](examples/prisoners-dilemma.md),
 run `npm run prisoners-dilemma` for the demo or

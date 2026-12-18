@@ -7,7 +7,7 @@
  * observation, or the server's per-player snapshot) and render only that.
  */
 
-import { CuttleGame } from './CuttleGame.bundle.min.js';
+import { openTable } from './CuttleGame.bundle.min.js';
 
 // ============================================================================
 // Constants
@@ -53,7 +53,7 @@ function delay(ms) {
 const state = {
   mode: null,            // null | 'local' | 'online'
   variant: 'classic',
-  game: null,            // local CuttleGame
+  game: null,            // local seat controller
   playerIndex: 1,        // the human; goes first in 2-player
   gameToken: 0,          // bumps on every new game so stale async loops stop
   view: null,
@@ -197,14 +197,6 @@ function getNumPlayers() {
   return variantPlayers(state.variant);
 }
 
-function getAIPlayers() {
-  const players = [];
-  for (let i = 0; i < getNumPlayers(); i++) {
-    if (i !== state.playerIndex) players.push(i);
-  }
-  return players;
-}
-
 function isPartner(idx) {
   const me = state.playerIndex;
   return state.variant === 'team' && me >= 0 && idx !== me && idx % 2 === me % 2;
@@ -265,16 +257,6 @@ function pointValue(rank) {
   if (rank === 'A') return 1;
   if (rank === 'J' || rank === 'Q' || rank === 'K') return 0;
   return parseInt(rank, 10) || 0;
-}
-
-function goalFor(variant, permanents) {
-  const kings = (permanents || []).filter((p) => p.type === 'king').length;
-  const goals = variant === 'cutthroat'
-    ? [14, 9, 5, 0]
-    : (variant === 'standard' || variant === 'team')
-      ? [21, 14, 10, 5, 0]
-      : [21, 14, 10, 7, 5];
-  return goals[Math.min(kings, goals.length - 1)];
 }
 
 /**
@@ -362,94 +344,13 @@ function getCardInfo(card) {
 // View model: everything the table shows, built from visible data only
 // ============================================================================
 function buildView() {
-  if (state.mode === 'online') return buildOnlineView();
-  return buildLocalView();
-}
-
-function buildLocalView() {
-  const me = state.playerIndex;
-  const obs = state.game.getObservation(me);
-  const players = [];
-  players[me] = {
-    hand: obs.myHand,
-    handSize: obs.myHand.length,
-    pointCards: obs.myPointCards,
-    permanents: obs.myPermanents,
-    points: obs.myPoints,
-    goal: obs.myGoal,
-  };
-  for (const o of obs.opponents) {
-    // The engine only fills `hand` when this player's Glasses allow it.
-    players[o.playerIndex] = {
-      hand: o.hand,
-      handSize: o.handSize,
-      pointCards: o.pointCards,
-      permanents: o.permanents,
-      points: o.points,
-      goal: o.goal,
-    };
-  }
+  const local = state.mode === 'local' ? state.game.observe() : null;
+  const view = local ? local.view : state.serverState._gameState.game;
+  const actions = local ? local.choices.map(c => c.label) : state.serverState.validActions?.[state.playerIndex] ?? [];
   return finishView({
-    phase: obs.phase,
-    currentPlayer: obs.currentPlayer,
-    deckSize: obs.deckSize,
-    scrap: obs.scrap,
-    pendingOneOff: obs.pendingOneOff,
-    pendingRoyal: obs.pendingRoyal,
-    sevenDrawnCard: obs.sevenDrawnCard,
-    sevenRevealedCards: obs.sevenRevealedCards,
-    discardCount: obs.discardCount,
-    discardingPlayer: obs.discardingPlayer,
-    skipTurnPlayers: obs.skipTurnPlayers || [],
-    frozenIds: obs.frozenCardIds || [],
-    glassesTarget: obs.glassesTargetPlayer,
-    winner: obs.winner,
-    isDraw: obs.isDraw,
-    actions: state.game.getValidActions(me),
-  }, players);
-}
-
-function buildOnlineView() {
-  const gs = state.serverState._gameState;
-  const gd = gs.game;
-  const me = state.playerIndex;
-  const variant = gs.variant || state.variant;
-  const players = gd.players.map((p) => {
-    // The server sends hidden hands as arrays of nulls.
-    const hidden = p.hand.some((c) => c === null);
-    return {
-      hand: hidden ? null : p.hand,
-      handSize: p.hand.length,
-      pointCards: p.pointCards || [],
-      permanents: p.permanents || [],
-      points: 0,
-      goal: goalFor(variant, p.permanents),
-    };
-  });
-  for (const p of players) {
-    for (const pc of p.pointCards) {
-      if (players[pc.controller]) players[pc.controller].points += pointValue(pc.card.rank);
-    }
-  }
-  const peek = gd.glassesPeekTargets?.[me];
-  return finishView({
-    phase: gd.phase,
-    currentPlayer: gd.currentPlayer,
-    deckSize: gd.deck.length,
-    scrap: gd.scrap || [],
-    pendingOneOff: gd.pendingOneOff,
-    pendingRoyal: gd.pendingRoyal,
-    sevenDrawnCard: gd.sevenDrawnCard,
-    sevenRevealedCards: gd.sevenRevealedCards,
-    discardCount: gd.discardCount,
-    discardingPlayer: gd.discardingPlayer,
-    skipTurnPlayers: gd.skipTurnPlayers || [],
-    frozenIds: gd.frozenCardIds || [],
-    glassesTarget: peek >= 0 ? peek : null,
-    winner: gd.winner,
-    isDraw: gd.isDraw,
-    actions: me >= 0 ? (state.serverState.validActions?.[me] || []) : [],
-  }, players);
+    ...view, actions, menuId: local?.menuId ?? state.serverState.menuId,
+    frozenIds: view.frozenCardIds, glassesTarget: view.glassesTargetPlayer,
+  }, view.players.map(player => ({ ...player })));
 }
 
 function finishView(base, players) {
@@ -482,39 +383,9 @@ function finishView(base, players) {
   const turnActions = base.actions.filter((a) => !a.startsWith('peek:'));
   const view = { ...base, players, me: me >= 0 ? players[me] : null, cards, turnActions };
   view.myTurn = turnActions.length > 0;
-  view.acting = actingPlayer(view);
+  view.acting = view.decisionPlayer;
   view.sevenCards = sevenCardsFor(view);
   return view;
-}
-
-function findCardOwner(view, cardId) {
-  return view.cards.get(cardId)?.owner;
-}
-
-/** Whose decision the table is waiting on. */
-function actingPlayer(view) {
-  const n = view.players.length;
-  switch (view.phase) {
-    case 'counter': {
-      const p = view.pendingOneOff;
-      if (!p) return view.currentPlayer;
-      if (p.counterChain.length % 2 === 1) return p.player;
-      if (p.targetPlayer !== undefined && p.targetPlayer !== null) return p.targetPlayer;
-      if (p.target) {
-        const owner = findCardOwner(view, p.target.cardId);
-        if (owner !== undefined) return owner;
-      }
-      return n === 2 ? 1 - p.player : (p.player + 1) % n;
-    }
-    case 'resolve_four':
-      return view.discardingPlayer ?? (1 - view.currentPlayer);
-    case 'royal_response':
-      return view.pendingRoyal?.respondersRemaining?.[0] ?? null;
-    case 'complete':
-      return null;
-    default:
-      return view.currentPlayer;
-  }
 }
 
 function sevenCardsFor(view) {
@@ -1397,519 +1268,40 @@ function hidePreview() {
   el.preview.classList.remove('is-visible');
 }
 // ============================================================================
-// AI Heuristics - Strategic Action Selection
-// ============================================================================
-
-/**
- * Get the point value of a card rank
- */
-function getCardPointValue(rank) {
-  if (rank === 'A') return 1;
-  if (['J', 'Q', 'K'].includes(rank)) return 0;
-  return parseInt(rank) || 0;
-}
-
-/**
- * Find a card by ID in the observation data (for AI scoring)
- */
-function findCardInObservation(cardId, obs) {
-  // Check hand
-  let card = obs.myHand.find(c => c.id === cardId);
-  if (card) return card;
-
-  // Check seven revealed/drawn cards
-  if (obs.sevenDrawnCard && obs.sevenDrawnCard.id === cardId) return obs.sevenDrawnCard;
-  if (obs.sevenRevealedCards) {
-    card = obs.sevenRevealedCards.find(c => c.id === cardId);
-    if (card) return card;
-  }
-
-  // Check scrap
-  card = obs.scrap.find(c => c.id === cardId);
-  if (card) return card;
-
-  return null;
-}
-
-/**
- * Calculate threat level from opponents (0-1 scale)
- * Higher = more urgent to act defensively
- */
-function calculateThreatLevel(obs) {
-  let maxThreat = 0;
-
-  // Check all opponents
-  for (const opp of obs.opponents) {
-    const progress = opp.points / opp.goal;
-    maxThreat = Math.max(maxThreat, progress);
-  }
-
-  return maxThreat;
-}
-
-/**
- * Check if an opponent has a Queen (protects from one-offs targeting their stuff)
- */
-function opponentHasQueen(obs, opponentIndex) {
-  const opp = obs.opponents.find(o => o.playerIndex === opponentIndex);
-  if (!opp) return false;
-  return opp.permanents.some(p => p.type === 'queen');
-}
-
-/**
- * Get the total point value an opponent has on the board
- */
-function getOpponentBoardValue(obs, opponentIndex) {
-  const opp = obs.opponents.find(o => o.playerIndex === opponentIndex);
-  if (!opp) return 0;
-
-  let value = 0;
-  for (const pc of opp.pointCards) {
-    // Only count cards they control
-    if (pc.controller === opponentIndex) {
-      value += getCardPointValue(pc.card.rank);
-    }
-  }
-  return value;
-}
-
-/**
- * Score an action for the AI
- * Higher score = better action
- */
-function scoreAction(action, obs, gameState) {
-  const parts = action.split(':');
-  const actionType = parts[0];
-  const cardId = parts[1] ? parseInt(parts[1]) : null;
-  const targetId = parts[2] ? parseInt(parts[2]) : null;
-
-  const card = cardId ? findCardInObservation(cardId, obs) : null;
-  const threatLevel = calculateThreatLevel(obs);
-  const pointsToWin = obs.myGoal - obs.myPoints;
-
-  // Base scores by action type
-  let score = 0;
-
-  // =========================================================================
-  // WINNING MOVES - Highest priority
-  // =========================================================================
-
-  if (actionType === 'point' && card) {
-    const pointValue = getCardPointValue(card.rank);
-    if (pointValue >= pointsToWin) {
-      return 10000; // Instant win!
-    }
-    // Score based on how close this gets us to winning
-    score = 100 + pointValue * 10;
-    // Bonus if we're close to winning
-    if (obs.myPoints + pointValue >= obs.myGoal * 0.7) {
-      score += 50;
-    }
-  }
-
-  // =========================================================================
-  // SCUTTLING - Deny opponent points
-  // =========================================================================
-
-  if (actionType === 'scuttle' && card) {
-    // Find target card value
-    let targetValue = 0;
-    for (const opp of obs.opponents) {
-      for (const pc of opp.pointCards) {
-        if (pc.card.id === targetId) {
-          targetValue = getCardPointValue(pc.card.rank);
-          break;
-        }
-      }
-    }
-
-    // Base score for scuttling
-    score = 80 + targetValue * 8;
-
-    // Higher priority if opponent is close to winning
-    if (threatLevel > 0.6) {
-      score += 100 * threatLevel;
-    }
-
-    // Prefer scuttling high-value targets
-    if (targetValue >= 8) score += 30;
-  }
-
-  // =========================================================================
-  // ONE-OFFS - Tactical plays
-  // =========================================================================
-
-  if (actionType === 'oneoff' && card) {
-    const rank = card.rank;
-
-    switch (rank) {
-      case 'A': // Destroy all point cards
-        // Great if opponent has many points
-        let totalOppPoints = 0;
-        for (const opp of obs.opponents) {
-          totalOppPoints += opp.points;
-        }
-        if (totalOppPoints > obs.myPoints + 5) {
-          score = 200 + totalOppPoints * 5;
-        } else if (totalOppPoints > 10) {
-          score = 100 + totalOppPoints * 3;
-        } else {
-          score = 20; // Not worth it if opponent has few points
-        }
-        break;
-
-      case '2': // Destroy target permanent (when used as one-off)
-        score = 60;
-        // Prioritize destroying Kings (reduces their goal) and Queens (protection)
-        // Target info would be in parts[2] if specified
-        break;
-
-      case '3': // Retrieve from scrap
-        score = 40;
-        // Better if there are good cards in scrap
-        if (obs.scrap.some(c => ['K', 'Q', 'A'].includes(c.rank))) {
-          score = 70;
-        }
-        break;
-
-      case '4': // Force opponent to discard 2
-        score = 55;
-        // Better against opponent with many cards
-        const targetOpp = obs.opponents[0]; // Primary opponent
-        if (targetOpp && targetOpp.handSize >= 5) {
-          score = 85;
-        }
-        break;
-
-      case '5': // Discard 1, draw 3
-        score = 50;
-        // Better if we have low hand size
-        if (obs.myHand.length <= 3) {
-          score = 75;
-        }
-        break;
-
-      case '6': // Destroy all permanents
-        let totalPermValue = 0;
-        for (const opp of obs.opponents) {
-          totalPermValue += opp.permanents.length * 15;
-          // Extra value for destroying Kings
-          totalPermValue += opp.permanents.filter(p => p.type === 'king').length * 20;
-        }
-        // Subtract value of our own permanents
-        totalPermValue -= obs.myPermanents.length * 10;
-        score = Math.max(10, 50 + totalPermValue);
-        break;
-
-      case '7': // Draw and play from deck
-        score = 65;
-        break;
-
-      case '9': // Return permanent to hand
-        score = 70;
-        // Prioritize bouncing Kings
-        break;
-    }
-
-    // Boost one-offs when opponent is threatening
-    if (threatLevel > 0.7 && ['A', '6', '9'].includes(rank)) {
-      score += 80;
-    }
-  }
-
-  // =========================================================================
-  // PERMANENTS - Long-term advantage
-  // =========================================================================
-
-  if (actionType === 'permanent' && card) {
-    const rank = card.rank;
-
-    switch (rank) {
-      case 'K': // King reduces goal
-        // Very valuable! Each King makes winning easier
-        const currentKings = obs.myPermanents.filter(p => p.type === 'king').length;
-        score = 180 - currentKings * 30; // Less valuable if we already have Kings
-        // Even more valuable if we're behind
-        if (obs.myPoints < obs.opponents[0]?.points) {
-          score += 40;
-        }
-        break;
-
-      case 'Q': // Queen protects from targeting
-        score = 90;
-        // More valuable if opponent has targeting cards (we can't always know)
-        if (!obs.myPermanents.some(p => p.type === 'queen')) {
-          score += 20; // First Queen is most valuable
-        }
-        break;
-
-      case '8': // Glasses - see opponent's hand
-        score = 45;
-        break;
-    }
-  }
-
-  // =========================================================================
-  // JACK - Steal point cards
-  // =========================================================================
-
-  if (actionType === 'permanent' && card && card.rank === 'J') {
-    // Jack targets a point card to steal
-    let targetValue = 0;
-    for (const opp of obs.opponents) {
-      for (const pc of opp.pointCards) {
-        if (pc.card.id === targetId) {
-          targetValue = getCardPointValue(pc.card.rank);
-          break;
-        }
-      }
-    }
-    score = 120 + targetValue * 10;
-
-    // Check if this would win the game
-    if (obs.myPoints + targetValue >= obs.myGoal) {
-      return 9500; // Almost as good as direct win
-    }
-  }
-
-  // =========================================================================
-  // COUNTER DECISIONS
-  // =========================================================================
-
-  if (actionType === 'counter') {
-    const pending = gameState.pendingOneOff;
-    if (pending) {
-      const oneOffRank = pending.card.rank;
-
-      // Always counter Aces and 6s if they hurt us significantly
-      if (oneOffRank === 'A' && obs.myPoints > 10) {
-        score = 300; // Counter the Ace!
-      } else if (oneOffRank === '6' && obs.myPermanents.length >= 2) {
-        score = 250; // Protect our permanents
-      } else if (oneOffRank === '4') {
-        score = 150; // Counter discard
-      } else if (oneOffRank === '9' && obs.myPermanents.some(p => p.type === 'king')) {
-        score = 200; // Protect our King
-      } else {
-        score = 50; // Generic counter value
-      }
-    }
-  }
-
-  if (actionType === 'pass') {
-    // Passing is usually low priority, but sometimes correct
-    if (gameState.phase === 'counter') {
-      // In counter phase, passing is often fine if the one-off isn't too scary
-      score = 30;
-    } else {
-      score = 5;
-    }
-  }
-
-  // =========================================================================
-  // DRAWING - Default action when nothing better
-  // =========================================================================
-
-  if (actionType === 'draw') {
-    score = 25;
-    // Drawing is better with low hand size
-    if (obs.myHand.length <= 2) {
-      score = 45;
-    }
-    // Drawing is worse when close to winning (should be playing cards)
-    if (pointsToWin <= 5) {
-      score = 10;
-    }
-  }
-
-  // =========================================================================
-  // DISCARD DECISIONS (for 4 and 5 effects)
-  // =========================================================================
-
-  if (actionType === 'discard' || actionType === 'five_discard') {
-    if (card) {
-      // Prefer discarding low-value cards
-      const pointValue = getCardPointValue(card.rank);
-      // Invert: lower point value = higher score for discarding
-      score = 100 - pointValue * 8;
-      // Never want to discard Kings or Queens
-      if (['K', 'Q'].includes(card.rank)) {
-        score = 5;
-      }
-    }
-  }
-
-  // =========================================================================
-  // CHOOSE FROM SCRAP (for 3 effect)
-  // =========================================================================
-
-  if (actionType === 'choose') {
-    if (card) {
-      // Prefer retrieving high-value cards
-      if (card.rank === 'K') score = 150;
-      else if (card.rank === 'Q') score = 120;
-      else if (card.rank === 'A') score = 100;
-      else if (['2', '9'].includes(card.rank)) score = 80;
-      else score = 30 + getCardPointValue(card.rank) * 5;
-    }
-  }
-
-  // =========================================================================
-  // SEVEN ACTIONS - Play from revealed cards
-  // =========================================================================
-
-  if (actionType.startsWith('seven_')) {
-    // Strip 'seven_' prefix and score the underlying action
-    const subAction = action.replace('seven_', '');
-    score = scoreAction(subAction, obs, gameState);
-    // Slight bonus since we're forced to play something
-    score += 5;
-  }
-
-  if (actionType === 'scrap_seven') {
-    // Scrapping is usually bad, only do if card is truly useless
-    score = 15;
-  }
-
-  // =========================================================================
-  // JOKER (Cutthroat/Team variants)
-  // =========================================================================
-
-  if (actionType === 'joker') {
-    // Stealing a royal is powerful
-    score = 200;
-  }
-
-  // =========================================================================
-  // THREAT-BASED ADJUSTMENTS
-  // =========================================================================
-
-  // If opponent is very close to winning, boost aggressive/defensive actions
-  if (threatLevel > 0.8) {
-    if (['scuttle', 'oneoff', 'counter'].includes(actionType)) {
-      score *= 1.5;
-    }
-  }
-
-  // Add small random factor to break ties (1-5 points)
-  score += Math.random() * 5;
-
-  return score;
-}
-
-/**
- * Select the best action from a list using heuristic scoring
- */
-function selectBestAction(actions, obs, gameState) {
-  if (actions.length === 0) return null;
-  if (actions.length === 1) return actions[0];
-
-  let bestAction = actions[0];
-  let bestScore = -Infinity;
-
-  for (const action of actions) {
-    const score = scoreAction(action, obs, gameState);
-    if (score > bestScore) {
-      bestScore = score;
-      bestAction = action;
-    }
-  }
-
-  return bestAction;
-}
-
-// ============================================================================
-// End AI Heuristics
-// ============================================================================
-
-// ============================================================================
 // Local play: human moves and the AI loop
 // ============================================================================
 
-/**
- * Mirror of the room server's public move log: moves that would reveal a
- * hidden card (a Seven's draw or reveal resolving on a pass) are described
- * without the cards. Every move goes through here before it is shown.
- */
-function publicMessage(playerIndex, action, message, phaseAfter, currentAfter) {
-  const verb = action.split(':')[0];
-  if (verb === 'peek') return `Player ${playerIndex} looks through their Glasses`;
-  if (verb === 'pass') {
-    if (phaseAfter === 'resolve_seven_choose') return `Player ${currentAfter} looks at two cards from the deck and chooses one to play`;
-    if (phaseAfter === 'resolve_seven') return `Player ${currentAfter} draws a card to play`;
-    if (phaseAfter === 'royal_response') return 'Waiting for a Royal response';
-    return message;
-  }
-  if ([
-    'draw', 'point', 'oneoff', 'permanent', 'scuttle', 'counter', 'choose',
-    'discard', 'five_discard', 'scrap_seven', 'seven_point', 'seven_oneoff',
-    'seven_permanent', 'seven_scuttle', 'joker', 'seven_joker', 'nine_response',
-  ].includes(verb)) return message;
-  return `Player ${playerIndex} acts`;
-}
-
-/** Apply one move to the local engine and log it. */
-function applyLocal(playerIndex, action) {
-  const result = state.game.action(playerIndex, action);
-  if (!result.success) return result;
-  const obs = state.game.getObservation(state.playerIndex);
-  addHistory(publicMessage(playerIndex, action, result.message || '', obs.phase, obs.currentPlayer), playerIndex);
-  return result;
+async function playLocal(action, menuId) {
+  const table = state.game;
+  const accepted = await table.play(menuId, action);
+  if (table !== state.game || !accepted) return false;
+  const { view } = table.observe();
+  addHistory(view.lastAction, state.playerIndex);
+  return true;
 }
 
 async function performLocal(action) {
-  if (action.startsWith('peek:')) {
-    // Glasses peeks are free actions, allowed while others take their turns.
-    if (applyLocal(state.playerIndex, action).success) render();
-    return;
-  }
-  if (state.aiRunning) return;
-  const result = applyLocal(state.playerIndex, action);
-  if (!result.success) {
-    setStatus('That move isn’t allowed.');
+  const peek = action.startsWith('peek:');
+  if (!peek && state.aiRunning) return;
+  const token = state.gameToken;
+  const accepted = await playLocal(action, state.view.menuId);
+  if (token !== state.gameToken) return;
+  if (!accepted) {
+    setStatus('That move isn’t available any more.');
     render();
     return;
   }
+  if (peek) { render(); return; }
   state.lastEvent = '';
   state.selectedId = null;
   state.targetFilter = null;
   if (el.scrapDialog.open) closeDialog(el.scrapDialog);
   render();
-  if (action.startsWith('peek:')) return;
-  if (checkGameEnd()) return;
-  await runAITurn();
+  if (!checkGameEnd()) await runAITurn();
 }
 
 function getAIThinkTime() {
   return AI_THINK_MIN + Math.random() * (AI_THINK_MAX - AI_THINK_MIN);
-}
-
-/** Which AI must act now, honoring the phase machine. */
-function nextAIActor(gameState) {
-  const ai = getAIPlayers();
-  const n = getNumPlayers();
-  switch (gameState.phase) {
-    case 'play':
-      return ai.includes(gameState.currentPlayer) ? gameState.currentPlayer : null;
-    case 'counter':
-      if (!gameState.pendingOneOff) return null;
-      for (const p of ai) {
-        if (state.game.getValidActions(p).some((a) => !a.startsWith('peek:'))) return p;
-      }
-      return null;
-    case 'royal_response':
-      if (!gameState.pendingRoyal) return null;
-      for (const p of ai) {
-        if (gameState.pendingRoyal.respondersRemaining.includes(p)) return p;
-      }
-      return null;
-    case 'resolve_four': {
-      const d = gameState.discardingPlayer ?? ((gameState.currentPlayer + 1) % n);
-      return ai.includes(d) ? d : null;
-    }
-    default:
-      return ai.includes(gameState.currentPlayer) ? gameState.currentPlayer : null;
-  }
 }
 
 async function runAITurn() {
@@ -1922,44 +1314,33 @@ async function runAITurn() {
       if (token !== state.gameToken || state.mode !== 'local') return;
       if (checkGameEnd()) return;
 
-      // The AI reads the engine's phase machine; nothing here is rendered.
-      const gameState = state.game.getState();
-      const actor = nextAIActor(gameState);
-
-      if (actor === null) {
-        // The human's decision. Skip pointless prompts.
-        const mine = state.game.getValidActions(state.playerIndex).filter((a) => !a.startsWith('peek:'));
-        const noCounter = gameState.phase === 'counter' && mine.includes('pass') && !mine.some((a) => a.startsWith('counter:'));
-        const noBlock = gameState.phase === 'royal_response' && mine.includes('pass') && !mine.some((a) => a.startsWith('nine_response:'));
-        if (noCounter || noBlock) {
-          render();
-          setStatus(noCounter ? 'You have no 2 to counter with, so it resolves.' : 'You have no 9 to block with.');
-          await delay(AUTO_PASS_DELAY);
-          if (token !== state.gameToken) return;
-          applyLocal(state.playerIndex, 'pass');
-          render();
-          continue;
-        }
-        break;
+      const menu = state.game.observe();
+      const mine = menu.choices.filter(c => c.move.type !== 'peek');
+      if (mine.length) {
+        if (menu.view.phase !== 'counter' || mine.length !== 1 || mine[0].move.type !== 'pass') break;
+        render();
+        setStatus('You have no 2 to counter with, so it resolves.');
+        await delay(AUTO_PASS_DELAY);
+        if (token !== state.gameToken) return;
+        await playLocal('pass', state.game.observe().menuId);
+        if (token !== state.gameToken) return;
+        render();
+        continue;
       }
 
-      state.thinkingSeat = actor;
+      state.thinkingSeat = menu.view.decisionPlayer;
       render();
       await delay(getAIThinkTime());
       if (token !== state.gameToken) return;
-
-      const actions = state.game.getValidActions(actor).filter((a) => !a.startsWith('peek:'));
+      const result = await state.game.playBot();
+      if (token !== state.gameToken) return;
       state.thinkingSeat = null;
-      if (actions.length === 0) break;
-      const obs = state.game.getObservation(actor);
-      const action = selectBestAction(actions, obs, gameState);
-      const result = applyLocal(actor, action);
-      if (!result.success) break;
-      // Hand control straight back when the human is up next.
+      if (!result) break;
+      addHistory(result.message, result.player);
       if (checkGameEnd()) return;
-      if (nextAIActor(state.game.getState()) === null) continue;
+      if (state.game.observe().choices.some(c => c.move.type !== 'peek')) continue;
       render();
-      await delay(/oneoff|scuttle|counter|joker/.test(action) ? RESOLUTION_PAUSE : 280);
+      await delay(result.effect ? RESOLUTION_PAUSE : 280);
     }
   } finally {
     if (token === state.gameToken) {
@@ -1976,7 +1357,7 @@ async function runAITurn() {
 function checkGameEnd() {
   if (state.mode !== 'local' || !state.game) return false;
   if (state.gameOver) return true;
-  const obs = state.game.getObservation(state.playerIndex);
+  const obs = state.game.observe().view;
   if (obs.winner === null || obs.winner === undefined) {
     if (!obs.isDraw) return false;
   }
@@ -2005,13 +1386,17 @@ function finishGame({ winner, isDraw }) {
     title = 'It’s a draw';
     message = 'Three passes in a row with an empty deck.';
     outcome = 'draw';
-  } else if (winner === me || (team && me >= 0 && winner % 2 === me % 2)) {
+  } else if (me < 0) {
+    title = team ? `Team ${winner % 2 + 1} wins` : `${seatLabel(winner)} wins`;
+    message = `${seatLabel(winner)} reached the goal.`;
+    outcome = 'win';
+  } else if (winner === me || (team && winner % 2 === me % 2)) {
     title = team ? 'Your team wins' : 'You win';
     kicker = 'Victory';
     message = team && winner !== me ? 'Your partner reached the goal.' : 'You reached the goal.';
     outcome = 'win';
   } else {
-    title = team ? 'Your team lost' : (me < 0 ? `${seatLabel(winner)} wins` : 'You lost');
+    title = team ? 'Your team lost' : 'You lost';
     kicker = 'Defeat';
     message = `${seatLabel(winner)} reached the goal${team ? ' for the other team' : ''}.`;
     outcome = 'loss';
@@ -2205,7 +1590,7 @@ function formatChronicleEntry(entry) {
     if (t === 'No cards to choose from') return '🌟 The scrap pile is empty. Nothing stirs.';
     if (t.startsWith('Card scrapped')) return '🗑️ The Seven’s card can’t be played. Into the scrap it goes.';
     if ((m = t.match(/^No response - (\S+) takes effect/))) return `👑 No one blocks. ${m[1]} takes effect!`;
-    if (t === 'Waiting for a Royal response') return `⏳ ${actor} lets the royal pass…`;
+    if (t === 'Waiting for a Royal response') return '⏳ Waiting for a royal response…';
     if (t.includes('consecutive passes')) return '🤝 Three passes in a row. The battle ends in a draw!';
     if (t === 'Deck is empty') return '🫙 The deck is empty!';
     if ((m = t.match(/^(.+) must discard (\d+) cards/))) return `💨 ${capitalize(m[1]).replace(/\.$/, '')} must surrender ${m[2]} cards!`;
@@ -2285,7 +1670,7 @@ function formatChronicleEntry(entry) {
   }
   if (t.startsWith('plays Joker')) return `🃏 ${actor} plays a Joker… but it finds no target.`;
   if ((m = t.match(/^responds with (\S+)/))) return `🌀 ${actor} answers with ${m[1]}! The royal is sent back to hand!`;
-  if (t === 'passes on responding to Royal') return `⏳ ${actor} lets the royal pass…`;
+  if (t === 'passes on responding to Royal') return '⏳ Waiting for a royal response…';
   if (t === 'passes') return isHero ? '⏳ Hero watches and waits…' : `⏳ ${actor} hesitates…`;
   if (t === 'acts') return `… ${actor} makes a quiet move.`;
   if ((m = t.match(/^reveals .* - choose one to play$/))) return `✨ ${actor} looks at the top two cards…`;
@@ -2417,6 +1802,7 @@ document.querySelectorAll('input[name="variant"]').forEach((input) => input.addE
 function showStart() {
   stopTimer();
   state.mode = null;
+  void state.game?.close();
   state.game = null;
   state.gameOver = false;
   el.app.dataset.mode = '';
@@ -2445,12 +1831,18 @@ function resetTableState() {
   hidePreview();
 }
 
-function startGame() {
+async function startGame() {
   state.variant = selectedVariant();
   resetTableState();
   state.mode = 'local';
   state.playerIndex = 1;
-  state.game = new CuttleGame({ variant: state.variant });
+  const token = state.gameToken;
+  const previous = state.game;
+  state.game = null;
+  await previous?.close();
+  const table = await openTable(state.variant, state.playerIndex);
+  if (token !== state.gameToken) return table.close();
+  state.game = table;
   el.variantChip.textContent = variantName();
   closeDialog(el.startDialog);
   closeDialog(el.gameOverDialog);
@@ -2581,6 +1973,7 @@ function connectToServer(url) {
     if (state.mode === 'online') {
       state.connectionLost = true;
       state.lastEvent = '';
+      updateReadyStatus();
       render();
     } else if (el.lobbyDialog.open) {
       showLobbyState('error', 'Lost the connection to the game server.');
@@ -2602,7 +1995,7 @@ function sendToServer(msg) {
 
 function sendAction(action) {
   if (state.pendingSend && !action.startsWith('peek:')) return;
-  const ok = sendToServer({ cmd: 'dispatch', type: 'cuttle:action', payload: { action } });
+  const ok = sendToServer({ cmd: 'dispatch', type: 'cuttle:action', payload: { menuId: state.view.menuId, action } });
   if (!ok) { setStatus('Not connected to the server.'); return; }
   if (!action.startsWith('peek:')) {
     state.pendingSend = true;
@@ -2679,7 +2072,8 @@ function handleServerMessage(msg) {
       const gs = msg.state._gameState;
       const started = gs.gameStarted;
       const history = gs.history || [];
-      const restarted = state.mode === 'online' && started && history.length < prevHistory;
+      const restarted = state.mode === 'online' && started &&
+        (history.length < prevHistory || (state.gameOver && gs.game.phase !== 'complete'));
 
       if (started && (el.lobbyDialog.open || restarted || (state.mode !== 'online' && !el.startDialog.open))) {
         startOnlineGame();
@@ -2707,6 +2101,7 @@ function handleServerMessage(msg) {
     case 'error':
       state.pendingSend = false;
       if (state.mode === 'online') {
+        if (state.gameOver) updateReadyStatus();
         setStatus(`The server said: ${String(msg.message || 'error').slice(0, 140)}`);
         render();
       } else if (el.lobbyDialog.open) {
@@ -2722,14 +2117,14 @@ function startOnlineGame() {
   state.connectionLost = false;
   state.lastSyncedHistory = 0;
   state.autoPassKey = null;
+  state.autoScrapKey = null;
   el.variantChip.textContent = variantName();
   for (const d of [el.lobbyDialog, el.startDialog, el.gameOverDialog]) closeDialog(d);
   el.playAgain.disabled = false;
   startTimer();
-  syncChronicleFromServer();
-  state.lastEvent = '';
-  render();
-  showBanner('Battle begins');
+  // A seat can be filled mid-decision or after settlement.
+  onlineTick();
+  if (!state.gameOver && !state.lastSyncedHistory) showBanner('Battle begins');
 }
 
 /** Everything that happens after a server snapshot during a game. */
@@ -2798,6 +2193,7 @@ function updateReadyStatus() {
   const players = gs.players || {};
   const me = state.playerIndex;
   if (me < 0) { el.playAgain.disabled = true; el.playAgain.textContent = 'Watching'; return; }
+  if (state.connectionLost) { el.playAgain.disabled = true; el.playAgain.textContent = 'Disconnected'; return; }
   let othersReady = 0;
   for (let i = 0; i < (gs.numPlayers || 2); i++) {
     if (i !== me && players[i] && ready[i]) othersReady++;
@@ -3015,7 +2411,7 @@ el.newGame.addEventListener('click', () => {
 // Game over
 el.playAgain.addEventListener('click', () => {
   if (state.mode === 'online') {
-    sendToServer({ cmd: 'dispatch', type: 'cuttle:ready', payload: {} });
+    if (!sendToServer({ cmd: 'dispatch', type: 'cuttle:ready', payload: { menuId: state.view.menuId } })) return;
     el.playAgain.textContent = 'Waiting for the others…';
     el.playAgain.disabled = true;
     return;

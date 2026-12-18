@@ -5,7 +5,7 @@ Pick a game to play in the terminal or browser, hand to an LLM, or use for agent
 | Example | Human play or demo | AI interface |
 | --- | --- | --- |
 | [Blackjack](blackjack.md) | Terminal, two-seat server and browser | MCP, Gym, AEC, simulation, replay and bankroll continuation |
-| [Cuttle](cuttle.md) | Terminal and browser; authoritative multiplayer with per-player views | MCP (classic), AEC |
+| [Cuttle](cuttle.md) | Terminal and browser, local or in [authoritative rooms](cuttle.md#authoritative-rooms) | Classic MCP and AEC, seeded simulation and replay in four variants |
 | [Poker](poker.md) | Heads-up Hold’em against a bot in the terminal or browser | Per-seat MCP and RL adapters, AEC with chip rewards, seeded simulation and replay |
 | [Hanabi](hanabi.md) | Seat sessions in TypeScript | Per-seat MCP and RL adapters, AEC with shared rewards, seeded simulation and replay |
 | [Coup](coup.md) | Ouster in the browser against 1–5 bots | Per-seat MCP and RL adapters, AEC, seeded simulation and replay |
@@ -16,7 +16,7 @@ Pick a game to play in the terminal or browser, hand to an LLM, or use for agent
 
 ## Build your own
 
-Six reference games show
+All seven reference games show
 how to [port an existing game](../api/migration.md#port-one-game-at-a-time)
 so player adapters, simulations and training share one definition. Start
 with [Liar’s Dice](liars-dice.md) for private rolls and public reveals, Coup for
@@ -24,7 +24,8 @@ with [Liar’s Dice](liars-dice.md) for private rolls and public reveals, Coup f
 Hanabi for [hints and shared rewards](hanabi.md#what-a-seat-can-see),
 Poker for [settlement and carrying stacks across hands](poker.md#follow-a-short-all-in-call),
 Prisoner’s Dilemma for [sealed choices](prisoners-dilemma.md#follow-a-sealed-choice),
-or Blackjack for [single-policy episodes](blackjack.md#train-one-policy).
+Blackjack for [single-policy episodes](blackjack.md#train-one-policy),
+or Cuttle for [private choices in multiplayer](cuttle.md#follow-a-private-seven).
 
 The [TypeScript tutorial](custom-game.md) uses a stone-taking game to teach
 move validation and scoring, then a three-seat auction to teach private

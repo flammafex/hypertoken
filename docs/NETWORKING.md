@@ -61,5 +61,7 @@ re-established. A durable identity must be established separately. During key
 exchange, the claimed `peerId` must be bound to—and match—the authoritative
 transport peer ID; a claimed ID alone is insufficient.
 
-Cuttle's active multiplayer clients use an authoritative room server with
-seat-bound commands and per-recipient views, not this peer sync path.
+[Cuttle multiplayer](examples/cuttle.md#authoritative-rooms) uses an
+[authoritative room server](networking/authoritative-server.md#host-a-defined-game)
+with connection-bound menus and per-recipient views. The server owns the
+match document.

@@ -6,54 +6,27 @@ This guide helps you find the right example for your game type.
 
 | Pattern | Example | Use When |
 |---------|---------|----------|
-| [Two-Player Card Game](#two-player-card-game) | Cuttle, Blackjack | Head-to-head card games |
+| [Two-Player Card Game](#two-player-card-game) | Cuttle, Poker | Head-to-head card games |
 | [Multiplayer Networked](#multiplayer-networked) | Cuttle Web | Online play |
 
 ---
 
 ## Two-Player Card Game
 
-**Example:** [Cuttle](../examples/cuttle/), [Blackjack](../examples/blackjack/)
+**Examples:** [Cuttle](examples/cuttle.md), [Poker](examples/poker.md)
 
 **Use when:** Building head-to-head card games with alternating turns.
 
-**Key Components:**
-- Stack for shared deck
-- Space for player zones (hand, play area)
-- Turn-based game loop
-- AI opponent (random or strategic)
+Use one `defineGame()` position for the deck, both hands, the public table
+and any outstanding decisions. In Cuttle the player who plays a Seven
+still owns the turn, but the opponent decides whether to counter it.
+The host uses `match.status()` to determine who can act next.
 
-```javascript
-class TwoPlayerGame {
-  constructor() {
-    this.session = new Chronicle();
-    this.deck = new Stack(this.session, cards);
-    this.board = new Space(this.session, 'board');
-
-    this.board.createZone('player0-hand');
-    this.board.createZone('player1-hand');
-    this.board.createZone('table');
-
-    this.currentPlayer = 0;
-  }
-
-  getValidActions(player) {
-    // Return list of valid action strings
-    return ['draw', 'play:card-1', 'pass'];
-  }
-
-  action(player, actionStr) {
-    if (player !== this.currentPlayer) {
-      return { success: false, message: 'Not your turn' };
-    }
-    // Execute action
-    this.currentPlayer = 1 - this.currentPlayer;
-    return { success: true };
-  }
-}
-```
-
-**Key Pattern:** Action strings (e.g., `'play:card-5'`) for serializable moves.
+Give each player a [session](examples/custom-game.md#player-sessions).
+The session's `observe()` returns the seat's view, status and legal moves
+together. `await session.play(move)` checks the choice against the current
+position. See the [private Seven walkthrough](examples/cuttle.md#follow-a-private-seven)
+for a complete example with verified replay.
 
 ---
 
@@ -63,70 +36,21 @@ class TwoPlayerGame {
 
 **Use when:** Building online multiplayer games.
 
-**Key Components:**
-- WebSocket server
-- Client state sync
-- Chronicle for CRDT sync
-- Reconnection handling
+Use an [authoritative server](networking/authoritative-server.md#host-a-defined-game)
+when the host must protect hidden information. Each Cuttle room owns one
+match and binds a seat to each player connection. The server sends separate
+projections to players and spectators.
 
-### Server Pattern
+The client stores the `menuId` alongside the displayed choices. To play
+a draw, send the following with the ID from that menu:
 
-```javascript
-import { WebSocketServer } from 'ws';
-
-const wss = new WebSocketServer({ port: 8080 });
-const game = new Game();
-const clients = new Map();
-
-wss.on('connection', (ws) => {
-  const playerId = clients.size;
-  clients.set(ws, playerId);
-
-  // Send initial state
-  ws.send(JSON.stringify({
-    type: 'init',
-    playerId,
-    state: game.getObservation(playerId)
-  }));
-
-  ws.on('message', (data) => {
-    const { action } = JSON.parse(data);
-    const result = game.action(playerId, action);
-
-    // Broadcast to all clients
-    for (const [client, id] of clients) {
-      client.send(JSON.stringify({
-        type: 'update',
-        state: game.getObservation(id)
-      }));
-    }
-  });
-});
+```json
+{"cmd":"dispatch","type":"cuttle:action","payload":{"menuId":"<current menu ID>","action":"draw"}}
 ```
 
-### Client Pattern
-
-```javascript
-const ws = new WebSocket('ws://localhost:8080');
-let playerId = null;
-
-ws.onmessage = (event) => {
-  const msg = JSON.parse(event.data);
-
-  if (msg.type === 'init') {
-    playerId = msg.playerId;
-    renderGame(msg.state);
-  } else if (msg.type === 'update') {
-    renderGame(msg.state);
-  }
-};
-
-function sendAction(action) {
-  ws.send(JSON.stringify({ action }));
-}
-```
-
-**Key Pattern:** Server validates, broadcasts; clients render.
+The server checks the connection and menu, submits the decision through
+the seat adapter and broadcasts fresh projections. A client that receives
+a stale-choice error should show the current menu and ask again.
 
 ---
 
@@ -144,11 +68,11 @@ Is it online multiplayer?
 
 ## Examples by Complexity
 
-| Level | Example | Lines of Code | Good For |
-|-------|---------|---------------|----------|
-| Beginner | High Card | ~100 | First game |
-| Intermediate | Blackjack | ~800 | Cards + betting |
-| Intermediate | Cuttle | ~1500 | Complex rules |
+| Level | Example | Good For |
+|-------|---------|----------|
+| Beginner | High Card | First game |
+| Intermediate | Blackjack | Cards and betting |
+| Intermediate | Cuttle | Response windows and authoritative rooms |
 
 ---
 

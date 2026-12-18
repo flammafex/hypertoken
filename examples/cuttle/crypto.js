@@ -117,7 +117,7 @@ export async function commitDeck(deck) {
  * Replaces plaintext hands with encrypted hands.
  * Keeps deck as-is for now (deck encryption requires host-authoritative draws).
  *
- * @param gameState - Full CuttleGameState from CuttleGame.getState()
+ * @param gameState - Detached CuttleGameState from the snapshot test fixture
  * @param e2e - The encryptor's E2EEncryption instance
  * @param peerIds - Array of peer IDs indexed by player index
  * @returns Sanitized state with encrypted hands
@@ -148,8 +148,8 @@ export async function sanitizeForSync(gameState, e2e, peerIds) {
 }
 
 /**
- * Load a sanitized state from CRDT into a local CuttleGame.
- * Decrypts the local player's hand, leaves opponent's hand encrypted.
+ * Read a sanitized snapshot in the retired CRDT tests.
+ * Decrypts the local player's hand and keeps only the opponent's count.
  *
  * @param syncedState - The state from Chronicle (may have encrypted hands)
  * @param e2e - The decryptor's E2EEncryption instance

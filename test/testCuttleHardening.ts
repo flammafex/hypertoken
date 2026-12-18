@@ -14,7 +14,7 @@
 import { Engine } from "../engine/Engine.js";
 import { UniversalRelayServer } from "../network/UniversalRelayServer.js";
 import { E2EEncryption } from "../network/E2EEncryption.js";
-import { getGameInstance, setupCuttleSync, configureEncryption } from "../examples/cuttle/crdt-actions.js";
+import { getCuttleSnapshot, snapshotActions, setupCuttleSync, configureEncryption } from "./fixtures/cuttleSnapshots.js";
 import { hashCard, verifyCard, commitDeck } from "../examples/cuttle/crypto.js";
 
 let passed = 0;
@@ -44,8 +44,8 @@ async function setupEngines(port: number): Promise<{ server: UniversalRelayServe
   const server = new UniversalRelayServer({ port, verbose: false });
   await server.start();
 
-  const engineA = new Engine();
-  const engineB = new Engine();
+  const engineA = new Engine({ localActions: snapshotActions });
+  const engineB = new Engine({ localActions: snapshotActions });
 
   setupCuttleSync(engineA);
   setupCuttleSync(engineB);
@@ -123,8 +123,7 @@ async function runTests(): Promise<void> {
     await sleep(500);
 
     // A makes 2 more moves while B is gone
-    const gameA = getGameInstance(engineA)!;
-    let state = gameA.getState();
+    let state = getCuttleSnapshot(engineA);
 
     await engineA.dispatch("cuttle:action", {
       action: "draw", playerIndex: 0, expectedTurnNumber: state.turnNumber,
@@ -136,11 +135,10 @@ async function runTests(): Promise<void> {
     await sleep(3000); // Wait longer for reconnect + sync
 
     // Verify B caught up — check state, don't try to dispatch
-    const gameB = getGameInstance(engineB);
-    assert(gameB !== null, "B should have game instance after reconnect");
+    assert(getCuttleSnapshot(engineB) !== null, "B should have game snapshot after reconnect");
 
-    const stateA = gameA.getState();
-    const stateB = gameB!.getState();
+    const stateA = getCuttleSnapshot(engineA);
+    const stateB = getCuttleSnapshot(engineB);
 
     console.log(`    A: turn=${stateA.turnNumber}, deck=${stateA.deck.length}`);
     console.log(`    B: turn=${stateB.turnNumber}, deck=${stateB.deck.length}`);
@@ -165,40 +163,38 @@ async function runTests(): Promise<void> {
     await engineA.dispatch("cuttle:init", { seed: 55555, variant: "classic" });
     await sleep(1500);
 
-    const gameA = getGameInstance(engineA)!;
 
     // P1 draws
-    let state = gameA.getState();
+    let state = getCuttleSnapshot(engineA);
     await engineB.dispatch("cuttle:action", {
       action: "draw", playerIndex: 1, expectedTurnNumber: state.turnNumber,
     });
     await sleep(1000);
 
     // P0 draws
-    state = gameA.getState();
+    state = getCuttleSnapshot(engineA);
     await engineA.dispatch("cuttle:action", {
       action: "draw", playerIndex: 0, expectedTurnNumber: state.turnNumber,
     });
     await sleep(1000);
 
     // P1 draws again
-    state = gameA.getState();
+    state = getCuttleSnapshot(engineA);
     await engineB.dispatch("cuttle:action", {
       action: "draw", playerIndex: 1, expectedTurnNumber: state.turnNumber,
     });
     await sleep(1000);
 
     // P0 draws again
-    state = gameA.getState();
+    state = getCuttleSnapshot(engineA);
     await engineA.dispatch("cuttle:action", {
       action: "draw", playerIndex: 0, expectedTurnNumber: state.turnNumber,
     });
     await sleep(1000);
 
     // Check convergence
-    const stateA = gameA.getState();
-    const gameB = getGameInstance(engineB)!;
-    const stateB = gameB.getState();
+    const stateA = getCuttleSnapshot(engineA);
+    const stateB = getCuttleSnapshot(engineB);
 
     console.log(`    A: turn=${stateA.turnNumber}, deck=${stateA.deck.length}, p0=${stateA.players[0].hand.length}, p1=${stateA.players[1].hand.length}`);
     console.log(`    B: turn=${stateB.turnNumber}, deck=${stateB.deck.length}, p0=${stateB.players[0].hand.length}, p1=${stateB.players[1].hand.length}`);
@@ -281,13 +277,12 @@ async function runTests(): Promise<void> {
     await engineA.dispatch("cuttle:init", { seed: 77777, variant: "classic" });
     await sleep(1500);
 
-    const gameA = getGameInstance(engineA)!;
 
     // Alternate draws: P1, P0, P1, P0 (stay under hand limit of 8)
     for (let i = 0; i < 4; i++) {
       const playerIndex = i % 2 === 0 ? 1 : 0;
       const engine = playerIndex === 1 ? engineB : engineA;
-      const state = gameA.getState();
+      const state = getCuttleSnapshot(engineA);
 
       await engine.dispatch("cuttle:action", {
         action: "draw", playerIndex, expectedTurnNumber: state.turnNumber,
@@ -298,9 +293,8 @@ async function runTests(): Promise<void> {
     await sleep(1500);
 
     // Both should converge
-    const stateA = gameA.getState();
-    const gameB = getGameInstance(engineB)!;
-    const stateB = gameB.getState();
+    const stateA = getCuttleSnapshot(engineA);
+    const stateB = getCuttleSnapshot(engineB);
 
     console.log(`    A: turn=${stateA.turnNumber}, deck=${stateA.deck.length}, p0=${stateA.players[0].hand.length}, p1=${stateA.players[1].hand.length}`);
     console.log(`    B: turn=${stateB.turnNumber}, deck=${stateB.deck.length}, p0=${stateB.players[0].hand.length}, p1=${stateB.players[1].hand.length}`);
@@ -358,12 +352,11 @@ async function runTests(): Promise<void> {
 
   // --- Test 8: Pre-commit local rollback ---
   await runTest("Failed pre-commit game:setState restores local Cuttle state", async () => {
-    const engine = new Engine();
+    const engine = new Engine({ localActions: snapshotActions });
     setupCuttleSync(engine);
     await engine.dispatch("cuttle:init", { seed: 24680, variant: "classic" });
 
-    const game = getGameInstance(engine)!;
-    const stateBefore = game.getState();
+    const stateBefore = getCuttleSnapshot(engine);
     const chronicleBefore = JSON.parse(JSON.stringify((engine.session.state as any).cuttle));
     const session: any = engine.session;
     const originalChange = session.change;
@@ -389,8 +382,8 @@ async function runTests(): Promise<void> {
 
     assert(dispatchError !== null, "forced game:setState failure should reject the action");
     assert(
-      JSON.stringify(game.getState()) === JSON.stringify(stateBefore),
-      "local CuttleGame state must be restored after pre-commit failure",
+      JSON.stringify(getCuttleSnapshot(engine)) === JSON.stringify(stateBefore),
+      "local Cuttle snapshot must be restored after pre-commit failure",
     );
     assert(
       JSON.stringify((engine.session.state as any).cuttle) === JSON.stringify(chronicleBefore),
@@ -404,12 +397,11 @@ async function runTests(): Promise<void> {
 
   // --- Test 9: Pre-commit reset rollback ---
   await runTest("Failed pre-commit reset restores local Cuttle state", async () => {
-    const engine = new Engine();
+    const engine = new Engine({ localActions: snapshotActions });
     setupCuttleSync(engine);
     await engine.dispatch("cuttle:init", { seed: 13579, variant: "classic" });
 
-    const game = getGameInstance(engine)!;
-    const stateBefore = game.getState();
+    const stateBefore = getCuttleSnapshot(engine);
     const chronicleBefore = JSON.parse(JSON.stringify((engine.session.state as any).cuttle));
     const historyBefore = engine.history.map((action) => action.type);
     const session: any = engine.session;
@@ -432,8 +424,8 @@ async function runTests(): Promise<void> {
 
     assert(dispatchError !== null, "forced reset failure should reject the action");
     assert(
-      JSON.stringify(game.getState()) === JSON.stringify(stateBefore),
-      "local CuttleGame state must be restored after reset failure",
+      JSON.stringify(getCuttleSnapshot(engine)) === JSON.stringify(stateBefore),
+      "local Cuttle snapshot must be restored after reset failure",
     );
     assert(
       JSON.stringify((engine.session.state as any).cuttle) === JSON.stringify(chronicleBefore),

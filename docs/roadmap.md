@@ -33,8 +33,10 @@ framework work; they are independent of the [versions inside saved data](api/mig
    choices, replay from a sealed decision and seeded strategy tournaments.
 6. [Blackjack](examples/blackjack.md) checks single-policy training, betting,
    private seat menus and carrying a bankroll and shoe between rounds.
+7. [Cuttle](examples/cuttle.md) checks four variants, private response
+   windows, spectators, seat replacement and rematches over WebSocket.
 
-The first four and Blackjack use [SessionAEC](ai/rl-environments.md#host-a-defined-game)
+All six turn-based games use [SessionAEC](ai/rl-environments.md#host-a-defined-game)
 for turn-based training. Blackjack also uses [SessionGym](ai/rl-environments.md#host-one-policy)
 when one policy makes every decision. Prisoner’s Dilemma uses [SessionParallel](ai/rl-environments.md#host-simultaneous-rounds):
 the host captures all choices before playing any, then reports one transition
@@ -62,9 +64,17 @@ Blackjack went from 47.94 ms per Gym round to 0.84 ms as it moved from
 many document mutations per deal to one position per decision. See
 `docs/TESTING.md` in the checkout for the workloads and payoff totals.
 
-Cuttle is next. Its authoritative multiplayer rooms will test the
-definition, session and adapter contracts before they stabilize. Then
-profile the shared execution path across all seven games before 1.0.
+Cuttle exposed a privacy issue: listing everyone who could respond to a
+Royal identified who held a Nine. The host now has a full schedule while
+`observations.privateTurns` lets each seat see only its own eligibility.
+Rooms can also create a match asynchronously and bind its Engine directly.
+Classic Cuttle took 18.58 ms per training game versus 3.71 ms in the former
+standalone wrapper, with the same decisions and rewards.
+
+All seven migrations are complete. Next, profile the shared execution path
+across the seven workloads before stabilizing the API. Optimize that path
+first. Consider a separate simulation backend only if the measurements
+justify it and it passes the same conformance checks.
 
 ## Longer-term work
 

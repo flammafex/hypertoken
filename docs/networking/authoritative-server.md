@@ -17,3 +17,27 @@ to be implemented and reviewed.
 Use this model when a central Engine should be the state owner and clients
 should receive server-projected state. It is a different topology from the
 relay-assisted CRDT mesh, not an alternate relay configuration.
+
+## Host a defined game
+
+In [Cuttle](../examples/cuttle.md#authoritative-rooms) each room holds one
+match. `CuttleRoomServer.ts` supplies an asynchronous `createRoomEngine`
+that deals the game and returns `match.engine`. The room stays out of the
+public list during setup. If creation fails, the server releases the room
+reservation.
+
+1. Bind a session and adapter to the joining connection. Keep seats and
+   ready votes in `CuttleTable.ts`, separate from the game position.
+2. Use `getStateForRoom` to send a seat's view, menu and public log.
+   Spectators get a separate public projection. The record, random seed
+   and complete turn schedule stay on the server.
+3. Queue membership changes with `runInRoom`. A dispatch already runs in
+   that queue: check its connection and menu in `beforeDispatch`, then
+   submit the choice through the seat adapter in `dispatchRoomAction`.
+   A failed move adds no public history entry.
+4. For a rematch, create the new match and seat bindings before replacing
+   the old ones. Call `bindRoomEngine` and close the previous match. If the
+   deal fails, players can retry the last vote.
+
+See the [network API](../api/network-api.md#authoritative-room-hooks)
+for the subclass hooks.

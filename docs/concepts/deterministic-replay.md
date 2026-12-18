@@ -94,8 +94,9 @@ the position, navigating again, forking, or closing.
 
 `state` is a frozen copy of the full host position. In games with
 [player observations](../examples/custom-game.md#player-observations),
-`status()` and `observe(player)` give the public turn and the seat's view and
-legal menu at this boundary. `checkpoint` is the verified evidence for the
+`status()` gives the full host schedule or outcome. `observe(player)` gives
+the seat's view, status and legal menu at this boundary, including any
+`privateTurns` filtering. `checkpoint` is the verified evidence for the
 position. `previousDecision` and `nextDecision` are `null` at the respective
 ends. The next decision describes what the record **expects** to happen.
 

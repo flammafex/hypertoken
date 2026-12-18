@@ -34,11 +34,12 @@ try {
   const { outcome: poker } = await import("./play-poker.js");
   const { outcome: dilemma } = await import("./play-dilemma.js");
   const { outcome: blackjack } = await import("./play-blackjack.js");
+  const { outcome: cuttle } = await import("./play-cuttle.js");
   const api = await import("/browser.js");
   const { runConformance, historical, IndexedDBAdapter } = await import("/suite.mjs");
   const result = await runConformance(api, new IndexedDBAdapter(), historical);
   const outcome = document.querySelector("#result")?.textContent;
-  await fetch("/result", { method: "POST", body: JSON.stringify({ result, outcome, hanabi, poker, dilemma, blackjack }) });
+  await fetch("/result", { method: "POST", body: JSON.stringify({ result, outcome, hanabi, poker, dilemma, blackjack, cuttle }) });
 } catch (error) {
   await fetch("/result", { method: "POST", body: JSON.stringify({ error: error.stack || String(error) }) });
 }
@@ -84,13 +85,14 @@ async function inChrome(binary, directory, browserPath, suitePath, quickStart) {
         timer = setTimeout(() => reject(new Error(`Chrome conformance timeout: ${diagnostics}`)), 180_000);
       }),
     ]);
-    const { result, outcome, hanabi, poker, dilemma, blackjack, error } = JSON.parse(body);
+    const { result, outcome, hanabi, poker, dilemma, blackjack, cuttle, error } = JSON.parse(body);
     if (error) throw new Error(error);
     deepStrictEqual(outcome, quickStart.outcome, "Browser quick start disagrees with Node");
     deepStrictEqual(hanabi, quickStart.hanabi, "Browser Hanabi replay disagrees with Node");
     deepStrictEqual(poker, quickStart.poker, "Browser Poker replay disagrees with Node");
     deepStrictEqual(dilemma, quickStart.dilemma, "Browser Prisoner's Dilemma replay disagrees with Node");
     deepStrictEqual(blackjack, quickStart.blackjack, "Browser Blackjack continuation disagrees with Node");
+    deepStrictEqual(cuttle, quickStart.cuttle, "Browser Cuttle replay disagrees with Node");
     return result;
   } finally {
     clearTimeout(timer);

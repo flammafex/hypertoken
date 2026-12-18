@@ -177,6 +177,10 @@ Use the callback's `random` instead of `Math.random()` to make draws
 repeatable. The host can supply a seed from `0` to `2**32 - 1` as the second
 argument to `create`. If omitted, HyperToken generates one; the host can read
 it as `match.seed`. For a game with no setup options, pass `undefined` first.
+Setup also receives `seed` alongside `random`. If an older game maps a seed
+directly to an opening position, use this value to reproduce that layout
+without advancing the managed stream. Store the result in the position, as
+[Cuttle](cuttle.md#follow-a-private-seven) does with its shuffled deck.
 
 ```ts
 // dice.ts
@@ -231,8 +235,8 @@ invalidate the journal.
 
 ## Player observations
 
-Use `match.status()` to read the public turn or result without projecting a
-private view. Use `match.observe(player)` to get one player's `view`, the public `status`,
+Use `match.status()` to read the host's turn order or result without projecting a
+private view. Use `match.observe(player)` to get one player's `view`, `status`,
 and their `legalMoves` from the same committed position. The host picks the
 player ID. Give the player the observation, keeping `match.state`, the Engine,
 history and saves on the host.
@@ -303,12 +307,20 @@ The four callbacks are synchronous and should have no side effects:
 - `players(state)` lists all seats allowed to observe, including waiting and
   finished players. Use distinct, nonempty IDs. The roster stays on the host.
 - `status(state)` identifies the active players or the winners. An empty
-  `winners` list means a draw. Everyone sees this information.
+  `winners` list means a draw. By default, every seat sees this information.
 - `view({ state, player })` selects the fields that seat may see. Build a plain
   JSON object explicitly: everything returned here is visible to the player.
 - `legalMoves({ player, view, status })` lists complete commands in display
   order. It receives only projected data. Waiting and finished players get
   an empty list without calling this function.
+
+If knowing **who can respond** would reveal a card, set `privateTurns: true`
+inside `observations`. During play, `activePlayers` in the observation and
+menu callback contains only this player's ID, or is empty while they wait.
+The host still sees the complete schedule and everyone sees the winners.
+In [team Cuttle](cuttle.md#authoritative-rooms), a player can answer a Royal
+only with a Nine. The view and move log also omit other eligible players'
+names. Filtering the status alone would leave those other disclosures intact.
 
 `observe()` returns a frozen, detached `PlayerObservation<BidView, Bids>`.
 It throws for unknown seats or missing observations. Reading a view doesn't
@@ -412,7 +424,7 @@ use the same menu. A [policy](../ai/rl-environments.md#control-one-seat)
 gets a numeric vector and a mask in its own action order.
 
 Save the `menuId` with the choices you displayed or sent to a policy. If the
-view, public status or legal commands change, `play(menuId, index)` rejects
+view, seat status or legal commands change, `play(menuId, index)` rejects
 the old choice with `STALE_POSITION`. Read again and choose from the new menu.
 A private change invisible to the seat preserves its menu. A successful move
 consumes it, even when the visible position stays the same. IDs are local to

@@ -92,6 +92,7 @@ const CATEGORIES = {
     { file: 'testRelayAdmission.ts' },
   ],
   cuttle: [
+    { file: 'testCuttle.ts' },
     { file: 'testCuttleSync.ts' },
     { file: 'testCuttleCrypto.ts' },
     { file: 'testCuttleHardening.ts' },

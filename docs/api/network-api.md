@@ -36,6 +36,19 @@ that require a detached document.
 Import these classes, their configuration types, `ConsensusCore`, and the
 sync transport types from `hypertoken-monorepo/network`.
 
+## Authoritative room hooks
+
+`RoomAuthoritativeServer` subclasses can host a `defineGame()` match. See
+[Cuttle's room lifecycle](../networking/authoritative-server.md#host-a-defined-game).
+
+| Protected hook | Purpose |
+| --- | --- |
+| `createRoomEngine(roomCode, variant?)` | Return an Engine or a promise for one. The room becomes available after creation and optional `initializeRoom` finish. |
+| `runInRoom(roomCode, operation)` | Queue a membership change or other operation alongside that room's dispatches. Await its result outside the queue. |
+| `dispatchRoomAction(room, clientId, type, payload)` | After `beforeDispatch` approves, run a checked action. Defaults to `room.engine.dispatchChecked`. A seat adapter can return `{ ok: true, result? }` or `{ ok: false, error? }`. |
+| `bindRoomEngine(room, engine)` | Bind the replacement Engine to the room's broadcasts after a successful rematch. The game host owns cleanup of the previous match. |
+| `getStateForRoom(roomCode, clientId)` | Project the state for a particular connection. |
+
 ## Experimental relay admission
 
 `UniversalRelayServerOptions.admissionProvider?: RelayAdmissionProvider` is an

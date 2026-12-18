@@ -89,12 +89,12 @@ game or evicting the session closes the previous match.
 
 ### Cuttle
 
-Cuttle is exposed via an LLM-friendly index-picking interface: call
-`cuttle_list_actions` to get a numbered menu of legal actions, then call
-`cuttle_pick_action` with the index of the action you want. After you act,
-the AI opponent (a simple random picker, matching `examples/cuttle/cli.js`'s
-`getRandomAction`) plays its turn — including any counter chains and
-resolution phases — before the state is returned.
+Call `cuttle_list_actions` to see your legal actions. To pick the first
+choice under `Menu 3`, call `cuttle_pick_action` with
+`{"menuId":3,"index":0}`. Wait for the response. The random bot plays until
+you have another decision or the game ends. Use the new menu for each
+decision, including counters and discards. A stale or overlapping choice
+returns a tool error.
 
 Only the 2-player `classic` variant is supported in the MCP wrapper.
 
@@ -102,8 +102,8 @@ Only the 2-player `classic` variant is supported in the MCP wrapper.
 |------|-------------|
 | `cuttle_new_game` | Start a new game (optional `variant` arg; only `classic` supported) |
 | `cuttle_list_actions` | List your available actions as a numbered menu |
-| `cuttle_pick_action` | Take an action by index (takes `index`) |
-| `cuttle_state` | See the current game state |
+| `cuttle_pick_action` | Submit the current `menuId` and a zero-based `index` |
+| `cuttle_state` | See your seat's view and menu |
 
 ### General
 
@@ -167,8 +167,8 @@ mcp/
 The server entrypoint lives at `cli/commands/mcp.ts`, launched via `npm run mcp`.
 
 - `BlackjackMCPGame` owns a `blackjack` match and exposes only its seat menu.
-- `CuttleMCPGame` delegates to `examples/cuttle/CuttleGame.ts`'s `CuttleGame`,
-  a standalone implementation (documented; does not use the Engine internally).
+- `CuttleMCPGame` owns a `cuttle` match and uses `createMcpAdapter` for
+  `player_0`. The bot acts through its own `player_1` session.
 
 ## Development
 

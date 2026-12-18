@@ -1,48 +1,22 @@
 #!/usr/bin/env node
-/**
- * Build script for Cuttle Web
- * Compiles CuttleGame.ts for browser use
+/*
+ * Copyright 2026 The Carpocratian Church of Commonality and Equality, Inc.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
-import * as esbuild from 'esbuild';
-import { fileURLToPath } from 'url';
-import { dirname, join } from 'path';
+import { buildForBrowser } from '../../../core/browser/build.js';
 
-const __dirname = dirname(fileURLToPath(import.meta.url));
-
-async function build() {
-  try {
-    // Bundle CuttleGame.ts for browser
-    await esbuild.build({
-      entryPoints: [join(__dirname, '../CuttleGame.ts')],
-      bundle: true,
-      outfile: join(__dirname, 'CuttleGame.bundle.js'),
-      format: 'esm',
-      target: 'es2020',
-      platform: 'browser',
-      sourcemap: true,
-    });
-
-    console.log('✓ Built CuttleGame.bundle.js');
-
-    // Also build for production (minified)
-    await esbuild.build({
-      entryPoints: [join(__dirname, '../CuttleGame.ts')],
-      bundle: true,
-      outfile: join(__dirname, 'CuttleGame.bundle.min.js'),
-      format: 'esm',
-      target: 'es2020',
-      platform: 'browser',
-      minify: true,
-    });
-
-    console.log('✓ Built CuttleGame.bundle.min.js (minified)');
-    console.log('\nBuild complete! Open index.html in a browser to play.');
-
-  } catch (error) {
-    console.error('Build failed:', error);
-    process.exit(1);
-  }
-}
-
-build();
+const entry = 'examples/cuttle/web/cuttle-entry.js';
+await buildForBrowser({ entry, outfile: 'examples/cuttle/web/CuttleGame.bundle.js' });
+await buildForBrowser({ entry, outfile: 'examples/cuttle/web/CuttleGame.bundle.min.js', minify: true, sourcemap: false });

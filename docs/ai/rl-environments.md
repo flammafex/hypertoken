@@ -64,7 +64,7 @@ Import the environment classes and their types from `hypertoken-monorepo/rl`:
 |---|---|---|
 | [Blackjack](../examples/blackjack.md#train-one-policy) (`BlackjackAEC`) | AEC | 7 features and 5 actions. Each seat receives its bankroll change at settlement. |
 | [Blackjack](../examples/blackjack.md#train-one-policy) (`BlackjackEnv`) | Gym | 19 features and 6 actions including surrender. Step rewards track wallet changes. |
-| [Cuttle](../examples/cuttle.md) (`CuttleAEC`) | AEC | Two-player card combat; per-state shaping and win/loss rewards. |
+| [Cuttle](../examples/cuttle.md#bots-and-training) (`CuttleAEC`) | AEC | Classic two-player game, 380 features and 500 slots. Shaping compares progress toward each goal; terminal rewards use the result. |
 | [Hanabi](../examples/hanabi.md) (`HanabiAEC`) | AEC | Cooperative hints; every seat receives each score change, 171–274 features. |
 | [Coup](../examples/coup.md) (`CoupAEC`) | AEC | First eligible responder, private exchanges, 120 features and 40 fixed action slots. |
 | [Liar's Dice](../examples/liars-dice.md) (`LiarsDiceAEC`) | AEC | Escalating bids about hidden dice; last player with dice wins. |
@@ -104,7 +104,8 @@ loop with a six-slot policy.
 
 Extend `SessionAEC<View, Moves>` when a fixed roster of players uses the
 same encoding and action space. See `CoupAEC.ts`, `HanabiAEC.ts`,
-`LiarsDiceAEC.ts`, `PokerAEC.ts` and `BlackjackAEC.ts` under `examples/` in the checkout.
+`LiarsDiceAEC.ts`, `PokerAEC.ts`, `BlackjackAEC.ts` and `CuttleAEC.ts`
+under `examples/` in the checkout.
 
 - Pass `players`, `policy`, `createMatch` and an optional default `seed`
   to `super()`. `policy` is the same `RLPlayerOptions` used for a single
@@ -116,7 +117,8 @@ same encoding and action space. See `CoupAEC.ts`, `HanabiAEC.ts`,
   integer seed to the factory. Without a seed the game chooses one. Bindings
   use `fromStart`. If setup ends the match, `agents` is empty immediately:
   call `last(name)` for each seat's reward and info without a step.
-- `agentSelection()` follows the first ID in `status.activePlayers`.
+- `agentSelection()` follows the first ID in the host's `match.status().activePlayers`,
+  even when `privateTurns` limits what a policy sees.
   Only this seat has a nonempty mask, even if several players could
   [answer a claim](../examples/coup.md#response-windows) in the live match.
 - Implement `render()`. Rewards and infos come from `policy`, so a single

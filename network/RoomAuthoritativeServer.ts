@@ -88,7 +88,7 @@ export class RoomAuthoritativeServer extends AuthoritativeServer {
   private dispatchQueuesByRoom: Map<string, Promise<void>> = new Map();
 
   /** Factory function to create an Engine for a new room */
-  protected createRoomEngine: (roomCode: string, variant?: string) => Engine;
+  protected createRoomEngine: (roomCode: string, variant?: string) => Engine | Promise<Engine>;
 
   /** Factory function to initialize a room's game state */
   protected initializeRoom?: (engine: Engine, roomCode: string, variant?: string) => Promise<void> | void;
@@ -165,8 +165,21 @@ export class RoomAuthoritativeServer extends AuthoritativeServer {
       return { success: false, error: "Failed to create room" };
     }
 
-    // Create engine for this room
-    const engine = this.createRoomEngine(roomCode, options.variant);
+    // A defined match creates its own Engine. Reserve the room while it
+    // starts, without exposing a half-initialized match to other clients.
+    let engine: Engine | undefined;
+    try {
+      engine = await this.createRoomEngine(roomCode, options.variant);
+      if (this.initializeRoom) await this.initializeRoom(engine, roomCode, options.variant);
+    } catch (error) {
+      this.roomManager.deleteRoom(roomCode);
+      await engine?.shutdown();
+      throw error;
+    }
+    if (this.roomManager.getRoom(roomCode) !== room) {
+      await engine.shutdown();
+      return { success: false, error: "Room not found" };
+    }
 
     // Store room info
     const roomInfo: RoomInfo = {
@@ -181,17 +194,7 @@ export class RoomAuthoritativeServer extends AuthoritativeServer {
     // Track client's room
     this.clientRooms.set(clientId, roomCode);
 
-    // Initialize room game state
-    if (this.initializeRoom) {
-      await this.initializeRoom(engine, roomCode, options.variant);
-    }
-
-    // Wire up engine broadcasts for this room
-    engine.on("engine:action", () => {
-      if ((this.checkedDispatchesByRoom.get(roomCode) ?? 0) === 0) {
-        this.broadcastToRoom(roomCode);
-      }
-    });
+    this.bindRoomEngine(roomInfo, engine);
 
     this.emit("room:created", { roomCode, clientId, variant: options.variant });
 
@@ -200,6 +203,17 @@ export class RoomAuthoritativeServer extends AuthoritativeServer {
     }
 
     return { success: true, roomCode };
+  }
+
+  /** Also used when a room replaces a completed match for a rematch. */
+  protected bindRoomEngine(room: RoomInfo, engine: Engine): void {
+    const { roomCode } = room;
+    room.engine = engine;
+    engine.on("engine:action", () => {
+      if (this.rooms.get(roomCode)?.engine === engine && !this.checkedDispatchesByRoom.has(roomCode)) {
+        this.broadcastToRoom(roomCode);
+      }
+    });
   }
 
   /**
@@ -301,24 +315,9 @@ export class RoomAuthoritativeServer extends AuthoritativeServer {
     return roomCode ? this.rooms.get(roomCode) : undefined;
   }
 
-  /**
-   * Resolve the game state used for player/playerIndex derivation.
-   *
-   * Games store their state under different CRDT keys:
-   * - cuttle room flow writes the room state (players clientIds, numPlayers)
-   *   under the "cuttle" key (crdt-actions.js syncToChronicle), while the
-   *   game-actions.js flow writes it under the compat "gameState" key.
-   * - blackjack writes gameState-keyed state (doc.gameState.blackjack) plus
-   *   doc.agents; the compat getter covers those.
-   *
-   * Prefer the game's actual key first, then fall back to the compat
-   * `_gameState` getter (session.state.gameState) for gameState-keyed games.
-   */
+  /** Optional connection roster for games storing membership in the document. */
   protected getRoomGameState(engine: Engine | undefined): any {
-    if (!engine) return undefined;
-    const sessionState = (engine.session.state as any) ?? {};
-    if (sessionState.cuttle) return sessionState.cuttle;
-    return engine._gameState;
+    return engine?._gameState;
   }
 
   /**
@@ -332,7 +331,7 @@ export class RoomAuthoritativeServer extends AuthoritativeServer {
     hasPassword: boolean;
   }> {
     const publicRooms = this.roomManager.getRooms({ includePrivate: false });
-    return publicRooms.map((room) => {
+    return publicRooms.filter(room => this.rooms.has(room.id)).map((room) => {
       const roomInfo = this.rooms.get(room.id);
       return {
         roomCode: room.id,
@@ -435,19 +434,31 @@ export class RoomAuthoritativeServer extends AuthoritativeServer {
       return;
     }
 
-    const previous = this.dispatchQueuesByRoom.get(roomCode) ?? Promise.resolve();
-    const queued = previous.then(() =>
+    return this.runInRoom(roomCode, () =>
       this.handleRoomDispatchSerial(roomCode, clientId, type, payload, requestId)
     );
-    const continuation = queued.catch(() => undefined);
+  }
+
+  /** Serialize membership changes and decisions together without blocking other rooms. */
+  protected async runInRoom<T>(roomCode: string, operation: () => Promise<T> | T): Promise<T> {
+    const previous = this.dispatchQueuesByRoom.get(roomCode) ?? Promise.resolve();
+    const queued = previous.then(operation);
+    const continuation = queued.then(() => {}, () => {});
     this.dispatchQueuesByRoom.set(roomCode, continuation);
     try {
-      await queued;
+      return await queued;
     } finally {
       if (this.dispatchQueuesByRoom.get(roomCode) === continuation) {
         this.dispatchQueuesByRoom.delete(roomCode);
       }
     }
+  }
+
+  /** Override for a connection-bound player adapter instead of a registry action. */
+  protected async dispatchRoomAction(
+    room: RoomInfo, _clientId: string, type: string, payload: any,
+  ): Promise<{ ok: true; result?: unknown } | { ok: false; error?: unknown }> {
+    return room.engine.dispatchChecked(type, payload);
   }
 
   private async handleRoomDispatchSerial(
@@ -496,23 +507,11 @@ export class RoomAuthoritativeServer extends AuthoritativeServer {
       return;
     }
 
-    const dispatchChecked = (roomInfo.engine as any).dispatchChecked;
-    if (typeof dispatchChecked !== "function") {
-      this.reportRoomDispatchFailure(
-        clientId,
-        type,
-        payload,
-        requestId,
-        new Error("Strict dispatch is unavailable")
-      );
-      return;
-    }
-
     let outcome: any;
     try {
       this.checkedDispatchesByRoom.set(roomCode, 1);
       try {
-        outcome = await dispatchChecked.call(roomInfo.engine, type, payload);
+        outcome = await this.dispatchRoomAction(roomInfo, clientId, type, payload);
       } finally {
         this.checkedDispatchesByRoom.delete(roomCode);
       }

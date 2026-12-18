@@ -1,29 +1,28 @@
 # Cuttle
 
-A strategic 2-player combat card game where you race to accumulate 21 points while sabotaging your opponent.
+Race to your point goal in a two-, three- or four-player card game. One
+[`cuttle` definition](CuttleGame.ts) runs local play, authoritative rooms,
+bots, training and replay. [Follow a private Seven](../../docs/examples/cuttle.md#follow-a-private-seven)
+to see how the host verifies a decision without exposing the draw to other seats.
 
 ## Quick Start
 
 ```bash
-# Play in terminal (classic rules)
-npm run cuttle
-
-# Play with standard rules (cuttle.cards variant)
-node --loader ./test/ts-esm-loader.js examples/cuttle/cli.js --variant standard
-
-# Play 3-player cutthroat mode
-node --loader ./test/ts-esm-loader.js examples/cuttle/cli.js --variant cutthroat
+# From the repository root
+npm run cuttle                            # classic
+npm run cuttle -- --variant standard       # or cutthroat or team
 ```
 
 ## Game Rules
 
-**Objective:** Be the first to accumulate 21+ points in point cards.
+**Objective:** Reach your goal with point cards. Kings lower the goal.
 
 ### Card Types
 
 **Point Cards (A-10):** Play for points equal to rank (Ace = 1).
 
 **One-Off Effects (discard after use):**
+
 | Card | Effect |
 |------|--------|
 | A | Destroy ALL point cards (yours too!) |
@@ -33,15 +32,16 @@ node --loader ./test/ts-esm-loader.js examples/cuttle/cli.js --variant cutthroat
 | 5 | Draw 2 cards (or discard 1, draw 3 in standard) |
 | 6 | Destroy ALL permanents |
 | 7 | Draw and immediately play top card |
-| 9 | Return any card to owner's hand |
+| 9 | Return a permanent to hand |
 
 **Permanents (stay in play):**
+
 | Card | Effect |
 |------|--------|
 | 8 | Opponent's hand is revealed |
 | J | Steal control of opponent's point card |
 | Q | Protects your other cards from targeting |
-| K | Reduces goal: 21 → 14 → 10 → 7 → 5 |
+| K | Reduces your goal (see variants) |
 
 **Scuttling:** Use a higher card from hand to destroy opponent's point card.
 
@@ -59,8 +59,15 @@ node --loader ./test/ts-esm-loader.js examples/cuttle/cli.js --variant cutthroat
 
 ### Cutthroat (3-Player)
 - 54-card deck with 2 Jokers
-- First to 14 points wins
+- Goal reduction: 14 → 9 → 5 → 0
 - Jokers can steal royals (J, Q, K)
+- A Glasses Eight reveals one selected hand at a time
+
+### Team (4 players)
+- Seats 0 and 2 play against 1 and 3. Both partners win when one reaches their goal.
+- 54 cards, including two Jokers. Goal reduction: 21 → 14 → 10 → 5 → 0.
+- When a Royal is played from hand, an opponent with a Nine can return it.
+  Only the host sees everyone eligible to respond.
 
 ## Multiplayer
 
@@ -72,11 +79,24 @@ npm run cuttle:server
 ### Connect Clients
 ```bash
 npm run cuttle:client       # create a room and print its code
+npm run cuttle:client -- ws://localhost:8080 --variant team  # create a team room
 npm run cuttle:client -- ws://localhost:8080 ROOM-CODE
 ```
 
+Enter the number beside a move, starting at 1. When a game ends, type
+`reset` to vote for a rematch or `quit` to leave. The next deal starts
+when every seated player votes. Spectators can watch but cannot vote.
+
 ### Web Interface
-Open `examples/cuttle/web/index.html` in a browser for the graphical version.
+
+```bash
+node examples/cuttle/web/build.js
+python3 -m http.server 8000 --directory examples/cuttle/web
+```
+
+Open [localhost:8000](http://localhost:8000) to play against browser bots.
+For online play, serve the same files behind a proxy that forwards `/ws`
+to the room server on port 8080.
 
 ### What other clients can see
 
@@ -88,8 +108,9 @@ server-side using cryptographic randomness; clients get its count, not its
 contents or order. Public plays and rules can still give clues about a hidden
 hand.
 
-The server authorizes moves and rematch votes against the seat bound to the
-WebSocket. Players cannot register, reset, or write the game state by dispatch.
+The server checks each `cuttle:action` (`action`, `menuId`) and `cuttle:ready`
+(`menuId`) against the seat bound to the WebSocket. A new decision needs
+the current menu, even for a second discard in the same turn.
 A disconnected or vacated seat can be taken by the next eligible joiner; a
 room code isn't a personal reconnection credential. Use private, passworded
 rooms and a trusted TLS endpoint when transport or room access matters.
@@ -101,53 +122,41 @@ Run the real WebSocket privacy regression suite with `npm run test:cuttle:privac
 The former encrypted two-way Cuttle CRDT mode is unavailable. The
 `cuttle:crdt:host` and `cuttle:crdt:client` npm scripts were removed, and
 direct execution of `crdt-client.ts` fails closed before Engine, relay, or E2E
-setup. The local CLI, authoritative server/client, and browser modes above are
-unaffected. The retained CRDT implementation is non-operational source history
-only and offers no compatibility behavior.
+setup. The retired [design notes](CRDT_SYNC_SCOPE.md) describe the
+historical protocol. Only tests use the snapshot actions.
 
-## What You'll Learn
+## Run a recorded match
 
-- **Space zones:** Cards placed in point area, permanent area, scrap pile
-- **Token attachments:** Jacks attach to point cards
-- **Game phases:** Main phase, counter phase, resolution
-- **AI opponents:** Random strategy (great for RL training baseline)
+From a module next to `CuttleGame.ts`:
 
-## Files
+```ts
+import { simulateMatch } from "hypertoken-monorepo";
+import { cuttle } from "./CuttleGame.js";
+import { cuttleBot } from "./CuttleMenu.js";
 
-```
-cuttle/
-├── cli.js           # Terminal interface
-├── CuttleGame.js    # Core game logic
-├── game-actions.js  # Action definitions
-├── server.js        # Multiplayer server CLI
-├── CuttleRoomServer.js # Connection-bound rooms and recipient-specific state
-├── network-client.js # Multiplayer client
-└── web/
-    ├── index.html   # Web UI
-    ├── cuttle-web.js # Web game logic
-    └── styles.css   # Styling
+const match = await cuttle.create({ variant: "classic" }, { seed: 42, record: true });
+try {
+  const result = await simulateMatch(match, {
+    agents: { player_0: cuttleBot, player_1: cuttleBot },
+    agentSeed: 89, maxDecisions: 300,
+  });
+  const verified = await cuttle.replay(match.exportRecord());
+  try { console.info(result.status, verified.status()); }
+  finally { await verified.close(); }
+} finally { await match.close(); }
 ```
 
-## Design Note
+## Implementation
 
-Cuttle is intentionally a **standalone environment** that does not use the HyperToken engine internally. The full game logic (Space zones, token attachments, phase management) is self-contained in `CuttleGame.ts` for clarity and portability.
+| Source | Responsibility |
+| --- | --- |
+| `CuttleGame.ts` | Typed moves, deal, card effects, scoring, ordered menus, seat and spectator views |
+| `CuttleMenu.ts`, `cli.js` | Shared text and move labels, random bot and local terminal host |
+| `CuttleTable.ts`, `CuttleRoomServer.ts` | Server shuffle, connection-bound seats, public log, checked commands, rematches and teardown |
+| `server.js`, `network-client.js` | Multiplayer terminal entry points |
+| `web/cuttle-entry.js`, `web/cuttle-bot.js`, `web/cuttle-web.js` | Local host, heuristic policy and shared local/online renderer |
+| `CuttleAEC.ts` | Classic `SessionAEC` policy with 380 features and 500 action slots |
+| [`cuttle-mcp.ts`](../../mcp/games/cuttle-mcp.ts) | Classic MCP tools for one human seat against a random bot |
 
-`CuttleAEC` implements the same `AECEnvironment` interface as engine-backed games. The `server.js` multiplayer server demonstrates how to build real-time networked play on top of the game layer directly. The former CRDT-backed state replication prototype is disabled and is not an available integration mode.
-
-## Key Patterns
-
-```javascript
-import { CuttleGame } from './CuttleGame.js';
-
-// Create game with variant
-const game = new CuttleGame({ variant: 'classic' });
-
-// Get valid actions for player
-const actions = game.getValidActions(0);
-
-// Execute action
-const result = game.action(0, 'point:5');
-
-// Get observation (what player can see)
-const obs = game.getObservation(0);
-```
+Run `node test/run-all.js --only cuttle` for historical comparisons,
+replay, multiplayer and the retained snapshot and encryption tests.

@@ -34,12 +34,12 @@ action instead.
 
 ```js
 await engine.dispatch("game:setState", {
-  key: "cuttle",
+  key: "scoreboard",
   value: { phase: "recruit", score: { red: 0, blue: 0 } },
 });
 
 await engine.dispatch("game:setState", {
-  key: "cuttle",
+  key: "scoreboard",
   patches: [{ path: ["score", "red"], value: 1 }],
 });
 ```

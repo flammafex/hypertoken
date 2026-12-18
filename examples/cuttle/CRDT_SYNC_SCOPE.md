@@ -4,12 +4,13 @@
 > is not a supported or runnable multiplayer mode. The former `cuttle:crdt:host`
 > and `cuttle:crdt:client` npm entry points have been removed, and direct
 > execution of `crdt-client.ts` fails closed before Engine, relay, or E2E setup.
-> The implementation and this document are retained as non-operational source
-> and threat-model history; they do not provide compatibility behavior.
+> This document records the former design. `test/fixtures/cuttleSnapshots.js`
+> exercises retained sync and encryption helpers with test-local handlers.
+> The active game and server use the [canonical match](README.md#implementation).
 
 Supported Cuttle modes are unaffected: `npm run cuttle` is the local mode,
 `cuttle:server`/`cuttle:client` use the authoritative room server, and the
-browser UI uses the authoritative browser/server path.
+browser UI supports local games and authoritative rooms.
 
 ## Historical goal
 

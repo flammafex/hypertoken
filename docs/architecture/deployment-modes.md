@@ -24,4 +24,9 @@ Run `docker compose up blackjack-server` first, then
 `docker compose run blackjack-alice` and `docker compose run blackjack-bob`
 in separate shells.
 
+For [Cuttle rooms](../examples/cuttle.md#run-it), start `npm run cuttle:server`
+on port 8080. Terminal clients connect directly. The browser uses `/ws`
+on the origin serving the game. The room server keeps the full match and
+projects a separate view for each player or spectator.
+
 Authentication, TLS termination, persistence policy, resource limits, and monitoring must be supplied by the deployment environment.

@@ -20,6 +20,8 @@ identifies the first mismatched checkpoint or rule trace.
 
 Define `observations` to enable `match.status()`, `match.observe(player)`,
 `match.forPlayer(player)`, and simulation. Give adapters a player session.
+When eligibility is secret, [filter the turn list](game-api.md#players-and-adapters)
+with `observations.privateTurns`.
 Keep the match, `match.engine`, the synchronous `install(engine)` hook,
 and all recordings on the host.
 

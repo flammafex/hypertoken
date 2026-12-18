@@ -11,6 +11,13 @@ available via `git log`.
 ## [Unreleased]
 
 ### Added
+- `observations.privateTurns` limits each player's turn list to their own
+  eligibility, including when building legal moves. The host retains the
+  full schedule. `GameSetupContext.seed` lets setup reproduce an existing
+  seed-to-deal mapping without consuming a managed draw.
+- `RoomAuthoritativeServer` accepts asynchronous Engine factories. Subclasses
+  can queue membership changes with decisions, dispatch through a player
+  adapter and bind a replacement Engine for a rematch.
 - `SessionGym` in `hypertoken-monorepo/rl` hosts one policy for an entire
   episode. `resetResult()` returns setup rewards, terminal flags and info
   even when no move is possible. `reset()` returns the observation alone.
@@ -44,7 +51,7 @@ available via `git log`.
   results and win counts, and can retain replay records for unfinished cases.
 - `simulateMatch()` runs one match through checked moves with a decision
   budget, private seat observations, and independent agent randomness.
-  `match.status()` reads public turn or outcome information without a seat.
+  `match.status()` reads the full host schedule or outcome without a seat.
 - Recorded matches keep their decision prefix across forks, snapshots, saves,
   and compaction. Replay checks setup and every accepted decision for
   divergence in the position, random cursor, observations, or rule outcome.
@@ -54,7 +61,7 @@ available via `git log`.
 - Defined games can use a match-owned random stream in setup, moves, and
   rules. An explicit seed reproduces draws, and forks and saves preserve the
   current cursor. Rejected moves don't consume randomness.
-- Games can define player observations with a private view per seat, public
+- Games can define player observations with a private view per seat,
   turn or result information, and a finite legal move list. `match.observe(player)`
   reads one committed position. Play rechecks the list before validation.
 - `match.forPlayer(player)` binds a session to one seat. Its `observe()` and
@@ -81,6 +88,11 @@ available via `git log`.
 - Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.
 
 ### Changed
+- All four Cuttle variants use `await cuttle.create({ variant }, { seed })`
+  and typed moves in place of the mutable `CuttleGame` class. The terminal,
+  browser, authoritative rooms, classic MCP and AEC, simulation and replay
+  share the same definition. `cuttle_pick_action` requires both `menuId`
+  and `index`. Room commands require the connection's current `menuId`.
 - Blackjack now uses one `blackjack` definition for the terminal, browser,
   bots, MCP, simulation and both training hosts. Replace the separate
   game classes with `await blackjack.create(options, { seed })` for one
@@ -150,6 +162,10 @@ available via `git log`.
   handlers without returning a value.
 
 ### Fixed
+- Removing a second Jack in multiplayer Cuttle can no longer assign a
+  point card to a negative seat. A private Seven stays out of public logs
+  and training infos. Rematches invalidate previous menus, even on an
+  identical deal.
 - `SessionAEC` reports terminal rewards and infos even if setup ends a
   game. A private move that leaves a waiting seat's frame unchanged no
   longer pays the same reward twice. Each seat's `info` transition is
@@ -175,6 +191,8 @@ available via `git log`.
   and uses cryptographic randomness for shuffling.
 
 ### Removed
+- Removed Cuttle's global action registrations. Retired CRDT snapshot
+  tests use local handlers on their own Engines.
 - Retired the Watershed example.
 
 ## [0.4.0] - 2026-08-05

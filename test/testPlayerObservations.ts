@@ -71,6 +71,38 @@ await test("private hands, deck order and sealed decisions do not affect the oth
     "status or move metadata crossed the projection boundary");
 });
 
+await test("private turns keep the schedule on the host, including during menu construction and replay", async () => {
+  const game = defineGame({
+    ...definition,
+    observations: {
+      ...observations,
+      privateTurns: true,
+      legalMoves(context) {
+        const { status, player } = context;
+        assert(status.phase === "playing" && status.activePlayers.join() === player, "menu saw another actor");
+        return observations.legalMoves(context);
+      },
+    },
+  });
+  const match = await game.create({ opponent: 1 }, { seed: 42, record: true });
+  try {
+    const status = match.status();
+    assert(status.phase === "playing" && status.activePlayers.join() === "Alice,Bob", "host lost a turn");
+    const alice = match.forPlayer("Alice");
+    const before = JSON.stringify(alice.observe());
+    await match.play("Bob", match.observe("Bob").legalMoves[0]);
+    assert(JSON.stringify(alice.observe()) === before, "a private bid disclosed a change of eligibility");
+    const waiting = match.observe("Bob").status;
+    assert(waiting.phase === "playing" && waiting.activePlayers.length === 0, "waiting player saw actor");
+    await alice.play(alice.observe().legalMoves[0]);
+    const replay = await game.replay(match.exportRecord());
+    try {
+      assert(replay.status().phase === "finished", "private schedule did not replay");
+      assert(JSON.stringify(replay.observe("Alice").status) === JSON.stringify(replay.status()), "hidden result");
+    } finally { await replay.close(); }
+  } finally { await match.close(); }
+});
+
 await test("observations are frozen reads and never invoke validation, moves or rules", async () => {
   let validations = 0;
   const match = await defineGame({

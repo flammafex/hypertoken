@@ -26,7 +26,12 @@ Ask the model, “Use the HyperToken tools to play a hand of Blackjack,” or, �
 | Game | Tools and play |
 | --- | --- |
 | [Blackjack](../examples/blackjack.md) | `blackjack_new_game` deals a fresh round with a bet of 10. Read `blackjack_state`, then call `blackjack_play` with a displayed `action`: `hit`, `stand`, `double`, `split`, `surrender`, `insurance` or `decline`. `blackjack_hit` and `blackjack_stand` are shortcuts. |
-| [Cuttle](../examples/cuttle.md) | `cuttle_new_game` starts classic two-player Cuttle against a bot that picks random legal actions. Call `cuttle_list_actions`, then pass an integer `index` from the current zero-based menu to `cuttle_pick_action`. Use `cuttle_state` for the current player view. |
+| [Cuttle](../examples/cuttle.md) | `cuttle_new_game` starts classic two-player Cuttle against a random bot. `cuttle_state` shows your seat. Call `cuttle_list_actions`, then send its `menuId` and a zero-based `index` to `cuttle_pick_action`. |
+
+For example, the first choice under `Menu 3` is `{"menuId":3,"index":0}`.
+Wait for the reply before choosing again. A counter or discard may require
+another choice in the same turn. If the tool reports a stale menu, call
+`cuttle_list_actions` again.
 
 `list_games` lists the two adapters. Clients that support MCP resources can read the active game's text state at `hypertoken://game/state` or its tool-move notes at `hypertoken://game/history`. That history is not a saved action log. Games are kept in process and are not shared with terminal or web clients. Start a new game if you switch examples, restart the server, or leave it idle long enough for the session to expire.
 
@@ -56,7 +61,7 @@ await server.connect(new StdioServerTransport());
 The host has already played Ada's and Cy's bids. The client controls Bo
 through two tools:
 
-1. `game_observe` takes no arguments. It returns Bo's view, public status,
+1. `game_observe` takes no arguments. It returns Bo's view, seat status,
    and numbered choices. An empty menu means wait or check for `finished`.
 2. `game_play` takes exactly `menuId` and `index` from that result. For
    example, `{"menuId":1,"index":0}` chooses the first command on menu 1.

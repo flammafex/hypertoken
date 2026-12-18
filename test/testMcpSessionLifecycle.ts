@@ -16,6 +16,7 @@
 
 import { getOrCreateSession, MCP_SESSION_CONFIG, __mcpSessionTestHooks } from '../cli/commands/mcp.js';
 import { BlackjackMCPGame } from '../mcp/games/blackjack-mcp.js';
+import { CuttleMCPGame } from '../mcp/games/cuttle-mcp.js';
 
 let passed = 0;
 let failed = 0;
@@ -73,6 +74,24 @@ async function runTests(): Promise<void> {
     } finally {
       await game.dispose();
     }
+  });
+
+  await runTest('Cuttle only exposes the human menu and rejects concurrent and previous-match choices', async () => {
+    const game = new CuttleMCPGame();
+    try {
+      const { text: first } = await game.newGame('classic', 42);
+      assert(first.includes('Player 0 (you)') && /Player 1:.*\n  Hand: \d+ cards/.test(first), 'private hand exposed');
+      assert(game.listActions().startsWith('Menu 1\n0.'), 'expected an indexed decision');
+      assert((await game.pickAction(999, 1)).isError, 'out-of-bounds choice accepted');
+      assert(game.describe() === first, 'invalid index changed the game');
+      const [result, duplicate] = await Promise.all([game.pickAction(0, 1), game.pickAction(0, 1)]);
+      assert(!result.isError && result.text.includes('Menu 2') && duplicate.isError, 'two decisions were accepted');
+      const { text: replacement } = await game.newGame('classic', 42);
+      assert((await game.pickAction(0, 1)).isError && game.describe() === replacement, 'old menu was reused');
+    } finally {
+      await game.dispose();
+    }
+    assert(game.describe().includes('No game in progress'), 'seat retained after disposal');
   });
 
   await runTest('idle eviction disposes the actual Blackjack match and clears the session map', async () => {

@@ -10,6 +10,8 @@ The position returned by the game is still complete: an omitted field is removed
 
 `engine/PlayerObservation.ts` compiles the optional [observation callbacks](../examples/custom-game.md#player-observations). `match.observe(player)` reads a frozen copy of the committed position without dispatching an action. Status checks, observations and the next move's validation share that copy until the document changes. The same projection runs inside `game:play` to check seat membership, turn eligibility and the submitted command before the move's own validation.
 
+The host schedule determines eligibility before projection. `observations.privateTurns` filters that schedule for the observation and its `legalMoves` callback. [Cuttle](../examples/cuttle.md#authoritative-rooms) uses this to keep a response window from identifying the players who hold Nines.
+
 `match.forPlayer(player)` binds a [player session](../examples/custom-game.md#player-sessions) to that match's observation and checked play functions. The session captures the seat ID, reads current observations on demand, and returns only the move status and a limited set of rejection codes. The Engine and full move results stay with the host.
 
 The [player adapters](../examples/custom-game.md#player-adapters) keep the latest projected observation and its index-to-command mapping. They compare the current projection before submitting a selection through the session. The menu ID is local to the adapter, so it reveals no document version or history length. Only `mcp/PlayerServer.ts` needs the MCP SDK to serve these tools.

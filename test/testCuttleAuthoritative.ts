@@ -1,144 +1,112 @@
 /*
- * test/testCuttleAuthoritative.ts
+ * Copyright 2026 The Carpocratian Church of Commonality and Equality, Inc.
  *
- * Direct lifecycle and rollback coverage for the authoritative Cuttle action
- * registry. This file intentionally imports game-actions.js rather than the
- * CRDT snapshot bridge.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
-import { Engine } from "../engine/Engine.js";
-import { getGameInstance } from "../examples/cuttle/game-actions.js";
 
-let passed = 0;
-let failed = 0;
+import { deepStrictEqual, ok, rejects, strictEqual } from "node:assert/strict";
+import { cuttle } from "../examples/cuttle/CuttleGame.js";
+import { CuttleRoomServer } from "../examples/cuttle/CuttleRoomServer.js";
+import { CuttleTable, openCuttleMatch } from "../examples/cuttle/CuttleTable.js";
+import { finish, test } from "./referenceGame.js";
 
-function assert(condition: any, message: string): void {
-  if (!condition) throw new Error(message);
+async function createTable() {
+  const table = new CuttleTable("classic", await openCuttleMatch("classic", 4242));
+  table.join("alice");
+  table.join("bob");
+  return table;
 }
 
-function clone<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
-}
-
-function historyTypes(engine: Engine): string[] {
-  return engine.history.map((action) => action.type);
-}
-
-async function runTest(name: string, fn: () => Promise<void>): Promise<void> {
+await test("failed position commit leaves the same board, menu and public and engine histories", async () => {
+  const table = await createTable();
+  const { engine } = table.match;
+  const before = table.snapshot("bob"), position = table.match.state, history = engine.history.slice();
+  const change = engine.session.change;
   try {
-    await fn();
-    passed++;
-    console.log(`  ✓ ${name}`);
-  } catch (err) {
-    failed++;
-    console.error(`  ✗ ${name}`);
-    console.error(`    ${err instanceof Error ? err.message : String(err)}`);
+    engine.session.change = () => { throw new Error("forced commit failure"); };
+    await rejects(table.play("bob", "draw"));
+    deepStrictEqual(table.snapshot("bob"), before);
+    deepStrictEqual(table.match.state, position);
+    deepStrictEqual(engine.history, history);
+    engine.session.change = change;
+    await table.play("bob", "draw");
+    strictEqual(engine.history.at(-1)?.type, "game:play");
+    strictEqual(table.snapshot("alice")._gameState.history.length, 1);
+  } finally {
+    engine.session.change = change;
+    await table.match.close();
   }
-}
+});
 
-async function createGame(): Promise<Engine> {
-  const engine = new Engine();
-  await engine.dispatch("cuttle:init", { seed: 4242, variant: "classic" });
-  await engine.dispatch("cuttle:register", { clientId: "alice" });
-  await engine.dispatch("cuttle:register", { clientId: "bob" });
+await test("a failed deal leaves ready votes intact; a successful deal invalidates both old menus", async () => {
+  const table = await createTable();
+  const first = table.match;
+  const create = () => openCuttleMatch("classic", 4242);
+  try {
+    const opening = table.snapshot("bob");
+    const position = first.state;
+    await first.engine.dispatch("game:setPosition", { value: { ...position, winner: 0, phase: "complete" } });
+    await table.readyUp("alice", create);
+    const before = table.snapshot("bob");
+    ok(table.accepts("bob", "cuttle:ready", { menuId: before.menuId }));
+    await rejects(table.readyUp("bob", async () => { throw new Error("deal failed"); }));
+    deepStrictEqual(table.snapshot("bob"), before);
+    strictEqual(table.match, first);
+    strictEqual(await table.readyUp("bob", create), first);
+    deepStrictEqual(table.match.state, position);
+    deepStrictEqual(table.snapshot("alice")._gameState.readyForNextGame, {});
+    ok(!table.accepts("bob", "cuttle:action", { menuId: opening.menuId, action: "draw" }));
+    ok(!table.accepts("bob", "cuttle:ready", { menuId: before.menuId }));
+  } finally { await first.close(); await table.match.close(); }
+});
 
-  const room = (engine.session.state as any).gameState;
-  assert(room.gameStarted === true, "two registered players should start the game");
-  return engine;
-}
-
-async function runWithForcedCommitFailure(
-  engine: Engine,
-  dispatch: () => Promise<unknown>,
-): Promise<Error | null> {
-  const session: any = engine.session;
-  const originalChange = session.change;
-  session.change = function (message: string, callback: Function, source?: string): void {
-    if (message === "game:setState") {
-      throw new Error("forced authoritative game:setState failure");
+await test("host permutations are validated, replayable and absent from every seat", async () => {
+  const deckOrder = Array.from({ length: 54 }, (_, i) => i);
+  await rejects(cuttle.create({ variant: "team", deckOrder: deckOrder.map(() => 1) }));
+  const game = await cuttle.create({ variant: "team", deckOrder }, { seed: 1, record: true });
+  const secure = await openCuttleMatch("team");
+  try {
+    strictEqual(game.state.players[0].hand[0].id, 53);
+    const replay = await cuttle.replay(game.exportRecord());
+    try { deepStrictEqual(replay.state, game.state); } finally { await replay.close(); }
+    for (const match of [game, secure]) {
+      const state = match.state;
+      const ids = [...state.deck, ...state.players.flatMap(p => p.hand)].map(c => c.id);
+      deepStrictEqual(ids.sort((a, b) => a - b), deckOrder);
+      for (let seat = 0; seat < 4; seat++) {
+        const view = match.observe(`player_${seat}`).view;
+        ok(!("seed" in view) && !("deckOrder" in view) && !("deck" in view));
+      }
     }
-    return originalChange.call(this, message, callback, source);
-  };
+  } finally { await game.close(); await secure.close(); }
+});
 
+await test("failed creation frees the room reservation; teardown releases the match engine", async () => {
+  const server = new CuttleRoomServer({ seed: 12, maxRooms: 1 });
+  const open = server.openMatch;
   try {
-    await dispatch();
-    return null;
-  } catch (err) {
-    return err as Error;
-  } finally {
-    session.change = originalChange;
-  }
-}
-
-console.log("⚔️  Direct authoritative Cuttle lifecycle tests\n");
-
-await runTest("authoritative action rollback preserves local game and history", async () => {
-  const engine = await createGame();
-  const game = getGameInstance(engine)!;
-  const gameBefore = game.getState();
-  const roomBefore = clone((engine.session.state as any).gameState);
-  const historyBefore = historyTypes(engine);
-
-  const error = await runWithForcedCommitFailure(engine, () => engine.dispatch("cuttle:action", {
-    action: "draw",
-    clientId: "bob",
-  }));
-
-  assert(error !== null, "authoritative action commit failure should reject");
-  assert(JSON.stringify(game.getState()) === JSON.stringify(gameBefore), "failed action must restore local game");
-  assert(JSON.stringify((engine.session.state as any).gameState) === JSON.stringify(roomBefore), "failed action must preserve room state");
-  assert(JSON.stringify(historyTypes(engine)) === JSON.stringify(historyBefore), "failed action must preserve outer history");
+    server.openMatch = async () => { throw new Error("deal failed"); };
+    await rejects(server.createRoom("alice"));
+    strictEqual(server.listRooms().length, 0);
+    server.openMatch = open;
+    const starting = server.createRoom("alice");
+    strictEqual(server.listRooms().length, 0, "An unfinished table was publicly listed");
+    const { roomCode } = await starting;
+    const room = server.getRoom(roomCode!)!;
+    await server.stop();
+    strictEqual(server.tables.size, 0);
+    ok(room.engine.isClosed);
+  } finally { await server.stop(); }
 });
 
-await runTest("authoritative reset rollback preserves local game and history", async () => {
-  const engine = await createGame();
-  const game = getGameInstance(engine)!;
-  const gameBefore = game.getState();
-  const roomBefore = clone((engine.session.state as any).gameState);
-  const historyBefore = historyTypes(engine);
-
-  const error = await runWithForcedCommitFailure(engine, () => engine.dispatch("cuttle:reset", { seed: 9898 }));
-
-  assert(error !== null, "authoritative reset commit failure should reject");
-  assert(JSON.stringify(game.getState()) === JSON.stringify(gameBefore), "failed reset must restore local game");
-  assert(JSON.stringify((engine.session.state as any).gameState) === JSON.stringify(roomBefore), "failed reset must preserve room state");
-  assert(JSON.stringify(historyTypes(engine)) === JSON.stringify(historyBefore), "failed reset must preserve outer history");
-});
-
-await runTest("final ready transition commits one batch and one outer action", async () => {
-  const engine = await createGame();
-
-  await engine.dispatch("cuttle:ready", { clientId: "alice" });
-  const beforeFinalReadyHistory = historyTypes(engine);
-  const waitingRoom = (engine.session.state as any).gameState;
-  assert(waitingRoom.readyForNextGame[0] === true, "first ready player should be recorded");
-
-  const messages: string[] = [];
-  const session: any = engine.session;
-  const originalChange = session.change;
-  session.change = function (message: string, callback: Function, source?: string): void {
-    messages.push(message);
-    return originalChange.call(this, message, callback, source);
-  };
-
-  try {
-    await engine.dispatch("cuttle:ready", { clientId: "bob" });
-  } finally {
-    session.change = originalChange;
-  }
-
-  assert(
-    messages.filter((message) => message === "game:setState").length === 1,
-    `final ready should commit one game:setState batch, got ${JSON.stringify(messages)}`,
-  );
-  assert(engine.history.length === beforeFinalReadyHistory.length + 1, "final ready should add one outer history entry");
-  assert(engine.history[engine.history.length - 1].type === "cuttle:ready", "final history entry should be cuttle:ready");
-
-  const room = (engine.session.state as any).gameState;
-  assert(JSON.stringify(room.readyForNextGame) === "{}", "final ready should clear ready markers");
-  assert(room.gameStarted === true, "final ready should restart the room");
-  assert(room.history.length === 0, "final ready should clear game action history");
-  assert(getGameInstance(engine)!.getState().turnNumber === 0, "final ready should reset the Cuttle game");
-});
-
-console.log(`\n${passed} passed, ${failed} failed\n`);
-if (failed > 0) process.exit(1);
+finish();

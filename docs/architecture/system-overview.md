@@ -4,7 +4,8 @@ Each Engine has one game document. Containers and game-specific state share that
 
 ```mermaid
 flowchart TB
-  Examples[examples / CLI / MCP / RL adapters] --> Engine[engine/Engine.ts]
+  Examples[examples / CLI / MCP / RL adapters] --> Match[defineGame match and player sessions]
+  Match --> Engine[engine/Engine.ts]
   Engine --> Actions[engine/actions.ts\nTypeScript ActionRegistry]
   Actions --> Chronicle[core/Chronicle.ts\nAutomerge document]
   Chronicle --> Containers[Token / Stack / Space / Source]
@@ -15,4 +16,7 @@ flowchart TB
   Browser[core/browser] --> Examples
 ```
 
-For Engine-managed state, application code calls `engine.dispatch()`, TypeScript registry handlers update the game document, and events notify observers. Some examples, such as Cuttle, also use standalone rules behind their adapters.
+All seven reference games use `defineGame()`. A player session submits a
+decision through the match's `game:play` dispatch. The Engine commits the
+result to the game document. In [authoritative rooms](../networking/authoritative-server.md#host-a-defined-game)
+the server owns that document and sends each connection its own projection.

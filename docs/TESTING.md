@@ -54,6 +54,8 @@ npm run test:liars-dice                   # Reveal and privacy stress checks, 42
 npm run test:coup                         # Challenge and block regressions, 200 seeded bot games
 npm run test:poker                        # Betting, privacy and 960 recorded bot hands
 npm run test:pd                           # Sealed choices, 64 parallel episodes and 91 tournament matches
+node test/run-all.js --only cuttle         # Four variants, AEC, rooms and retained sync helpers
+npm run test:cuttle:privacy                # Real WebSocket connections, stale menus and rematches
 npm run release:check                      # Strict types, full suite and isolated package consumer
 ```
 
@@ -85,8 +87,8 @@ window and the recovered game across runtimes.
 #### Reference games
 
 `test/testLiarsDice.ts`, `test/testCoup.ts`, `test/testHanabi.ts`,
-`test/testPoker.ts`, `test/testPokerBot.ts`, `test/testPrisonersDilemma.ts`
-and `test/testBlackjackIntegration.ts` run in the default suite
+`test/testPoker.ts`, `test/testPokerBot.ts`, `test/testPrisonersDilemma.ts`,
+`test/testBlackjackIntegration.ts` and `test/testCuttle.ts` run in the default suite
 and again against an isolated package installation. Compare mismatches
 to the historical revision `f539ba7` rather than regenerating fixtures
 with the new rules.
@@ -135,10 +137,32 @@ rewards, infos and terminations, before each move and at game end.
   rewards and terminations each step, then both terminal `last()` frames.
   Forced shoes separately check natural timing, split-ace limits, side
   payouts, exhausted shoes and the privacy of the hole card and wallets.
+- `test/fixtures/cuttle09.ts` covers seeds 0–15 in each of four variants.
+  Copy each position and each seat's visible cards, scores, goals and
+  ordered commands immediately, before any hand changes. Keep the first
+  occurrence of repeated Jack transfers, as the original AEC did. Select
+  the first seat with a non-peek move and sample its entire menu with
+  `mulberry32(seed + 100)`. The 64 games cover 627 classic, 690 standard,
+  472 cutthroat and 1,169 team decisions. In team seed 2, frames 7 and 8,
+  the test checks that seat 1 controls nine points after a second Jack
+  leaves. Only then does it substitute the archived controller `-1` and
+  score for the hash comparison. The archive is unchanged.
+  Sixteen classic AEC episodes cover 736 decisions. Sample ascending legal
+  slots with the same seed offset. Compare the actor, both feature vectors,
+  masks, action, rewards, terminations and infos, then final observations.
+  Check public `lastAction` for private Seven cards separately.
 
 `node test/run-all.js --filter blackjack` also exercises chip commands and
 the two-terminal WebSocket host. The server test selects distinct chairs,
 submits stale choices and verifies each wallet after the first settlement.
+
+`test/testCuttleAuthoritative.ts` forces failed commits and deals, checks
+host-only deck permutations and verifies room cleanup. `test/testCuttlePrivacy.ts`
+exercises real connections: inspect broadcasts, direct replies and history
+for hidden hands, Sevens and Royal responders. Also check two discards in
+one turn, a disconnect during room creation, duplicate decisions, replacement
+seats and simultaneous rematch votes. Retired snapshot tests use
+`test/fixtures/cuttleSnapshots.js` only on test-local Engines.
 
 The suites compare the same challenge, private exchange, hint, bet or sealed choice after a
 fork, snapshot restore, storage resume and verified replay. `npm run test:rl`
@@ -188,11 +212,12 @@ and exchanges a replay and save with the Node.js entry point.
 `test/packageGuides.js` extracts the JavaScript and TypeScript blocks from
 the README, [quick start](quick-start.md), [TypeScript tutorial](examples/custom-game.md),
 [Liar’s Dice](examples/liars-dice.md), [Coup](examples/coup.md), [Hanabi](examples/hanabi.md), [Poker](examples/poker.md),
-[Prisoner’s Dilemma](examples/prisoners-dilemma.md), [Blackjack](examples/blackjack.md),
+[Prisoner’s Dilemma](examples/prisoners-dilemma.md), [Blackjack](examples/blackjack.md), [Cuttle](examples/cuttle.md),
 [replay](concepts/deterministic-replay.md), [testing](testing-games.md) and
 [MCP](ai/mcp.md) guides. It compiles the TypeScript in strict NodeNext mode
 and runs the programs against the offline installation. A real stdio client
-observes Bo's hand, submits a bid and checks the winner. All six reference games
+observes Bo's hand, submits a bid and checks the winner. A second client
+plays Cuttle through the installed CLI and retries a stale menu. All seven reference games
 and their conformance tests are copied into the consumer as TypeScript, without
 the checkout's `tsconfig.json` paths, source loader or other examples.
 
@@ -215,8 +240,9 @@ launches headless Chrome with a fresh profile. It checks the [browser quick
 start](browser/index.md#run-the-quick-start-in-a-browser) and the compiled
 [Hanabi](examples/hanabi.md#follow-a-hint-through-a-draw),
 [Poker](examples/poker.md#follow-a-short-all-in-call),
-[Prisoner’s Dilemma](examples/prisoners-dilemma.md#follow-a-sealed-choice) and
-[Blackjack](examples/blackjack.md#carry-a-bankroll-across-rounds) guides against Node's
+[Prisoner’s Dilemma](examples/prisoners-dilemma.md#follow-a-sealed-choice),
+[Blackjack](examples/blackjack.md#carry-a-bankroll-across-rounds) and
+[Cuttle](examples/cuttle.md#follow-a-private-seven) guides against Node's
 results and runs conformance with IndexedDB. An invalid executable, early exit,
 timeout or mismatch fails the check.
 
@@ -430,6 +456,20 @@ For each run call `reset(seed)` for seeds 0–39. At each reset start
 including reset and mask reads. Each timed run made 45 decisions and paid
 −135. These are local comparisons; the fixture checks use decisions and
 rewards rather than a timing threshold.
+
+### Cuttle AEC training comparison
+
+On macOS with Node.js 26.14.0 the classic AEC at `f539ba7` took **3.71 ms
+per game** and `SessionAEC` took **18.58 ms**. Each run made 736 decisions
+and earned a total of +1.87681 for `player_0` and −1.87681 for `player_1`.
+
+Warm each implementation with eight episodes. In one process alternate
+the old and new implementations for three runs each. Take the median of
+the per-game times. Each run uses one environment with recording off,
+resets for seeds 0–15 and closes at the end. Read the actor's observation
+and mask, sample the ascending legal slots with `mulberry32(seed + 100)`
+initialized once per game, then step and sum both seats' rewards. The
+timings cover the entire episode loop, including resets and cleanup.
 
 ## Test File Locations
 

@@ -22,7 +22,7 @@ Give the definition a stable `id` and a positive integer `version` (default
 
 | Callback | Return value and timing |
 | --- | --- |
-| `setup(options, { random })` | Initial position. Synchronous. Runs on creation and replay. |
+| `setup(options, { random, seed })` | Initial position. Synchronous. Runs on creation and replay with the host's uint32 seed. |
 | `moves[name].validate({ state, player, reject }, payload)` | Optional boolean check. May be async. |
 | `moves[name].apply({ state, player, random, reject }, payload)` | Complete next position. May be async. |
 | `rules[i].resolve({ state, player, move, random, reject })` | Complete next position or `undefined` to skip. May be async. Each rule needs a unique `name`. |
@@ -33,7 +33,9 @@ Moves and rules receive frozen values. `reject(message)` refuses the entire
 move. A rule that fires restarts evaluation from the first rule; the limit
 is 64 firings per move. The settled position and random cursor commit together.
 Use [`random.next()`, `random.int(bound)` and `random.shuffle(items)`](../examples/custom-game.md#managed-randomness)
-only during their callback.
+only during their callback. Reading `GameSetupContext.seed` does not consume a
+draw. Use it to reproduce an existing seed-to-layout mapping, as in
+[Cuttle](../examples/cuttle.md#follow-a-private-seven).
 
 ## Start or reconstruct a match
 
@@ -59,7 +61,7 @@ diagnostics, seeds, saves and records on the host.
 | `state`, `seed` | A detached, mutable copy of the current position and the original seed. Editing the copy does not play a move. |
 | `await play(player, move)` | Resolves with `void` on success; throws on rejection or failure. |
 | `await playChecked(player, move)` | Returns a [move outcome](../examples/custom-game.md#handle-the-result): `accepted`, `rejected` or `failed`. |
-| `status()`, `observe(player)`, `forPlayer(player)` | Public status, frozen seat observation, or bound player session. Require `observations`. |
+| `status()`, `observe(player)`, `forPlayer(player)` | Full host schedule or outcome, frozen seat observation, or bound player session. Require `observations`. |
 | `recording`, `exportRecord()` | Enable recording at creation. Check `match.recording` on dynamic, restored or resumed matches. Export returns a detached, frozen `GameRecord` and requires a valid journal. |
 | `await whenIdle()` | Wait for current dispatches and attached post-commit rules. Required game rules already settle inside play. |
 | `fork()` | Independent playable continuation with a new local action log. |
@@ -78,6 +80,13 @@ current position, random cursor and recorded prefix.
 is fixed. `observe()` returns `{ player, view, status, legalMoves }`.
 `await session.play(move)` returns a [player outcome](../examples/custom-game.md#player-sessions)
 without private rule traces or diagnostics.
+
+By default every seat sees the full `status`. With
+`observations.privateTurns: true`, a playing seat's `status.activePlayers`
+is `[player]` if eligible and `[]` otherwise. `legalMoves` gets the same
+filtered status. `match.status()` still lists all eligible seats in order,
+and everyone sees the final `winners`. Choose the fields in `view` separately:
+the option only filters `status`.
 
 | Root function | Interaction |
 | --- | --- |

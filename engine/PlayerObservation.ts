@@ -17,7 +17,7 @@
 import type { GameMove } from "./GameDefinition.js";
 import { dataProperty, isPlainObject, snapshot, synchronous, type DeepReadonly, type Synchronous } from "./gameData.js";
 
-/** Public turn or result information. Multiple players can act or win; no winners means a draw. */
+/** Turn or result information. Multiple players can act or win; no winners means a draw. */
 export type GameStatus =
   | { readonly phase: "playing"; readonly activePlayers: readonly string[] }
   | { readonly phase: "finished"; readonly winners: readonly string[] };
@@ -33,6 +33,8 @@ export interface ObservationDefinition<State, Moves, View extends object> {
   /** All seats allowed to observe this position, including players waiting to act. */
   readonly players: (state: DeepReadonly<State>) => readonly string[];
   readonly status: (state: DeepReadonly<State>) => GameStatus;
+  /** Hide other eligible seats when eligibility itself gives away private information. */
+  readonly privateTurns?: boolean;
   /** Explicitly select the JSON fields this player may see. */
   readonly view: (context: { readonly state: DeepReadonly<State>; readonly player: string }) =>
     Synchronous<View> | DeepReadonly<Synchronous<View>>;
@@ -74,7 +76,8 @@ export function compileObservations<State, Moves, View extends object>(
   definition: ObservationDefinition<State, Moves, View>,
   hasMove: (type: string) => boolean,
 ) {
-  const { players, status, view, legalMoves } = definition;
+  const { players, status, view, legalMoves, privateTurns = false } = definition;
+  if (typeof privateTurns !== "boolean") throw new TypeError("Expected a boolean privateTurns option.");
   if (![players, status, view, legalMoves].every(fn => typeof fn === "function")) {
     throw new TypeError("Game observations require players, status, view and legalMoves functions.");
   }
@@ -88,8 +91,12 @@ export function compileObservations<State, Moves, View extends object>(
     if (!isPlainObject(visible)) {
       throw new TypeError("Player view must be a plain JSON object.");
     }
-    const context = Object.freeze({ player, status: current, view: snapshot<View>(visible) });
-    if (current.phase === "finished" || !current.activePlayers.includes(player)) {
+    const active = current.phase === "playing" && current.activePlayers.includes(player);
+    const disclosed = privateTurns && current.phase === "playing"
+      ? Object.freeze({ phase: "playing" as const, activePlayers: Object.freeze(active ? [player] : []) })
+      : current;
+    const context = Object.freeze({ player, status: disclosed, view: snapshot<View>(visible) });
+    if (!active) {
       return Object.freeze({ ...context, legalMoves: Object.freeze([]) });
     }
 

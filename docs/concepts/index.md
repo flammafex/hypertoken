@@ -7,7 +7,7 @@
 2. **Match.** The host calls `game.create()` and owns the full position,
    [random stream](../examples/custom-game.md#managed-randomness) and optional recording.
 3. **Seat.** A [player session](../examples/custom-game.md#player-sessions)
-   exposes one player's view, public status and legal commands. A human,
+   exposes one player's view, seat-specific status and legal commands. A human,
    model or policy chooses from that menu.
 4. **Move.** The host checks the command again, runs the move and its
    [rules](rules.md), and commits the complete result. An accepted move is

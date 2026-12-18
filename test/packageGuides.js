@@ -43,6 +43,25 @@ async function playMcpSeat(work) {
   }
 }
 
+async function playCuttleMcp(directory) {
+  const client = new Client({ name: "cuttle-test", version: "1.0.0" });
+  try {
+    await client.connect(new StdioClientTransport({
+      command: join(directory, "node_modules", ".bin", "hypertoken"), args: ["mcp"], cwd: directory,
+    }));
+    const start = await client.callTool({ name: "cuttle_new_game", arguments: {} });
+    strictEqual(start.isError, false);
+    const list = await client.callTool({ name: "cuttle_list_actions", arguments: {} });
+    const menu = /^Menu (\d+)\n0\./.exec(list.content[0].text);
+    ok(menu, "Missing numbered Cuttle decision");
+    const choice = { name: "cuttle_pick_action", arguments: { menuId: Number(menu[1]), index: 0 } };
+    strictEqual((await client.callTool(choice)).isError, false);
+    strictEqual((await client.callTool(choice)).isError, true, "Installed MCP accepted a stale decision");
+  } finally {
+    await client.close();
+  }
+}
+
 // Copy the reader's files verbatim. No injected imports, aliases or source loader.
 export async function checkPackageGuides(root, directory, run) {
   const work = join(directory, "guides");
@@ -62,7 +81,7 @@ export async function checkPackageGuides(root, directory, run) {
   for (const page of [
     "README.md", "docs/quick-start.md", "docs/examples/custom-game.md",
     "docs/examples/liars-dice.md", "docs/examples/coup.md", "docs/examples/hanabi.md", "docs/examples/poker.md",
-    "docs/examples/prisoners-dilemma.md", "docs/examples/blackjack.md",
+    "docs/examples/prisoners-dilemma.md", "docs/examples/blackjack.md", "docs/examples/cuttle.md",
     "docs/concepts/deterministic-replay.md", "docs/testing-games.md", "docs/ai/mcp.md",
   ]) {
     const markdown = await readPage(page);
@@ -100,6 +119,9 @@ export async function checkPackageGuides(root, directory, run) {
     "examples/blackjack/BlackjackEnv.ts", "examples/blackjack/BlackjackAEC.ts",
     "examples/blackjack/index.ts", "examples/blackjack/agents/tournament.ts",
     "test/fixtures/blackjack09.ts", "test/testBlackjackIntegration.ts",
+    "examples/cuttle/CuttleGame.ts", "examples/cuttle/CuttleMenu.ts", "examples/cuttle/CuttleAEC.ts",
+    "examples/cuttle/index.ts", "examples/cuttle/CuttleTable.ts", "examples/cuttle/CuttleRoomServer.ts",
+    "test/fixtures/cuttle09.ts", "test/testCuttle.ts", "test/testCuttleAuthoritative.ts", "test/testCuttlePrivacy.ts",
   ];
   await Promise.all(referenceFiles.map(async name => {
     const destination = join(work, name);
@@ -129,6 +151,8 @@ export async function checkPackageGuides(root, directory, run) {
   const blackjack = output("out/play-blackjack.js");
   deepStrictEqual(blackjack, ["hit, stand, double", "Round 1: 1010", "Round 2: 985"]);
   deepStrictEqual(output("out/train-blackjack.js"), ["19 features, 6 slots", "Reward: -10, bankroll: 990"]);
+  const cuttle = output("out/play-cuttle.js");
+  deepStrictEqual(cuttle, ["Player 1: 2S, 3H", "Player 0: hidden", "Verified: 2 points, player_0 to play."]);
   const demo = run(process.execPath, ["out/examples/prisoners-dilemma/pd-cli.js", "--demo"], work);
   ok(demo.includes("Winner: Always Defect"), "Unexpected Prisoner's Dilemma demo winner");
   output("out/test/testLiarsDice.js");
@@ -138,6 +162,9 @@ export async function checkPackageGuides(root, directory, run) {
   output("out/test/testPokerBot.js");
   output("out/test/testPrisonersDilemma.js");
   output("out/test/testBlackjackIntegration.js");
+  output("out/test/testCuttle.js");
+  output("out/test/testCuttleAuthoritative.js");
+  output("out/test/testCuttlePrivacy.js");
   deepStrictEqual(output("out/seats.js"), ["7", "null"]);
   deepStrictEqual(output("out/continue.js"), ["Bo 3", "Bo", "2"]);
   strictEqual(output("out/replay.js").at(-1), "Bo Ada");
@@ -145,19 +172,21 @@ export async function checkPackageGuides(root, directory, run) {
     output(`out/${name}.js`);
   }
   await playMcpSeat(work);
-  console.log(`Package guides passed: ${documented.length} actions, README, quick start, six reference games, MCP stdio, replay, privacy and recovery.`);
+  await playCuttleMcp(directory);
+  console.log(`Package guides passed: ${documented.length} actions, README, quick start, seven reference games, MCP stdio, replay, privacy and recovery.`);
 
   const browser = await readPage("docs/browser/index.md");
   const html = /^```html\n([\s\S]*?)^```$/m.exec(browser)?.[1];
   ok(html, "Missing browser quick start");
   return {
     html, game: files.get("first-game.mjs"), outcome: firstGame.at(-1),
-    hanabi: hanabi.at(-1), poker: poker.at(-1), dilemma: dilemma.at(-1), blackjack: blackjack.at(-1),
+    hanabi: hanabi.at(-1), poker: poker.at(-1), dilemma: dilemma.at(-1), blackjack: blackjack.at(-1), cuttle: cuttle.at(-1),
     modules: await Promise.all([
       "play-hanabi.js", "examples/hanabi/HanabiGame.js",
       "play-poker.js", "examples/poker/PokerGame.js", "examples/poker/HandEvaluator.js",
       "play-dilemma.js", "examples/prisoners-dilemma/PrisonersDilemmaGame.js", "examples/prisoners-dilemma/strategies.js",
       "play-blackjack.js", "examples/blackjack/BlackjackGame.js", "examples/blackjack/BlackjackCards.js",
+      "play-cuttle.js", "examples/cuttle/CuttleGame.js",
     ].map(async name =>
       [`/${name}`, await readFile(join(work, "out", name))])),
   };

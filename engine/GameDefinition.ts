@@ -45,6 +45,8 @@ export interface GameCreateOptions {
 
 export interface GameSetupContext {
   readonly random: GameRandom;
+  /** Host-only input for deterministic initial layouts with an existing seed mapping. */
+  readonly seed: number;
 }
 
 export interface MoveValidationContext<State> {
@@ -135,7 +137,7 @@ export type MoveOutcome =
   | { status: "failed"; message: string; stateMayHaveChanged: boolean };
 
 export interface GameObservations<View, Moves> {
-  /** Public turn or outcome without choosing a seat or projecting a private view. */
+  /** Host schedule or outcome, including actors hidden by privateTurns. */
   status(): GameStatus;
   /** Read one known player's detached observation. */
   observe(player: string): PlayerObservation<View, Moves>;
@@ -655,7 +657,7 @@ export function defineGame<State extends object, Moves extends object, Options =
     const scope = createGameRandom(seed);
     let initial: State;
     try {
-      initial = synchronous(setup(setupOptions, Object.freeze({ random: scope.random })), "Game setup");
+      initial = synchronous(setup(setupOptions, Object.freeze({ random: scope.random, seed })), "Game setup");
     } finally {
       scope.close();
     }

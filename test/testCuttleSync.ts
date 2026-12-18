@@ -9,11 +9,11 @@
  * 3. Player 0 (on A) draws → state syncs to B
  * 4. State converges — both engines see the same game state
  *
- * Uses crdt-actions.js (CRDT-aware action handlers that write snapshots to Chronicle).
+ * Uses fixtures/cuttleSnapshots.js (CRDT-aware action handlers that write snapshots to Chronicle).
  */
 import { Engine } from "../engine/Engine.js";
 import { UniversalRelayServer } from "../network/UniversalRelayServer.js";
-import { getGameInstance, getPlayerObservation, setupCuttleSync } from "../examples/cuttle/crdt-actions.js";
+import { getCuttleSnapshot, snapshotActions, setupCuttleSync } from "./fixtures/cuttleSnapshots.js";
 
 let passed = 0;
 let failed = 0;
@@ -51,8 +51,8 @@ async function runTests(): Promise<void> {
 
   // --- Test 1: Initial state syncs from A to B ---
   await runTest("Initial game state syncs A → B", async () => {
-    const engineA = new Engine();
-    const engineB = new Engine();
+    const engineA = new Engine({ localActions: snapshotActions });
+    const engineB = new Engine({ localActions: snapshotActions });
 
     // Set up sync listeners on BOTH engines (B needs it to receive remote state)
     setupCuttleSync(engineA);
@@ -65,8 +65,7 @@ async function runTests(): Promise<void> {
       `init history should contain only cuttle:init, got ${JSON.stringify(historyTypes(engineA))}`,
     );
 
-    const gameA = getGameInstance(engineA);
-    const stateA = gameA!.getState();
+    const stateA = getCuttleSnapshot(engineA);
     console.log(`    A: deck=${stateA.deck.length}, p0 hand=${stateA.players[0].hand.length}, p1 hand=${stateA.players[1].hand.length}`);
 
     // Connect both engines
@@ -77,11 +76,10 @@ async function runTests(): Promise<void> {
     await sleep(1500);
 
     // B should have received the game state
-    const gameB = getGameInstance(engineB);
-    assert(gameB !== null, "B should have a CuttleGame instance after sync");
+    assert(getCuttleSnapshot(engineB) !== null, "B should have a Cuttle snapshot after sync");
     assert(engineB.history.length === 0, "remote init sync must not add receiver history");
 
-    const stateB = gameB!.getState();
+    const stateB = getCuttleSnapshot(engineB);
     console.log(`    B: deck=${stateB.deck.length}, p0 hand=${stateB.players[0].hand.length}, p1 hand=${stateB.players[1].hand.length}`);
 
     assert(stateB.deck.length === stateA.deck.length, `Deck count should match: A=${stateA.deck.length}, B=${stateB.deck.length}`);
@@ -96,8 +94,8 @@ async function runTests(): Promise<void> {
 
   // --- Test 2: Action on B syncs back to A ---
   await runTest("Player 1 draws on B → syncs to A", async () => {
-    const engineA = new Engine();
-    const engineB = new Engine();
+    const engineA = new Engine({ localActions: snapshotActions });
+    const engineB = new Engine({ localActions: snapshotActions });
 
     setupCuttleSync(engineA);
     setupCuttleSync(engineB);
@@ -109,10 +107,9 @@ async function runTests(): Promise<void> {
     await sleep(1500);
 
     // Verify B has the game
-    const gameB = getGameInstance(engineB);
-    assert(gameB !== null, "B should have game after sync");
+    assert(getCuttleSnapshot(engineB) !== null, "B should have game after sync");
 
-    const stateBefore = gameB!.getState();
+    const stateBefore = getCuttleSnapshot(engineB);
     const deckBefore = stateBefore.deck.length;
     const handBefore = stateBefore.players[1].hand.length;
     console.log(`    Before: deck=${deckBefore}, p1 hand=${handBefore}`);
@@ -137,8 +134,7 @@ async function runTests(): Promise<void> {
     );
 
     // A should see the updated state
-    const gameA = getGameInstance(engineA);
-    const stateA = gameA!.getState();
+    const stateA = getCuttleSnapshot(engineA);
     console.log(`    A after: deck=${stateA.deck.length}, p1 hand=${stateA.players[1].hand.length}`);
 
     assert(stateA.players[1].hand.length === handBefore + 1, `Player 1 hand should increase by 1: was ${handBefore}, now ${stateA.players[1].hand.length}`);
@@ -151,8 +147,8 @@ async function runTests(): Promise<void> {
 
   // --- Test 3: Alternating turns (B then A) ---
   await runTest("Alternating turns: P1 draws (B), P0 draws (A)", async () => {
-    const engineA = new Engine();
-    const engineB = new Engine();
+    const engineA = new Engine({ localActions: snapshotActions });
+    const engineB = new Engine({ localActions: snapshotActions });
 
     setupCuttleSync(engineA);
     setupCuttleSync(engineB);
@@ -172,8 +168,7 @@ async function runTests(): Promise<void> {
     await sleep(1500);
 
     // Verify A saw the draw
-    const gameA = getGameInstance(engineA);
-    let stateA = gameA!.getState();
+    let stateA = getCuttleSnapshot(engineA);
     assert(stateA.players[1].hand.length === 6, `P1 should have 6 cards after draw, has ${stateA.players[1].hand.length}`);
     console.log(`    After P1 draw: currentPlayer=${stateA.currentPlayer}, turn=${stateA.turnNumber}`);
 
@@ -187,8 +182,7 @@ async function runTests(): Promise<void> {
     await sleep(1500);
 
     // B should see the updated state
-    const gameB = getGameInstance(engineB);
-    const stateB = gameB!.getState();
+    const stateB = getCuttleSnapshot(engineB);
     console.log(`    After P0 draw: p0 hand=${stateB.players[0].hand.length}, p1 hand=${stateB.players[1].hand.length}, currentPlayer=${stateB.currentPlayer}`);
 
     assert(stateB.players[0].hand.length === 7, `P0 should have 7 cards after draw, has ${stateB.players[0].hand.length}`);
@@ -201,8 +195,8 @@ async function runTests(): Promise<void> {
 
   // --- Test 4: State convergence after multiple turns ---
   await runTest("State convergence after 4 turns", async () => {
-    const engineA = new Engine();
-    const engineB = new Engine();
+    const engineA = new Engine({ localActions: snapshotActions });
+    const engineB = new Engine({ localActions: snapshotActions });
 
     setupCuttleSync(engineA);
     setupCuttleSync(engineB);
@@ -219,8 +213,7 @@ async function runTests(): Promise<void> {
       const engine = playerIndex === 1 ? engineB : engineA;
       const otherEngine = playerIndex === 1 ? engineA : engineB;
 
-      const game = getGameInstance(engine);
-      const state = game!.getState();
+      const state = getCuttleSnapshot(engine);
 
       console.log(`    Turn ${i}: P${playerIndex} draws (turn=${state.turnNumber})`);
 
@@ -233,10 +226,8 @@ async function runTests(): Promise<void> {
     }
 
     // Both engines should have the same state
-    const gameA = getGameInstance(engineA);
-    const gameB = getGameInstance(engineB);
-    const stateA = gameA!.getState();
-    const stateB = gameB!.getState();
+    const stateA = getCuttleSnapshot(engineA);
+    const stateB = getCuttleSnapshot(engineB);
 
     console.log(`    A: deck=${stateA.deck.length}, p0=${stateA.players[0].hand.length}, p1=${stateA.players[1].hand.length}, turn=${stateA.turnNumber}`);
     console.log(`    B: deck=${stateB.deck.length}, p0=${stateB.players[0].hand.length}, p1=${stateB.players[1].hand.length}, turn=${stateB.turnNumber}`);

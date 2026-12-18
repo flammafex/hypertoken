@@ -74,7 +74,7 @@ Use [player adapters](docs/examples/custom-game.md#player-adapters) to mix a hum
 | Example | What you can try |
 | --- | --- |
 | [Blackjack](docs/examples/blackjack.md) | Play in a terminal, browser or MCP client, carry the shoe and bankroll across rounds, or train with `SessionGym` or `SessionAEC` |
-| [Cuttle](docs/examples/cuttle.md) | `npm run cuttle`, browser, authoritative multiplayer, MCP, or AEC |
+| [Cuttle](docs/examples/cuttle.md) | Play in the terminal, browser or authoritative rooms, [replay a private Seven](docs/examples/cuttle.md#follow-a-private-seven), or use MCP, AEC and simulation |
 | [Poker](docs/examples/poker.md) | Play heads-up Hold’em in the terminal or browser, replay a short all-in call, or train on net chip rewards |
 | [Hanabi](docs/examples/hanabi.md) | Follow a hint through a draw, train a cooperative AEC policy, or simulate and replay a team game |
 | [Coup](docs/examples/coup.md) | Play Ouster in the browser, answer a claim from an MCP or RL seat, or simulate and replay a private exchange |

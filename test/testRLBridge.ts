@@ -256,5 +256,37 @@ await test("Poker: extended policy slots, all-in response and a new hand after s
   }
 });
 
+await test("Cuttle: a Seven changes the legal slots without naming the private draw in infos", async () => {
+  const server = new EnvServer({ port: 0, envType: "cuttle", apiToken: "smoke-test" });
+  await server.start();
+  const socket = new WebSocket(`ws://127.0.0.1:${server.port}?token=smoke-test`);
+  try {
+    await once(socket, "open");
+    const meta = await request(socket, { cmd: "env_info" });
+    assert("observation_spaces" in meta, "spaces available before reset");
+    const [other, actor] = meta.possible_agents;
+    deepStrictEqual(meta.observation_spaces[actor].shape, [380]);
+    strictEqual(meta.action_spaces[other].n, 500);
+    deepStrictEqual(await request(socket, { cmd: "reset", seed: 42 }), { ok: true });
+    deepStrictEqual(await request(socket, { cmd: "agent_selection" }), { agent: actor });
+    deepStrictEqual(await request(socket, { cmd: "step", action: 7 }), { ok: true }); // 7S as a one-off
+    deepStrictEqual(await request(socket, { cmd: "agent_selection" }), { agent: other });
+    deepStrictEqual(await request(socket, { cmd: "step", action: 1 }), { ok: true }); // pass
+    const last = await request(socket, { cmd: "last", agent: other });
+    assert("info" in last && last.info.phase === "resolve_seven", "missing Seven response");
+    strictEqual(last.info.lastAction, "Player 1 draws a card to play");
+    const reply = await request(socket, { cmd: "action_mask", agent: actor });
+    assert("mask" in reply && reply.mask, "Seven menu");
+    deepStrictEqual(reply.mask.flatMap((yes, i) => yes ? [i] : []), [3]);
+    deepStrictEqual(await request(socket, { cmd: "step", action: 3 }), { ok: true });
+    const played = await request(socket, { cmd: "last", agent: actor });
+    assert("info" in played && played.info.points === 2, "Seven did not score the forced card");
+    deepStrictEqual(await request(socket, { cmd: "close" }), { ok: true });
+  } finally {
+    socket.terminate();
+    server.stop();
+  }
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

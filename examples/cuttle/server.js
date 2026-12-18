@@ -56,8 +56,8 @@ console.log('  { cmd: "room:join", roomCode: "ABCD-1234" }');
 console.log('  { cmd: "room:list" }\n');
 console.log("Press Ctrl+C to stop the server.\n");
 
-process.on("SIGINT", () => {
+process.on("SIGINT", async () => {
   console.log("\n\nShutting down server...");
-  server.stop();
+  await server.stop();
   process.exit(0);
 });
