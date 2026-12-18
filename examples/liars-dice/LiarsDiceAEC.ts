@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { RLPlayerOptions } from "hypertoken-monorepo";
+import type { GameBackend, RLPlayerOptions } from "hypertoken-monorepo";
 import { SessionAEC } from "hypertoken-monorepo/rl";
 import {
   diceConfig, liarsDice, MAX_FACE, MIN_FACE, seatId,
@@ -22,6 +22,7 @@ import {
 } from "./LiarsDiceGame.js";
 
 export interface LiarsDiceAECConfig extends LiarsDiceConfig {
+  backend?: GameBackend;
   seed?: number | null;
 }
 
@@ -77,11 +78,12 @@ export class LiarsDiceAEC extends SessionAEC<LiarsDicePlayerView, LiarsDiceMoves
 
   constructor(config: LiarsDiceAECConfig = {}) {
     const options = diceConfig(config);
+    const { backend } = config;
     super({
       players: Array.from({ length: options.numPlayers }, (_, i) => seatId(i)),
       seed: config.seed ?? undefined,
       policy: liarsDiceRL(options),
-      createMatch: seed => liarsDice.create(options, { seed }),
+      createMatch: seed => liarsDice.create(options, { seed, backend }),
     });
     this.config = options;
   }

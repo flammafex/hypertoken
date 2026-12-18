@@ -57,6 +57,15 @@ async function verifyHistoricalRecord(api: API, game: Game, historical: unknown)
   same(match.status(), { phase: "finished", winners: ["A"] }, "public result");
   await match.close();
 
+  const episode = await game.create({ secret: "legacy-deal" }, { seed: 0, backend: "memory", record: true });
+  try {
+    check(!("engine" in episode) && !("persist" in episode), "memory episode exposed a document");
+    for (const { player, move } of record.decisions) await episode.play(player, move);
+    same(episode.exportRecord(), historical, "memory v2 round trip");
+  } finally {
+    await episode.close();
+  }
+
   const index = 2;
   const step = record.decisions[index];
   for (const [component, change] of Object.entries({
@@ -202,6 +211,10 @@ export async function runConformance(api: API, storage: StorageAdapter, historic
   const config = { seed: 0xffff_ffff, count: 1000, maxDecisions: 9, createAgents };
   const plain = await api.simulateBatch(game, options, config);
   const batch = await api.simulateBatch(game, options, { ...config, record: "unfinished" });
+  const memory = { ...config, backend: "memory" } as const;
+  same(await api.simulateBatch(game, options, memory), plain, "memory cases");
+  const retained = await api.simulateBatch(game, options, { ...memory, record: "unfinished" });
+  same(retained, batch, "memory interrupted prefixes");
   same([plain.cases.length, batch.cases.length], [config.count, config.count], "batch length");
   const interruptions: Record<number, string> = { 417: "failed", 418: "rejected", 419: "stalled", 420: "limit" };
   for (const [index, { record, ...entry }] of batch.cases.entries()) {
@@ -217,6 +230,8 @@ export async function runConformance(api: API, storage: StorageAdapter, historic
   }, "seeded batch");
 
   const sample = await api.simulateBatch(game, options, { ...config, startIndex: 413, count: 10, record: true });
+  same(await api.simulateBatch(game, options, { ...memory, startIndex: 413, count: 10, record: true }),
+    sample, "memory recorded window");
   same(sample.cases.length, 10, "recorded window length");
   for (const [offset, { record, ...entry }] of sample.cases.entries()) {
     const { index } = entry;
@@ -234,5 +249,5 @@ export async function runConformance(api: API, storage: StorageAdapter, historic
   }, "agent failure");
   const isolated = await api.simulateBatch(game, options, { ...config, startIndex: 417, count: 1, record: true });
   same(isolated.cases, [failed], "isolated case 417");
-  return { batch, sample, recovery: await recover(api, game, storage, failed) };
+  return { batch, sample, recovery: await recover(api, game, storage, retained.cases[417]) };
 }

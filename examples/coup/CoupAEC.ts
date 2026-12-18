@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { RLPlayerOptions } from "hypertoken-monorepo";
+import type { GameBackend, RLPlayerOptions } from "hypertoken-monorepo";
 import { SessionAEC, terminalReward } from "hypertoken-monorepo/rl";
 import {
   ACTIONS, ROLES, coup, coupMoveName, playerCount, seatId,
@@ -22,6 +22,7 @@ import {
 } from "./CoupGame.js";
 
 export interface CoupAECConfig extends CoupConfig {
+  backend?: GameBackend;
   seed?: number | null;
 }
 
@@ -90,12 +91,13 @@ export function coupRL(): RLPlayerOptions<CoupPlayerView, CoupMoves> {
 
 export class CoupAEC extends SessionAEC<CoupPlayerView, CoupMoves> {
   constructor(config: CoupAECConfig = {}) {
+    const { backend } = config;
     const numPlayers = playerCount(config);
     super({
       players: Array.from({ length: numPlayers }, (_, i) => seatId(i)),
       seed: config.seed ?? undefined,
       policy: coupRL(),
-      createMatch: seed => coup.create({ numPlayers }, { seed }),
+      createMatch: seed => coup.create({ numPlayers }, { seed, backend }),
     });
   }
 

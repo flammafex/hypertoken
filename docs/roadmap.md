@@ -86,11 +86,19 @@ per open, finished match rose by a median 1.3 KiB without recording and
 5.8 KiB with it. Automerge/Wasm accounted for a median 47% of simulation
 samples and 37% of training samples across the seven games.
 
-Phase 8.4 will assess whether a lighter simulation backend would justify
-maintaining a second execution path. Compare short hands and long episodes
-against the optimized framework. Any candidate must use the same game
-definitions and pass the same checks for legality, private observations,
-random streams, rewards, failure handling and verified replay.
+Phase 8.4 added [in-memory episodes](api/game-api.md#choose-a-backend)
+for simulations and RL. They use the same definitions, dispatch, rules,
+private observations, randomness and replay checkpoints, with a private
+session that retains the current position and optional journal. Removing
+undo history alone gave 1.04× simulation and 1.03× training throughput.
+Memory episodes reached **2.41× simulation** and **1.92× training** over
+the remeasured Phase 8.3 control, with matching records and rewards in
+all seven games. See `docs/TESTING.md` for the matched measurements.
+
+Document matches remain the default for live hosts, installed policies,
+saves, branching and sync. Replaying a memory record creates a verified
+document match. Both backends must pass the same game and batch conformance
+checks before release.
 
 ## Longer-term work
 

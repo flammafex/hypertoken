@@ -16,7 +16,7 @@
 
 import { deepStrictEqual, ok, strictEqual } from "node:assert/strict";
 import {
-  simulateMatch, type GameInstance, type GameObservations, type GameRecord, type RLPlayerOptions,
+  simulateMatch, type GameBackend, type GameEpisode, type GameInstance, type GameObservations, type GameRecord, type RLPlayerOptions,
   type SimulationAgent,
 } from "hypertoken-monorepo";
 import { mulberry32 } from "hypertoken-monorepo/engine";
@@ -97,26 +97,27 @@ async function train(env: Environment, seed: number, plan: Choice[], expected?: 
   return { rewards, resetMs, trainingHash: frames && frameHash(frames) };
 }
 
-type Match<S, M, V extends object> = GameInstance<S, M, V> & GameObservations<V, M>;
+type Match<S, M, V extends object> = (GameInstance<S, M, V> | GameEpisode<S, M, V>) & GameObservations<V, M>;
 
 function workload<S, M, V extends object, O>(
   game: {
     id: string;
     version: number;
-    create(options: O, config: { seed: number; record: boolean }): Promise<Match<S, M, V>>;
+    create(options: O, config: { seed: number; record: boolean; backend: GameBackend }): Promise<Match<S, M, V>>;
     replay(input: unknown): Promise<Match<S, M, V>>;
   },
-  count: number, options: (seed: number) => O, policy: RLPlayerOptions<V, M>, env: Environment,
+  count: number, options: (seed: number) => O, policy: RLPlayerOptions<V, M>, environment: (backend: GameBackend) => Environment,
 ) {
   // Build the script once, outside all measurements. Choose uniformly from
   // ascending legal policy slots, as in the migration comparisons.
-  async function prepareCase(seed: number) {
+  async function prepareCase(seed: number, backend: GameBackend, env: Environment) {
     const setup = options(seed);
-    const match = await game.create(setup, { seed, record: true });
+    const match = await game.create(setup, { seed, record: true, backend });
     const next = mulberry32(seed + 100);
     const plan: Choice[] = [];
     const menus: ExpectedMenu[] = [];
     try {
+      strictEqual("engine" in match, backend === "document", `Wrong backend for ${game.id}`);
       let status = match.status();
       while (status.phase === "playing") {
         ok(plan.length < 1000, `${game.id} seed ${seed} exceeded decision budget`);
@@ -152,8 +153,7 @@ function workload<S, M, V extends object, O>(
     for (const { player, move } of record.decisions) await match.play(player, move);
   }
 
-  const players = env instanceof BlackjackEnv ? ["Agent"] : env.possibleAgents;
-  async function simulate(match: Match<S, M, V>, { plan, seed, record }: Case, verify: boolean) {
+  async function simulate(match: Match<S, M, V>, { plan, seed, record }: Case, players: readonly string[], verify: boolean) {
     let cursor = 0;
     const select: SimulationAgent<V, M> = ({ player, legalMoves }) => {
       const choice = plan[cursor++];
@@ -167,9 +167,11 @@ function workload<S, M, V extends object, O>(
     strictEqual(result.decisionCount, plan.length);
   }
 
-  async function prepare() {
+  async function prepare(backend: GameBackend) {
+    const env = environment(backend);
+    const players = env instanceof BlackjackEnv ? ["Agent"] : env.possibleAgents;
     const cases: Case[] = [];
-    for (let seed = 0; seed < count; seed++) cases.push(await prepareCase(seed));
+    for (let seed = 0; seed < count; seed++) cases.push(await prepareCase(seed, backend, env));
     const rewards: Rewards = {};
     for (const entry of cases) {
       for (const id in entry.rewards) rewards[id] = (rewards[id] ?? 0) + entry.rewards[id];
@@ -202,11 +204,11 @@ function workload<S, M, V extends object, O>(
         const opening = performance.now();
         const match = mode === "replay"
           ? await game.replay(record)
-          : await game.create(setup, { seed, record: mode === "record" });
+          : await game.create(setup, { seed, record: mode === "record", backend });
         if (mode !== "replay") createMs += performance.now() - opening;
         try {
           if (mode === "checked") await checked(match, entry);
-          if (mode === "simulate" || mode === "record") await simulate(match, entry, verify);
+          if (mode === "simulate" || mode === "record") await simulate(match, entry, players, verify);
           if (mode === "record" || (mode === "replay" && verify)) {
             ok(match.recording);
             const exporting = performance.now();
@@ -218,7 +220,8 @@ function workload<S, M, V extends object, O>(
           if (verify) {
             deepStrictEqual(match.state, entry.state);
             deepStrictEqual(match.status(), entry.status);
-            if (mode === "simulate" || mode === "record") saveBytes += match.engine.session.save().byteLength;
+            strictEqual("engine" in match, mode === "replay" || backend === "document");
+            if ("engine" in match && (mode === "simulate" || mode === "record")) saveBytes += match.engine.session.save().byteLength;
           }
         } finally {
           const closing = performance.now();
@@ -236,7 +239,7 @@ function workload<S, M, V extends object, O>(
       try {
         for (let i = 0; i < size; i++) {
           const entry = cases[i % count];
-          const match = await game.create(entry.setup, { seed: entry.seed, record });
+          const match = await game.create(entry.setup, { seed: entry.seed, record, backend });
           held.push(match);
           await checked(match, entry);
         }
@@ -246,7 +249,35 @@ function workload<S, M, V extends object, O>(
       }
     }
 
-    return { summary, run, retain };
+    // Outside the benchmark: compare every boundary, including waiting seats
+    // and setup-terminal games. Unrecorded episodes must match the journal too.
+    async function compareEpisodes() {
+      const seats = env instanceof BlackjackEnv ? [...players, "Dealer"] : players;
+      for (const { seed, setup, record } of cases) {
+        const control = await game.create(setup, { seed, record: true, backend: "document" });
+        const trial = await game.create(setup, { seed, record: false, backend: "memory" });
+        try {
+          for (let i = 0; i <= record.decisions.length; i++) {
+            const label = `${game.id}, seed ${seed}, after ${i} decisions`;
+            deepStrictEqual(trial.state, control.state, label);
+            deepStrictEqual(trial.status(), control.status(), label);
+            for (const seat of seats) deepStrictEqual(trial.observe(seat), control.observe(seat), `${label}, ${seat}`);
+            if (i === record.decisions.length) break;
+            const { player, move } = record.decisions[i];
+            const accepted = await control.playChecked(player, move);
+            strictEqual(accepted.status, "accepted", label);
+            deepStrictEqual(await trial.playChecked(player, move), accepted, label);
+          }
+          ok(control.recording);
+          deepStrictEqual(control.exportRecord(), record, `Record mismatch: ${game.id}, seed ${seed}`);
+        } finally {
+          await trial.close();
+          await control.close();
+        }
+      }
+    }
+
+    return { summary, run, retain, compareEpisodes };
   }
 
   return { id: game.id, prepare };
@@ -255,16 +286,29 @@ function workload<S, M, V extends object, O>(
 const three = { numPlayers: 3 };
 const dice = { numPlayers: 2, startingDice: 5 };
 export const workloads = [
-  workload(liarsDice, 16, () => dice, liarsDiceRL(dice), new LiarsDiceAEC(dice)),
-  workload(coup, 24, () => three, coupRL(), new CoupAEC(three)),
-  workload(hanabi, 24, () => three, hanabiRL(three), new HanabiAEC(three)),
+  workload(liarsDice, 16, () => dice, liarsDiceRL(dice), backend => new LiarsDiceAEC({ ...dice, backend })),
+  workload(coup, 24, () => three, coupRL(), backend => new CoupAEC({ ...three, backend })),
+  workload(hanabi, 24, () => three, hanabiRL(three), backend => new HanabiAEC({ ...three, backend })),
   workload(poker, 400, seed => ({
     playerNames: mulberry32(seed)() < 0.5 ? ["player_1", "player_0"] : ["player_0", "player_1"],
-  }), pokerRL(), new PokerAEC()),
-  workload(prisonersDilemma, 4, () => pdConfig({ maxRounds: 100 }), prisonersDilemmaRL(), new PrisonersDilemmaParallel()),
+  }), pokerRL(), backend => new PokerAEC({ backend })),
+  workload(prisonersDilemma, 4, () => pdConfig({ maxRounds: 100 }), prisonersDilemmaRL(), backend => new PrisonersDilemmaParallel({ backend })),
   workload(blackjack, 200, () => ({
     players: [{ name: "Agent", bankroll: 1000, bet: 10 }], numDecks: 1,
     minBet: 0.5, maxBet: 500, maxHands: 2, peek: "deferred" as const, allowLateSurrender: true,
-  }), blackjackRL(), new BlackjackEnv({ numDecks: 1 })),
-  workload(cuttle, 16, () => ({ handLimit: 8 }), cuttleRL, new CuttleAEC()),
+  }), blackjackRL(), backend => new BlackjackEnv({ numDecks: 1, backend })),
+  workload(cuttle, 16, () => ({ handLimit: 8 }), cuttleRL, backend => new CuttleAEC({ backend })),
 ];
+
+// Measured independently against the complete Phase 7 tree. These hashes
+// include recorded decisions, policy slots, features, masks and rewards.
+export const baseline = "f723f7b17337a72a75f1af7889e48a7fc541bd73";
+export const hashes: Record<string, string> = {
+  "liars-dice": "dc5929f681758f7761b8",
+  coup: "94d55a64a09a6a5a8077",
+  hanabi: "d7ef292a16ae1ef9eecb",
+  poker: "7ee1728ef3d2d080f81d",
+  "prisoners-dilemma": "6bcfffe7086e52ba8663",
+  blackjack: "9d8279a51aad0d116e12",
+  cuttle: "db7a9daec51191804750",
+};

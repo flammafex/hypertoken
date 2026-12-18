@@ -15,7 +15,8 @@
  */
 
 import type { Engine } from "./Engine.js";
-import type { CompiledGame, GameInstance, GameMove, GameObservations, MoveOutcome } from "./GameDefinition.js";
+import type { CompiledGame, GameBackend, GameEpisode, GameMove, GameObservations, MoveOutcome } from "./GameDefinition.js";
+import { episodeEngines } from "./EpisodeSession.js";
 import { isUint32, runWithRandom, type GameRandom } from "./GameRandom.js";
 import { copySetupOptions, gameFingerprint, type GameDecision, type GameRecord, type GameRecordValue } from "./GameRecord.js";
 import type { PlayerObservation } from "./PlayerObservation.js";
@@ -66,7 +67,13 @@ function simulationSeed(stream: string, seed: number, key: number | string): num
 }
 
 type SimulationMatch<State, Moves, View extends object> =
-  GameInstance<State, Moves, View> & GameObservations<View, Moves>;
+  GameEpisode<State, Moves, View> & GameObservations<View, Moves>;
+
+function simulationEngine(match: object): Engine {
+  const engine = episodeEngines.get(match);
+  if (!engine) throw new TypeError("Expected a match created by defineGame().");
+  return engine;
+}
 
 /** Advance a host match in place through checked play. Pass match.fork() to explore a branch. */
 export async function simulateMatch<State, Moves, View extends object>(
@@ -80,7 +87,7 @@ export async function simulateMatch<State, Moves, View extends object>(
   for (const [player, choose] of choices) {
     if (!player.trim() || typeof choose !== "function") throw new TypeError("Invalid simulation agent.");
   }
-  const { engine } = match;
+  const engine = simulationEngine(match);
   if (running.has(engine) || !engine.isIdle) throw new Error("Cannot simulate a busy match.");
   running.add(engine);
   try {
@@ -147,6 +154,8 @@ export async function simulateMatch<State, Moves, View extends object>(
 type AgentTable<View, Moves> = SimulationOptions<View, Moves>["agents"];
 
 export interface SimulationBatchOptions<View, Moves> {
+  /** Storage for each fresh match. Defaults to "document". */
+  readonly backend?: GameBackend;
   /** Root seed for both independently derived streams in every case. */
   readonly seed: number;
   readonly count: number;
@@ -199,11 +208,12 @@ export interface SimulationBatchResult<Moves> {
 /** Run independent matches in index order. A range can be rerun without executing earlier cases. */
 export async function simulateBatch<State extends object, Moves extends object, Options, View extends object>(
   game: {
-    create(options: Options, config: { seed: number; record: boolean }): Promise<SimulationMatch<State, Moves, View>>;
+    create(options: Options, config: { seed: number; record: boolean; backend: GameBackend }): Promise<SimulationMatch<State, Moves, View>>;
   } & CompiledGame<State, Moves, Options, View>,
   options: Options,
-  { seed, count, startIndex = 0, maxDecisions, createAgents, record = false }: SimulationBatchOptions<View, Moves>,
+  { seed, count, startIndex = 0, maxDecisions, createAgents, record = false, backend = "document" }: SimulationBatchOptions<View, Moves>,
 ): Promise<SimulationBatchResult<Moves>> {
+  if (backend !== "memory" && backend !== "document") throw new TypeError("Unknown game backend.");
   if (!isUint32(seed)) throw new RangeError("Batch seed must be an unsigned 32-bit integer.");
   if (!isUint32(count) || count === 0) throw new RangeError("Batch count must be a positive uint32.");
   if (!isUint32(startIndex) || !isUint32(startIndex + count - 1)) {
@@ -249,7 +259,7 @@ export async function simulateBatch<State extends object, Moves extends object, 
     let match: SimulationMatch<State, Moves, View> | undefined;
     let result: SimulationCase<Moves>["result"];
     try {
-      match = await game.create(setup as Options, { seed: gameSeed, record: !!record });
+      match = await game.create(setup as Options, { seed: gameSeed, record: !!record, backend });
       const agents = await createAgents(index);
       result = await simulateMatch(match, { agents, agentSeed, maxDecisions });
     } catch (error) {
@@ -267,7 +277,7 @@ export async function simulateBatch<State extends object, Moves extends object, 
     } catch (error) {
       return Object.freeze({ ...entry, recordError: message(error) });
     } finally {
-      await match.engine.shutdown();
+      await simulationEngine(match).shutdown();
     }
   }
 }

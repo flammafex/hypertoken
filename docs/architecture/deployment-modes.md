@@ -1,6 +1,6 @@
 # Deployment Modes
 
-HyperToken can run as a local Node process, a browser client, a relay-assisted peer network, or an application with a server-side authority. The state model remains the same: each Engine uses a Chronicle, and networked peers exchange Automerge sync data.
+HyperToken can run as a local Node process, a browser client, a relay-assisted peer network, or an application with a server-side authority. Use the default document backend for persistence and networking. Local simulations and training can also use [memory episodes](../api/game-api.md#choose-a-backend).
 
 | Mode | Use | Boundary |
 | --- | --- | --- |

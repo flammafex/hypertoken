@@ -1,6 +1,6 @@
 # Game document (Chronicle)
 
-`Chronicle` is the Engine's game document and the implementation of `IChronicle`. It wraps `A.Doc<HyperTokenState>` from `@automerge/automerge`, exposes state, applies changes with `A.change`, and emits `state:changed` with a source such as `local`, `sync`, `merge`, or `load`.
+`Chronicle` is the Engine's default implementation of `IChronicle`. It wraps `A.Doc<HyperTokenState>` from `@automerge/automerge`, exposes state, applies changes with `A.change`, and emits `state:changed` with a source such as `local`, `sync`, `merge`, or `load`.
 
 Chronicle also owns Automerge serialization, load, merge, fork, and sync protocol calls. `save()` and `saveToBase64()` support adapters and snapshots. `fork()` clones the current document into a new actor branch; `merge()` combines documents through Automerge.
 

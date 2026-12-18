@@ -303,7 +303,7 @@ await round.close();
 ```
 
 Make the four callbacks synchronous and deterministic. The host can reuse
-their results while the document stays at the same revision. Derive the
+their results while the match stays at the same revision. Derive the
 result from the supplied inputs, without side effects or mutable external state:
 
 - `players(state)` lists all seats allowed to observe, including waiting and
@@ -525,8 +525,9 @@ try {
 ## Simulate a batch
 
 Use `simulateBatch()` with the compiled game and the same setup inputs you
-would pass to `create()`. This experiment gives Ada the highest-card strategy
-from above and lets Bo and Cy choose at random:
+would pass to `create()`. This experiment runs independent auctions in
+memory, gives Ada the highest-card strategy from above and lets Bo and Cy
+choose at random:
 
 ```ts
 // batch.ts
@@ -534,6 +535,7 @@ import { simulateBatch, type SimulationBatchOptions } from "hypertoken-monorepo"
 import { auction, type BidView, type Bids } from "./auction.js";
 
 const experiment: SimulationBatchOptions<BidView, Bids> = {
+  backend: "memory",
   seed: 42,
   count: 1_000,
   maxDecisions: 3,
@@ -558,6 +560,15 @@ if (entry.record) {
   await replayed.close();
 }
 ```
+
+For one disposable trial, use `auction.create(undefined, { seed: 42, backend: "memory" })`
+and pass the result to `simulateMatch()`. A memory episode has no Engine
+handle or undo history. Enable recording to move an interesting run into
+the debugger or a document match. In the example, `auction.replay()`
+verifies the in-memory record and returns a match you can fork or save.
+Use the default [document backend](../api/game-api.md#choose-a-backend)
+if the game uses `install(engine)`; a memory batch reports a setup failure
+for each such case.
 
 The batch seed and each absolute, zero-based index determine a game `seed`
 and an `agentSeed`. Running a range separately gives the same cases as taking
@@ -594,9 +605,9 @@ by replaying its prefix and finishing on a fork.
 
 ## Continue a match
 
-Return to [stones.ts](#define-and-play). A fork, a snapshot restore, and a
-storage resume each return a separate playable match at the captured position
-without rerunning `setup`.
+Return to [stones.ts](#define-and-play). On the default document backend,
+a fork, a snapshot restore, and a storage resume each return a separate
+playable match at the captured position without rerunning `setup`.
 
 ```ts
 // continue.ts
@@ -667,7 +678,7 @@ and its player sessions. Closing twice is safe. Close each fork separately.
 information, derive a separate view for each player. In an authoritative
 room, the server determines the player ID from the connection.
 
-`match.engine` is the host's Engine. Setup dispatches the match-local
+On a document match, `match.engine` is the host's Engine. Setup dispatches the match-local
 `game:setPosition` to initialize `doc.game`. Host and session play dispatch
 `game:play` with `{ player, move }`. A local commit handler stores the next
 position and random cursor in `doc.game` as one immutable JSON value, so

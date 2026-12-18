@@ -2,11 +2,15 @@
 
 ## One document per game
 
-The Engine's game document (`Chronicle`) wraps an Automerge document.
+The default backend uses `Chronicle`, which wraps an Automerge document.
 In a [defined match](../examples/custom-game.md#how-this-uses-the-engine),
 HyperToken stores the position, managed random stream and optional decision
 record together. Return the next position from the move or rule. A separate
 document write can [invalidate recording](deterministic-replay.md#boundaries).
+
+For a disposable simulation or training run, the [memory backend](../api/game-api.md#choose-a-backend)
+can run the same game without creating a document. Replay its record to
+create a verified document match.
 
 With the lower-level Engine API, a deck or pile (`Stack`), board and its zones
 (`Space`), and combined draw pool (`Source`) use the same document. Write

@@ -83,7 +83,7 @@ const knight = new Token({
 
 ### Chronicle
 
-**What it is:** The CRDT state container. Wraps [Automerge](https://automerge.org/) to provide automatic conflict resolution when multiple peers modify state simultaneously. It backs every `engine.dispatch()` — Stack, Space, Source, and game-specific state all live in the same synchronized document.
+**What it is:** The CRDT state container. Wraps [Automerge](https://automerge.org/) to provide automatic conflict resolution when multiple peers modify state simultaneously. On the default backend, Stack, Space, Source, and game-specific state share one document. Disposable [memory episodes](api/game-api.md#choose-a-backend) use the same dispatch path with a private session.
 
 **When to use:** You rarely interact with Chronicle directly—Stack, Space, and Source use it internally. Game code writes its own state (kept under a top-level doc key) through `engine.dispatch("game:setState", ...)`, and Chronicle stays underneath as the CRDT container that syncs those writes with other peers.
 

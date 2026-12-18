@@ -9,12 +9,13 @@ The package is ESM. In a checkout, run `npm run build` before using the package 
 import {
   defineGame, createHumanAdapter, createMcpAdapter, createRLAdapter,
   simulateMatch, simulateBatch, GameReplayDivergenceError,
-  type GameDefinition, type CompiledGame, type GameInstance,
+  type GameDefinition, type CompiledGame, type GameInstance, type GameEpisode, type GameBackend,
 } from "hypertoken-monorepo";
 ```
 
 `defineGame()` compiles a `GameDefinition` into a `CompiledGame`. Use its
 `create`, `restore`, `resume`, or `replay` methods to get a host match.
+For disposable simulations, `create` can use an [in-memory episode](game-api.md#choose-a-backend).
 `debugReplay` gives the host a cursor over a recorded game. A divergence
 identifies the first mismatched checkpoint or rule trace.
 

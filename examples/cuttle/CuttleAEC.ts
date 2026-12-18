@@ -14,11 +14,12 @@
  * limitations under the License.
  */
 
-import type { RLPlayerOptions } from "hypertoken-monorepo";
+import type { GameBackend, RLPlayerOptions } from "hypertoken-monorepo";
 import { SessionAEC, terminalReward } from "hypertoken-monorepo/rl";
 import { cuttle, cuttleAction, seatId, type Card, type CuttleMoves, type CuttleView } from "./CuttleGame.js";
 
 export interface CuttleAECConfig {
+  backend?: GameBackend;
   seed?: number | null;
   handLimit?: number;
 }
@@ -64,10 +65,10 @@ export const cuttleRL: RLPlayerOptions<CuttleView, CuttleMoves> = {
 };
 
 export class CuttleAEC extends SessionAEC<CuttleView, CuttleMoves> {
-  constructor({ seed, handLimit = 8 }: CuttleAECConfig = {}) {
+  constructor({ seed, handLimit = 8, backend }: CuttleAECConfig = {}) {
     super({
       players: [seatId(0), seatId(1)], seed: seed ?? undefined, policy: cuttleRL,
-      createMatch: next => cuttle.create({ handLimit }, { seed: next }),
+      createMatch: next => cuttle.create({ handLimit }, { seed: next, backend }),
     });
   }
 

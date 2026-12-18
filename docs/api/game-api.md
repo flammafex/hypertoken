@@ -26,8 +26,8 @@ Give the definition a stable `id` and a positive integer `version` (default
 | `moves[name].validate({ state, player, reject }, payload)` | Optional boolean check. May be async. |
 | `moves[name].apply({ state, player, random, reject }, payload)` | Complete next position. May be async. |
 | `rules[i].resolve({ state, player, move, random, reject })` | Complete next position or `undefined` to skip. May be async. Each rule needs a unique `name`. |
-| `observations` | Pure, synchronous `players`, `status`, `view` and `legalMoves` callbacks. Results may be reused within one document revision. [Signatures and example](../examples/custom-game.md#player-observations). |
-| `install(engine)` | Optional synchronous host hook for fresh listeners and policies on each new Engine, including reconstruction. |
+| `observations` | Pure, synchronous `players`, `status`, `view` and `legalMoves` callbacks. Results may be reused within one revision. [Signatures and example](../examples/custom-game.md#player-observations). |
+| `install(engine)` | Optional synchronous host hook for fresh listeners and policies on each new Engine, including reconstruction. Requires the document backend. |
 
 Moves and rules receive frozen values. `reject(message)` refuses the entire
 move. A rule that fires restarts evaluation from the first rule; the limit
@@ -41,7 +41,7 @@ draw. Use it to reproduce an existing seed-to-layout mapping, as in
 
 | Call on the compiled game | Result |
 | --- | --- |
-| `await game.create(options, { seed, record })` | Fresh match. The second argument and its fields are optional. `seed` is a uint32; `record` defaults to `false`. Use `undefined` for absent options. |
+| `await game.create(options, { seed, record, backend })` | Fresh match. The second argument and its fields are optional. `seed` is a uint32; `record` defaults to `false` and `backend` to `"document"`. Use `undefined` for absent options. |
 | `game.restore(snapshot)` | New match with the snapshot's position, cursor and local Engine history. Synchronous. |
 | `await game.resume(storage, name)` | New match from a stored document, or `null` if missing. The name defaults to `"autosave"`. |
 | `await game.replay(record)` | New recorded match after verifying setup and every accepted decision. Pass the parsed record. |
@@ -50,11 +50,31 @@ draw. Use it to reproduce an existing seed-to-layout mapping, as in
 Restore and resume require a compatible definition and skip setup. All
 reconstructed matches need fresh player sessions and adapters.
 
+## Choose a backend
+
+`GameBackend` is `"document"` or `"memory"`. Choose it when creating a
+match or [batch](#simulation-and-replay). `simulateMatch()` uses the
+supplied match. Both backends run the same checked moves, rules, random
+streams and seat projections.
+
+- **Document** (default): `GameInstance` adds an Engine, local action
+  history, `fork()`, `snapshot()`, `persist()` and `compact()` to the
+  common host API. Use it for live rooms and games with `install(engine)`.
+- **Memory**: `GameEpisode` keeps the current position and cursor for a
+  disposable run. With `record: true`, it also retains the accepted decisions.
+  Export the record before closing. `game.replay(record)` verifies it and
+  returns a **document** match that can continue, fork or save.
+  A definition with `install` fails before setup in memory mode.
+
+When the backend is chosen at runtime, TypeScript exposes the common
+`GameEpisode<State, Moves, View, Recorded>` surface. The backend is a
+host choice; it isn't part of the setup inputs or portable record.
+
 ## Host match
 
-`GameInstance<State, Moves, View, Recorded>` exposes the capabilities of a
-particular match. Keep the match, its advanced `engine` handle, full state,
-diagnostics, seeds, saves and records on the host.
+Keep the match, its full state, diagnostics, seeds, saves and records on
+the host. The following members apply to both backends unless marked
+**document only**.
 
 | Member | Contract |
 | --- | --- |
@@ -64,10 +84,11 @@ diagnostics, seeds, saves and records on the host.
 | `status()`, `observe(player)`, `forPlayer(player)` | Full host schedule or outcome, frozen seat observation, or bound player session. Require `observations`. |
 | `recording`, `exportRecord()` | Enable recording at creation. Check `match.recording` on dynamic, restored or resumed matches. Export returns a detached, frozen `GameRecord` and requires a valid journal. |
 | `await whenIdle()` | Wait for current dispatches and attached post-commit rules. Required game rules already settle inside play. |
-| `fork()` | Independent playable continuation with a new local action log. |
-| `snapshot()` | Detached `GameSnapshot`, including local Engine history. |
-| `await persist(storage, name, description)` | Save the document through a [storage adapter](storage-api.md). Name and description are optional. |
-| `compact()` | Discard document and undo history at a [disconnected boundary](../persistence/compaction.md). Retains a valid recording. |
+| `engine` | **Document only.** The advanced host Engine. |
+| `fork()` | **Document only.** Independent playable continuation with a new local action log. |
+| `snapshot()` | **Document only.** Detached `GameSnapshot`, including local Engine history. |
+| `await persist(storage, name, description)` | **Document only.** Save through a [storage adapter](storage-api.md). Name and description are optional. |
+| `compact()` | **Document only.** Discard document and undo history at a [disconnected boundary](../persistence/compaction.md). Retains a valid recording. |
 | `await close()` | Release this match and end session access. Safe to repeat. Close forks separately. |
 
 Wait for a settled match before capturing, compacting or closing it.
@@ -106,7 +127,7 @@ for sealed, simultaneous rounds.
 - `await simulateMatch(match, { agents, maxDecisions, agentSeed })` advances
   the supplied match. Each agent returns a legal-menu index. `agentSeed`
   defaults to `0`. [Stop reasons](../examples/custom-game.md#simulate-a-match).
-- `await simulateBatch(game, options, { seed, count, maxDecisions, createAgents, startIndex, record })`
+- `await simulateBatch(game, options, { seed, count, maxDecisions, createAgents, startIndex, record, backend })`
   creates and closes independent matches. `startIndex` defaults to `0`.
   `record` accepts `false`, `true` or `"unfinished"`. [Report and reruns](../examples/custom-game.md#simulate-a-batch).
 - `GameReplayDivergenceError` identifies the first mismatched `component`

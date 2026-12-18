@@ -34,6 +34,7 @@ import type { ConsensusCore } from "../core/ConsensusCore.js";
 import type { MessageCodec, CodecConfig } from "../network/MessageCodec.js";
 import type { ReconnectConfig } from "../network/PeerConnection.js";
 import { HistoryManager } from "./HistoryManager.js";
+import { EpisodeSession } from "./EpisodeSession.js";
 import type { CheckpointCandidate } from "./HistoryManager.js";
 import { NetworkManager } from "./NetworkManager.js";
 import type { EngineNetworkConnection } from "./NetworkManager.js";
@@ -472,7 +473,7 @@ export class Engine extends Emitter {
     this._policies = new Map();
     this.debug = false;
 
-    this.historyManager = new HistoryManager();
+    this.historyManager = new HistoryManager(!(canonicalSession instanceof EpisodeSession));
     this.net = new NetworkManager();
 
     this.loop = new GameLoop(this);

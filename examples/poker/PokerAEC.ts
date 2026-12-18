@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { DeepReadonly, RLPlayerOptions, RLTransition } from "hypertoken-monorepo";
+import type { DeepReadonly, GameBackend, RLPlayerOptions, RLTransition } from "hypertoken-monorepo";
 import { SessionAEC } from "hypertoken-monorepo/rl";
 import { mulberry32 } from "hypertoken-monorepo/engine";
 import { extractFeatures, getFeatureNames } from "./HandFeatures.js";
@@ -25,6 +25,7 @@ import {
 import { RewardShaper, type RewardShapingConfig, type ShapedReward } from "./RewardShaping.js";
 
 export interface PokerAECConfig extends Omit<PokerConfig, "stacks" | "dealer" | "handNumber"> {
+  backend?: GameBackend;
   /** Default reset seed. */
   seed?: number | null;
   /** Hand-strength, draw and board features instead of the 20 basic values. */
@@ -126,7 +127,7 @@ export class PokerAEC extends SessionAEC<PokerPlayerView, PokerMoves> {
 
   constructor(config: PokerAECConfig = {}) {
     const { playerNames } = pokerConfig(config);
-    const { seed, richObservations, rewardShaping, ...table } = config;
+    const { seed, backend, richObservations, rewardShaping, ...table } = config;
     super({
       players: playerNames,
       seed: seed ?? undefined,
@@ -135,7 +136,7 @@ export class PokerAEC extends SessionAEC<PokerPlayerView, PokerMoves> {
         const handSeed = next ?? Math.floor(Math.random() * 2 ** 32);
         // The seat draw and deck each start at the first word of the same seed.
         const order = mulberry32(handSeed)() < 0.5 ? [...playerNames].reverse() : playerNames;
-        return poker.create({ ...table, playerNames: order }, { seed: handSeed });
+        return poker.create({ ...table, playerNames: order }, { seed: handSeed, backend });
       },
     });
     this.config = { ...config };

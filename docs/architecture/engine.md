@@ -4,11 +4,11 @@
 
 `engine/actions.ts` contains the shared TypeScript `ActionRegistry`. Built-in handlers cover stack, space, source, agent, token, batch, game, rule, and debug operations. The Engine resolves [local handlers](../action-reference/custom-actions.md) before this registry. `registerAction()` changes the shared registry.
 
-[`defineGame()`](../examples/custom-game.md) creates a factory for independent matches. Each match has its own Engine and `doc.game` position. Its local `game:play` handler validates a declared move and resolves the definition's rules on detached data before an internal commit handler updates the position and random cursor together. While a move resolves, the handler refuses overlapping moves on that Engine and checks the original document is still current before committing.
+[`defineGame()`](../examples/custom-game.md) creates a factory for independent matches. Each match has its own Engine. Its local `game:play` handler validates a declared move and resolves the definition's rules on detached data before an internal commit handler updates the position and random cursor together. While a move resolves, the handler refuses overlapping moves on that Engine and checks the original revision is still current before committing.
 
-The position returned by the game is still complete: an omitted field is removed, not merged in from the previous position. An accepted move that changes neither the position nor the cursor still enters Engine history. For an unrecorded match it adds no document change.
+The position returned by the game is complete: an omitted field is removed. Every accepted move advances the Engine's timeline generation, even when neither position nor cursor changes. This invalidates an outstanding agent choice based on the old turn. On a document match the move still enters Engine history; without recording, an unchanged position and cursor add no document change.
 
-`engine/PlayerObservation.ts` compiles the optional [observation callbacks](../examples/custom-game.md#player-observations). The host caches the roster and status per document revision and a validated view and menu per requested seat. `game:play` checks membership, eligibility and the entire command against that revision before running the move's own validation. Each public observation is detached and deeply frozen, including its status and move payloads.
+`engine/PlayerObservation.ts` compiles the optional [observation callbacks](../examples/custom-game.md#player-observations). The host caches the roster and status per revision and a validated view and menu per requested seat. `game:play` checks membership, eligibility and the entire command against that revision before running the move's own validation. Each public observation is detached and deeply frozen, including its status and move payloads.
 
 A local commit can reuse its validated position if the stored value matches exactly. A synchronous listener can read or replace the document during publication, so the commit never overwrites an existing cache entry. Forks, loads, merges and compaction that produce a new document get independent reads. The caches use weak keys and aren't serialized.
 
@@ -20,19 +20,28 @@ The [player adapters](../examples/custom-game.md#player-adapters) keep the lates
 
 `doc.game` holds the position and random cursor as one immutable JSON value with sorted keys. A move that changes either writes one operation; an unchanged one writes none. Merging two branches keeps one branch's position together with its cursor, never a mixture of both. Hosts replace a position with the match-local `game:setPosition` action, `{ value, cursor? }`, which keeps the current cursor by default and stops a recording. The `doc.gameDefinition` tag identifies the compatible game ID and version, and stores the seed and algorithm identifier. [Match reconstruction](../examples/custom-game.md#continue-a-match) checks that tag and runs `install(engine)` once on the new Engine. Snapshots carry data; the caller supplies the executable definition. `engine.isDispatching` and the attached Rule Engine's `isIdle` guard match captures between moves.
 
-Optional [game recordings](../concepts/deterministic-replay.md) store the
+On the default backend, [game recordings](../concepts/deterministic-replay.md) store the
 original setup inputs, seed, and accepted decisions in a host-only journal
 inside the document, separate from Engine history. Each decision and
 checkpoint commits atomically with the position and cursor. Recording uses
 the same canonical position text for storage and its v2 fingerprint. Replay
 creates a fresh match, uses normal move dispatch, and compares semantic checkpoints.
 
+For [memory episodes](../api/game-api.md#choose-a-backend), the Engine
+uses a private `EpisodeSession` instead of a Chronicle. The same setup and
+commit actions publish a validated position and cursor directly, without
+encoding a document, retaining actions or taking undo checkpoints. A
+recording computes the same v2 checkpoints and appends decisions to a
+private list. Closing releases the position and list. The episode exposes
+only the common host operations, so neither callers nor an `install` hook
+can treat this session as a persistent or synchronized document.
+
 The dispatch lifecycle is:
 
 1. Construct an `Action`. For `game:play`, validate and freeze a detached copy of the command.
 2. Take a checkpoint when the history interval requires one.
 3. Invoke the registry handler through the protected `apply()` hook.
-4. Record the successful action and emit `engine:action`.
+4. Advance the timeline, retain the action on document matches and emit `engine:action`.
 5. Evaluate policies and downstream rule or loop observers.
 
 Action profiling is opt-in through `EngineOptions.profiler`; ordinary engines do not profile implicitly.

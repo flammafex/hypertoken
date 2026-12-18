@@ -11,6 +11,11 @@ available via `git log`.
 ## [Unreleased]
 
 ### Added
+- `game.create()` and `simulateBatch()` accept `backend: "memory"` for
+  disposable games and RL episodes. They use the same checked moves and
+  private observations as document matches. Replay a recorded episode with
+  `game.replay()` to get a verified, saveable match. Games that use
+  `install(engine)` require the default document backend.
 - `observations.privateTurns` limits each player's turn list to their own
   eligibility, including when building legal moves. The host retains the
   full schedule. `GameSetupContext.seed` lets setup reproduce an existing

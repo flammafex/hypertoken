@@ -14,7 +14,11 @@ node --expose-gc --loader ./test/ts-esm-loader.js test/benchmarkReferenceGames.t
   --profile > .cache/reference-games.json
 ```
 
-Omit `--profile` for timing and memory only. Append one game ID to run just
+Omit `--profile` for timing and memory only. Add `--memory` to use disposable
+episodes for checked play, simulation, recording and training. Verified replay
+always builds a document match, including from a memory record. The JSON
+reports `backend` and `replayBackend` separately. Memory episodes have no
+binary save measurement. Append one game ID to run just
 that game: `liars-dice`, `coup`, `hanabi`, `poker`, `prisoners-dilemma`,
 `blackjack` or `cuttle`. The default runs a fresh Node process per game,
 one at a time. Keep the JSON from each revision and compare the same game,
@@ -28,6 +32,10 @@ and the three benchmark sources identical. Compare each step with the previous
 one and the final checkout with a control timed in the same run. If even the
 control moves substantially from an older baseline, report that drift rather
 than mixing timings from different runs. Collect CPU profiles separately.
+For the [backend comparison](../docs/TESTING.md#episode-backend-comparison),
+compare the default run with `--memory` using the same revision, seeds
+and hardware. `testGameEpisodes.ts` also runs the two backends side by
+side, checking the host position and every seat before and after each move.
 
 ### Matching the work
 
@@ -69,6 +77,21 @@ are available. `heapPerMatch` is the median of three `(live − before) / 16`
 heap deltas. Expect noise from allocator reuse. The runner also measures
 mean binary document bytes (`session.save()`) and UTF-8 JSON record bytes
 on the full workload.
+
+For long episodes and repeated batches:
+
+```bash
+node --expose-gc --loader ./test/ts-esm-loader.js test/benchmarkEpisodeMemory.ts
+```
+
+Each backend and workload gets a fresh process. `plain` and `record`
+sample a one-seat counter with a random die after 500, 1,000 and 5,000
+accepted decisions, before any export. `batch` runs ten consecutive
+1,000-case windows of the three-seat sealed-bid fixture with recording
+off. Each report goes out of scope before sampling. The runner compares
+final states, portable record hashes and batch hashes across backends.
+Heap, RSS and external bytes are post-GC readings, not peak allocations;
+compare several runs, especially for small deltas.
 
 `--profile` samples each mode separately with the Node inspector, requesting
 one sample every 250 µs over complete batches for at least 750 ms.

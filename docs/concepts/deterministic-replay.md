@@ -39,6 +39,11 @@ aren't recorded; accepted moves that leave the position unchanged are.
 The record has no Engine history or document bytes. Checkpoints contain
 fingerprints, not copies of positions or private views.
 
+Both [backends](../api/game-api.md#choose-a-backend) produce the same
+record format. For a memory episode, export before closing. Replaying the
+record builds a document-backed match from the accepted prefix, even if
+the simulation stopped before the end of the game.
+
 ## What replay verifies
 
 Replay checks the record format and game identity before running setup, then

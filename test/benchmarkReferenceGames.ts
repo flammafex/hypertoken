@@ -18,20 +18,8 @@ import { ok, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { cpus, release } from "node:os";
 import { intervalUs, minimumMs, profile } from "./referenceProfile.js";
-import { modes, workloads, type Mode } from "./referenceWorkloads.js";
+import { baseline, hashes, modes, workloads, type Mode } from "./referenceWorkloads.js";
 
-// Measured against an archive of the complete Phase 7 tree, independent of
-// the normal index. A changed workload must not silently replace this control.
-const baseline = "f723f7b17337a72a75f1af7889e48a7fc541bd73";
-const hashes: Record<string, string> = {
-  "liars-dice": "dc5929f681758f7761b8",
-  coup: "94d55a64a09a6a5a8077",
-  hanabi: "d7ef292a16ae1ef9eecb",
-  poker: "7ee1728ef3d2d080f81d",
-  "prisoners-dilemma": "6bcfffe7086e52ba8663",
-  blackjack: "9d8279a51aad0d116e12",
-  cuttle: "db7a9daec51191804750",
-};
 const rounds = modes.length;
 const heldMatches = 16;
 const median = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
@@ -47,7 +35,7 @@ async function memory() {
 }
 
 async function benchmark(workload: typeof workloads[number], withProfile: boolean) {
-  const { summary, run, retain } = await workload.prepare();
+  const { summary, run, retain } = await workload.prepare(backend);
   strictEqual(summary.hash, hashes[workload.id], `Phase 7 workload changed: ${workload.id}`);
   const { matches, decisions } = summary;
   const saveBytesPerMatch: Partial<Record<Mode, number>> = {};
@@ -99,11 +87,12 @@ async function benchmark(workload: typeof workloads[number], withProfile: boolea
 }
 
 const args = process.argv.slice(2);
-const withProfile = args[0] === "--profile";
-const names = withProfile ? args.slice(1) : args;
+const withProfile = args.includes("--profile");
+const backend = args.includes("--memory") ? "memory" : "document";
+const names = args.filter(arg => arg !== "--profile" && arg !== "--memory");
 const selected = workloads.find(w => w.id === names[0]);
 if (names.length && (!selected || names.length !== 1)) {
-  throw new Error(`Usage: test/benchmarkReferenceGames.ts [--profile] [${workloads.map(w => w.id).join("|")}]`);
+  throw new Error(`Usage: test/benchmarkReferenceGames.ts [--profile] [--memory] [${workloads.map(w => w.id).join("|")}]`);
 }
 ok(global.gc, "Run with node --expose-gc --loader ./test/ts-esm-loader.js test/benchmarkReferenceGames.ts");
 
@@ -115,6 +104,6 @@ const results = selected ? [await benchmark(selected, withProfile)] : workloads.
 });
 console.log(JSON.stringify({
   node: process.version, v8: process.versions.v8, platform: process.platform, release: release(),
-  arch: process.arch, cpu: cpus()[0]?.model, baseline, rounds, heldMatches,
+  arch: process.arch, cpu: cpus()[0]?.model, baseline, backend, replayBackend: "document", rounds, heldMatches,
   ...(withProfile && { intervalUs, minimumMs }), results,
 }, null, 2));

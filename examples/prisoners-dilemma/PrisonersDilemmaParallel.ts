@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { RLPlayerOptions } from "hypertoken-monorepo";
+import type { GameBackend, RLPlayerOptions } from "hypertoken-monorepo";
 import { SessionParallel } from "hypertoken-monorepo/rl";
 import {
   pdConfig, pdPayoff, pdStatistics, prisonersDilemma,
@@ -59,11 +59,11 @@ export function prisonersDilemmaRL(): RLPlayerOptions<PDPlayerView, PDMoves> {
 }
 
 export class PrisonersDilemmaParallel extends SessionParallel<PDPlayerView, PDMoves> {
-  constructor({ seed, ...options }: PDConfig & { seed?: number } = {}) {
+  constructor({ seed, backend, ...options }: PDConfig & { seed?: number; backend?: GameBackend } = {}) {
     const config = pdConfig(options);
     super({
       players: config.agentNames, seed, policy: prisonersDilemmaRL(),
-      createMatch: next => prisonersDilemma.create(config, { seed: next }),
+      createMatch: next => prisonersDilemma.create(config, { seed: next, backend }),
     });
   }
 

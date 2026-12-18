@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { GameBackend } from "hypertoken-monorepo";
 import { SessionAEC } from "hypertoken-monorepo/rl";
 import { blackjack, type BlackjackMoves, type BlackjackView } from "./BlackjackGame.js";
 import { blackjackRL } from "./BlackjackEnv.js";
@@ -26,6 +27,7 @@ export const ACTION_SPLIT = 3;
 export const ACTION_INSURANCE = 4;
 
 export interface BlackjackAECConfig {
+  backend?: GameBackend;
   numAgents?: number;
   numDecks?: number;
   initialBankroll?: number;
@@ -38,7 +40,7 @@ export interface BlackjackAECConfig {
 export class BlackjackAEC extends SessionAEC<BlackjackView, BlackjackMoves> {
   constructor({
     numAgents = 2, numDecks = 6, initialBankroll = 1000, defaultBet = 10, agentNames,
-    variant = "american", seed,
+    variant = "american", seed, backend,
   }: BlackjackAECConfig = {}) {
     if (!Number.isInteger(numAgents) || numAgents < 1 || numAgents > 6 || (agentNames && agentNames.length !== numAgents)) {
       throw new RangeError("Expected one to six Blackjack agents and one name per seat");
@@ -50,7 +52,7 @@ export class BlackjackAEC extends SessionAEC<BlackjackView, BlackjackMoves> {
         players: names.map(name => ({ name, bankroll: initialBankroll, bet: defaultBet })),
         variant, numDecks, minBet: 0.5, maxBet: Math.max(500, defaultBet),
         maxHands: 2, peek: "deferred", hitNatural: true,
-      }, { seed }),
+      }, { seed, backend }),
     });
   }
 

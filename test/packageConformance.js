@@ -137,5 +137,5 @@ export async function checkPackageConformance(directory, name, quickStart) {
   deepStrictEqual(actual, expected);
   const { count, totalDecisions } = actual.batch.summary;
   console.log(`Package conformance passed: Node and /browser (${chrome ? "Chrome + IndexedDB" : "Node + memory"}), ` +
-    `${count} cases, ${totalDecisions} accepted decisions per retention mode.`);
+    `${count} cases, ${totalDecisions} accepted decisions per backend and retention mode.`);
 }

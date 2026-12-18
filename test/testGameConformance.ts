@@ -22,4 +22,4 @@ import { runConformance } from "./gameConformance.js";
 const historical = JSON.parse(await readFile(new URL("./fixtures/draw-v2.json", import.meta.url), "utf8"));
 const { batch } = await runConformance(api, new MemoryAdapter(), historical);
 console.log(`✓ v2 replay, privacy, continuation and ${batch.summary.count} seeded cases ` +
-  `(${batch.summary.totalDecisions} accepted decisions per retention mode)`);
+  `(${batch.summary.totalDecisions} accepted decisions per backend and retention mode)`);

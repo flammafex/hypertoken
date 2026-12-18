@@ -21,6 +21,7 @@ import type { StorageAdapter } from "../core/StorageAdapter.js";
 import { clone } from "../core/serialize.js";
 import type { HyperTokenState } from "../core/types.js";
 import { DispatchError, Engine } from "./Engine.js";
+import { episodeEngines, EpisodeSession } from "./EpisodeSession.js";
 import { initialGameLoop } from "./GameLoop.js";
 import { createGameRandom, GAME_RANDOM_ALGORITHM, generateGameSeed, isUint32, runWithRandom, type GameRandom } from "./GameRandom.js";
 import {
@@ -38,12 +39,18 @@ import type { IEngineSnapshot } from "./types.js";
 
 type MaybePromise<T> = T | PromiseLike<T>;
 
+export type GameBackend = "document" | "memory";
+
 export interface GameCreateOptions {
+  /** Use memory for disposable episodes without document operations or install hooks. */
+  readonly backend?: GameBackend;
   /** An unsigned 32-bit seed. Omit to generate a fresh seed. */
   readonly seed?: number;
-  /** Retain accepted decisions in the match document for host-only replay export. */
+  /** Retain accepted decisions for host-only replay export. */
   readonly record?: boolean;
 }
+
+type DocumentOptions = GameCreateOptions & { backend?: "document" };
 
 export interface GameSetupContext {
   readonly random: GameRandom;
@@ -110,9 +117,12 @@ export type GameDefinition<State extends object, Moves extends object, Options =
 export interface CompiledGame<State, Moves, Options = void, View extends object = never> {
   readonly id: string;
   readonly version: number;
-  create(options: Options, config: GameCreateOptions & { record: true }): Promise<GameInstance<State, Moves, View, true>>;
-  create(options: Options, config?: GameCreateOptions & { record?: false }): Promise<GameInstance<State, Moves, View, false>>;
-  create(options: Options, config?: GameCreateOptions): Promise<GameInstance<State, Moves, View>>;
+  create(options: Options, config: DocumentOptions & { record: true }): Promise<GameInstance<State, Moves, View, true>>;
+  create(options: Options, config?: DocumentOptions & { record?: false }): Promise<GameInstance<State, Moves, View, false>>;
+  create(options: Options, config?: DocumentOptions): Promise<GameInstance<State, Moves, View>>;
+  create(options: Options, config: GameCreateOptions & { record: true }): Promise<GameEpisode<State, Moves, View, true>>;
+  create(options: Options, config: GameCreateOptions & { record?: false }): Promise<GameEpisode<State, Moves, View, false>>;
+  create(options: Options, config: GameCreateOptions): Promise<GameEpisode<State, Moves, View>>;
   restore(saved: DeepReadonly<GameSnapshot>): GameInstance<State, Moves, View>;
   resume(storage: StorageAdapter, name?: string): Promise<GameInstance<State, Moves, View> | null>;
   replay(input: unknown): Promise<GameInstance<State, Moves, View, true>>;
@@ -150,8 +160,7 @@ interface PlayerAccess<View, Moves> extends GameObservations<View, Moves> {
   forPlayer(player: string): PlayerSession<View, Moves>;
 }
 
-interface GameHost<State, Moves> {
-  readonly engine: Engine;
+interface EpisodeHost<State, Moves> {
   /** Original match seed, available only on the host match. */
   readonly seed: number;
   /** Detached full game state for the host, not a player-specific view. */
@@ -160,36 +169,47 @@ interface GameHost<State, Moves> {
   play(player: string, move: GameMove<Moves>): Promise<void>;
   /** Same dispatch as play(), with a structured result instead of a rejected promise. */
   playChecked(player: string, move: GameMove<Moves>): Promise<MoveOutcome>;
-  /** Capture the document and local action history for game.restore(). */
-  snapshot(): GameSnapshot;
-  /** Attach storage and save the document for game.resume(). */
-  persist(storage: StorageAdapter, name?: string, description?: string): Promise<void>;
   /** Wait for the current dispatch and any attached post-commit rule cascade. */
   whenIdle(): Promise<void>;
-  /** Discard local document history at a settled boundary, preserving the position and record. */
-  compact(): void;
   /** Release this settled match once. Independent forks remain playable. */
   close(): Promise<void>;
 }
 
-/** A restored or resumed match can be narrowed with `if (match.recording)`. */
-export type GameInstance<State, Moves, View extends object = never, Recorded extends boolean = boolean> =
-  GameHost<State, Moves> &
+interface DocumentHost {
+  readonly engine: Engine;
+  /** Capture the document and local action history for game.restore(). */
+  snapshot(): GameSnapshot;
+  /** Attach storage and save the document for game.resume(). */
+  persist(storage: StorageAdapter, name?: string, description?: string): Promise<void>;
+  /** Discard local document history at a settled boundary, preserving the position and record. */
+  compact(): void;
+}
+
+/** Common host capabilities, including the complete surface of a memory episode. */
+export type GameEpisode<State, Moves, View extends object = never, Recorded extends boolean = boolean> =
+  EpisodeHost<State, Moves> &
   ([View] extends [never] ? {} : PlayerAccess<View, Moves>) &
   (Recorded extends true ? {
     readonly recording: true;
     exportRecord(): GameRecord<Moves>;
-    fork(): GameInstance<State, Moves, View, true>;
   } : {
     readonly recording: false;
-    fork(): GameInstance<State, Moves, View, false>;
   });
+
+/** A restored or resumed match can be narrowed with `if (match.recording)`. */
+export type GameInstance<State, Moves, View extends object = never, Recorded extends boolean = boolean> =
+  DocumentHost & (Recorded extends boolean ? GameEpisode<State, Moves, View, Recorded> & {
+    fork(): GameInstance<State, Moves, View, Recorded>;
+  } : never);
 
 // JavaScript callers still get explicit diagnostics on unsupported operations.
 // The public CompiledGame type exposes only the capabilities selected by the host.
-export interface BoundMatch<State, Moves, View> extends GameHost<State, Moves>, PlayerAccess<View, Moves> {
+interface BoundEpisode<State, Moves, View> extends EpisodeHost<State, Moves>, PlayerAccess<View, Moves> {
   readonly recording: boolean;
   exportRecord(): GameRecord<Moves>;
+}
+
+export interface BoundMatch<State, Moves, View> extends BoundEpisode<State, Moves, View>, DocumentHost {
   fork(): BoundMatch<State, Moves, View>;
 }
 
@@ -305,6 +325,11 @@ export function defineGame<State extends object, Moves extends object, Options =
   // document object, so each revision is parsed once into a frozen copy.
   const positions = new WeakMap<HyperTokenState, Position>();
 
+  function currentPosition(engine: Engine): Position {
+    const { session } = engine;
+    return session instanceof EpisodeSession ? session.position : readPosition(session.state);
+  }
+
   function parsePosition(game: unknown, seed: number): Position {
     let stored: unknown;
     try {
@@ -357,7 +382,10 @@ export function defineGame<State extends object, Moves extends object, Options =
 
   // Checkpoint exactly the position bytes we are about to write. Keep the
   // encoded value only through the commit, not in the revision cache.
-  function preparePosition(position: Position, recording: boolean) {
+  function preparePosition(position: Position, recording: boolean, memory: boolean) {
+    if (memory) {
+      return { position, stored: undefined, checkpoint: recording ? checkpoint(position) : undefined };
+    }
     const json = canonicalJSON(position.state);
     return {
       position,
@@ -442,9 +470,14 @@ export function defineGame<State extends object, Moves extends object, Options =
     if (session.state !== commit.before) {
       throw new MoveRejection("STALE_POSITION", "The position changed while resolving the move.");
     }
+    if (session instanceof EpisodeSession) {
+      session.commit(commit.next.position, commit.decision);
+      return;
+    }
+    const next = commit.next.stored;
+    if (!next) throw new Error("Missing document position.");
     const recording = commit.decision && activeRecording(engine);
     if (recording) recording.armed = true;
-    const next = commit.next.stored;
     const current = commit.before.game;
     try {
       session.change("game:commitPosition", doc => {
@@ -468,7 +501,7 @@ export function defineGame<State extends object, Moves extends object, Options =
   const play: ActionHandler = async (engine, { player, move }: PlayCommand, context) => {
     if (typeof player !== "string" || !player.trim()) throw new MoveRejection("INVALID_PLAYER", "Player is required.");
     const before = engine.session.state;
-    const start = readPosition(before);
+    const start = currentPosition(engine);
     const { state } = start;
     const input = Object.freeze({ state, player, reject });
     // Check current membership before distinguishing declared and unknown moves.
@@ -490,9 +523,10 @@ export function defineGame<State extends object, Moves extends object, Options =
     if (engine.session.state !== before) {
       throw new MoveRejection("STALE_POSITION", "The position changed while resolving the move.");
     }
-    const settled = preparePosition(
-      { state: result.state, cursor: result.cursor, seed: start.seed }, activeRecording(engine) !== undefined,
-    );
+    const { session } = engine;
+    const memory = session instanceof EpisodeSession;
+    const recording = memory ? session.recording : activeRecording(engine) !== undefined;
+    const settled = preparePosition({ state: result.state, cursor: result.cursor, seed: start.seed }, recording, memory);
     const decision: RecordedGameDecision<Moves> | undefined = settled.checkpoint && {
       player,
       move,
@@ -521,6 +555,11 @@ export function defineGame<State extends object, Moves extends object, Options =
     // Never trust a host-supplied value on the strength of Object.isFrozen.
     const initial = initializing.get(engine);
     if (initial) initializing.delete(engine);
+    if (engine.session instanceof EpisodeSession) {
+      if (!initial) throw new Error("Cannot replace an episode position.");
+      engine.session.commit(initial.position);
+      return;
+    }
     const stored = initial?.stored ?? storedPosition(canonicalJSON(position<State>(value as State)), next);
     engine.session.change("game:setPosition", doc => { doc.game = stored; });
     if (initial) remember(engine.session.state, stored, initial.position);
@@ -581,14 +620,42 @@ export function defineGame<State extends object, Moves extends object, Options =
     }
     synchronous(install?.(engine), "Game install");
     requireOpen(engine);
+    const host = bindEpisode(engine, recordings.has(engine), () => {
+      requireRecording(engine);
+      return readRecord(engine.session.state);
+    });
+    // Preserve the live state/seed getters when adding document capabilities.
+    return Object.assign(host, {
+      engine,
+      fork() {
+        requireCapture(engine);
+        return reconstruct(engine.fork());
+      },
+      snapshot() {
+        requireCapture(engine);
+        return { gameId: id, version, engine: snapshot(engine.snapshot(), { mutable: true, label: "Game snapshot" }) };
+      },
+      async persist(storage: StorageAdapter, name?: string, description?: string) {
+        requireCapture(engine);
+        await engine.useStorage(storage).persist(name, description);
+      },
+      compact() {
+        requireCapture(engine);
+        engine.compact();
+      },
+    });
+  }
 
+  function bindEpisode(
+    engine: Engine, recording: boolean, exportRecord: () => GameRecord<Moves>,
+  ): BoundEpisode<State, Moves, View> {
     function submit(player: string, move: GameMove<Moves>): Promise<MoveOutcome> {
       return engine.dispatch("game:play", { player, move });
     }
 
     function observationPosition() {
       requireOpen(engine);
-      return readPosition(engine.session.state);
+      return currentPosition(engine);
     }
 
     function readObservation(player: string) {
@@ -611,13 +678,12 @@ export function defineGame<State extends object, Moves extends object, Options =
       }
     }
 
-    return {
-      engine,
-      get recording() { return recordings.has(engine); },
-      get seed() { requireOpen(engine); return readPosition(engine.session.state).seed; },
+    const host: BoundEpisode<State, Moves, View> = {
+      get recording() { return recording; },
+      exportRecord,
+      get seed() { return observationPosition().seed; },
       get state() {
-        requireOpen(engine);
-        return clone(readPosition(engine.session.state).state) as State;
+        return clone(observationPosition().state) as State;
       },
       status() {
         if (!project) throw new Error(`Game ${id} does not define player observations.`);
@@ -632,33 +698,15 @@ export function defineGame<State extends object, Moves extends object, Options =
         await submit(player, move);
       },
       playChecked,
-      fork() {
-        requireCapture(engine);
-        return reconstruct(engine.fork());
-      },
-      snapshot() {
-        requireCapture(engine);
-        return { gameId: id, version, engine: snapshot(engine.snapshot(), { mutable: true, label: "Game snapshot" }) };
-      },
-      exportRecord() {
-        requireRecording(engine);
-        return readRecord(engine.session.state);
-      },
-      async persist(storage, name, description) {
-        requireCapture(engine);
-        await engine.useStorage(storage).persist(name, description);
-      },
       whenIdle: () => engine.whenIdle(),
-      compact() {
-        requireCapture(engine);
-        engine.compact();
-      },
       async close() {
         if (engine.isClosed) return;
         requireSettled(engine);
         await engine.shutdown();
       },
     };
+    episodeEngines.set(host, engine);
+    return host;
   }
 
   // Preserve the original load, verification or installation error even if a
@@ -678,9 +726,13 @@ export function defineGame<State extends object, Moves extends object, Options =
     }
   }
 
+  function create(options: Options, config?: DocumentOptions): Promise<BoundMatch<State, Moves, View>>;
+  function create(options: Options, config: GameCreateOptions): Promise<BoundEpisode<State, Moves, View>>;
   async function create(
-    options: Options, { seed: suppliedSeed, record }: GameCreateOptions = {},
-  ): Promise<BoundMatch<State, Moves, View>> {
+    options: Options, { seed: suppliedSeed, record, backend = "document" }: GameCreateOptions = {},
+  ): Promise<BoundEpisode<State, Moves, View>> {
+    if (backend !== "memory" && backend !== "document") throw new TypeError("Unknown game backend.");
+    if (backend === "memory" && install) throw new Error("Game install requires a document-backed match.");
     const seed = suppliedSeed === undefined ? generateGameSeed() : suppliedSeed;
     if (!isUint32(seed)) throw new TypeError("Game seed must be an unsigned 32-bit integer (uint32).");
     const inputs = record === true ? copySetupOptions(options) : undefined;
@@ -698,20 +750,27 @@ export function defineGame<State extends object, Moves extends object, Options =
       id, version, random: { algorithm: GAME_RANDOM_ALGORITHM, seed },
     };
     const state = position(initial, true);
-    const start = preparePosition({ state, cursor: scope.cursor, seed }, record === true);
-    const gameRecord: StoredGameRecord | undefined = start.checkpoint ? {
-      header: new ImmutableString(JSON.stringify(recordHeader(id, version, seed, inputs, start.checkpoint))),
-      decisions: [],
-    } : undefined;
-    const session = new Chronicle({
-      gameDefinition, ...(gameRecord && { gameRecord }),
-      zoneOrderingVersion: ORDERING_VERSION,
-      gameLoop: initialGameLoop(),
-    });
+    const start = preparePosition({ state, cursor: scope.cursor, seed }, record === true, backend === "memory");
+    const header = start.checkpoint && recordHeader(id, version, seed, inputs, start.checkpoint);
+    const defaults = { zoneOrderingVersion: ORDERING_VERSION, gameLoop: initialGameLoop() };
+    const session = backend === "memory"
+      ? new EpisodeSession<Position, Moves>(defaults, header)
+      : new Chronicle({
+        gameDefinition,
+        ...(header && { gameRecord: { header: new ImmutableString(JSON.stringify(header)), decisions: [] } }),
+        ...defaults,
+      });
     const engine = new Engine({ session, localActions });
     try {
       initializing.set(engine, start);
       await engine.dispatch("game:setPosition", { value: state, cursor: scope.cursor });
+      if (session instanceof EpisodeSession) {
+        engine.on("engine:shutdown", () => session.release());
+        return bindEpisode(engine, session.recording, () => {
+          requireSettled(engine);
+          return parseGameRecord<Moves>(session.record(), id, version);
+        });
+      }
       return bind(engine, start);
     } catch (error) {
       await discard(engine);

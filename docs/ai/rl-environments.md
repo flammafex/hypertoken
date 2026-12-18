@@ -76,6 +76,18 @@ Call `await env.reset(seed)` before play. For a controlled run, keep policy rand
 Await each `reset()` and `step()` before starting the next operation.
 Use `await env.close()` when finished so the environment can release its match.
 
+## Train in memory
+
+All seven reference games accept `backend: "memory"` in the environment
+configuration, for example `new PokerAEC({ backend: "memory" })`. The
+default is `"document"`. Both backends give the policy the same features,
+legal slots and rewards.
+
+For a custom `SessionAEC`, `SessionGym` or `SessionParallel`, select it in
+the match factory: `createMatch: seed => game.create(options, { seed, backend: "memory" })`.
+Each reset starts a fresh episode. Use the [document backend](../api/game-api.md#choose-a-backend)
+if your definition installs Engine policies or observers.
+
 ## Host one policy
 
 Extend `SessionGym<View, Moves>` from `hypertoken-monorepo/rl` when one

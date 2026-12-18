@@ -18,8 +18,10 @@ export { defineGame } from "../engine/GameDefinition.js";
 export type { DeepReadonly } from "../engine/gameData.js";
 export type {
   CompiledGame,
+  GameBackend,
   GameCreateOptions,
   GameDefinition,
+  GameEpisode,
   GameInstance,
   GameMove,
   GameObservations,

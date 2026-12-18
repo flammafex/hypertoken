@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+import type { GameBackend } from "hypertoken-monorepo";
 import { SessionGym, type RLPlayerOptions } from "hypertoken-monorepo/rl";
 import { handTotal, label, rank } from "./BlackjackCards.js";
 import { blackjack, type BlackjackAction, type BlackjackMoves, type BlackjackView } from "./BlackjackGame.js";
@@ -28,6 +29,7 @@ export const ObsIndex = {
 } as const;
 
 export interface BlackjackEnvConfig {
+  backend?: GameBackend;
   agentName?: string;
   initialBankroll?: number;
   numDecks?: number;
@@ -104,7 +106,7 @@ export function blackjackRL(mode: "gym" | "aec" = "gym"): RLPlayerOptions<Blackj
 
 export class BlackjackEnv extends SessionGym<BlackjackView, BlackjackMoves> {
   constructor({
-    agentName = "Agent", initialBankroll = 1000, numDecks = 6, baseBet = 10, allowSurrender = true, seed,
+    agentName = "Agent", initialBankroll = 1000, numDecks = 6, baseBet = 10, allowSurrender = true, seed, backend,
   }: BlackjackEnvConfig = {}) {
     super({
       player: agentName, policy: blackjackRL(), seed, invalidReward: -0.1,
@@ -112,7 +114,7 @@ export class BlackjackEnv extends SessionGym<BlackjackView, BlackjackMoves> {
         players: [{ name: agentName, bankroll: initialBankroll, bet: baseBet }],
         numDecks, minBet: 0.5, maxBet: Math.max(500, baseBet), maxHands: 2,
         peek: "deferred", allowLateSurrender: allowSurrender,
-      }, { seed }),
+      }, { seed, backend }),
     });
   }
 

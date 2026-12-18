@@ -15,7 +15,7 @@
  */
 
 import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert";
-import { defineGame } from "hypertoken-monorepo";
+import { defineGame, type GameInstance } from "hypertoken-monorepo";
 import { mulberry32, RuleEngine } from "hypertoken-monorepo/engine";
 import { SessionAEC, SessionGym, SessionParallel } from "hypertoken-monorepo/rl";
 import type { Observation, Space } from "../ai/interface/Gym.js";
@@ -325,7 +325,7 @@ async function main(): Promise<void> {
       },
       moves: { take: { apply: ({ state }) => ({ remaining: state.remaining - 1 }) } },
     });
-    const matches: Awaited<ReturnType<typeof game.create>>[] = [];
+    const matches: GameInstance<View, Moves, View>[] = [];
     class Counter extends SessionGym<View, Moves> {
       constructor(invalidReward = -0.25) {
         super({

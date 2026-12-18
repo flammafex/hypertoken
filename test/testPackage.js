@@ -222,7 +222,7 @@ import {
   simulateBatch, type SimulationBatchOptions, type SimulationBatchResult, type SimulationBatchSummary, type SimulationCase,
   type PlayerAdapter, type PlayerMenu, type RLBinding, type RLPlayerFrame, type McpAdapter, type McpObserveResult, type McpPlayResult,
   type GameDefinition, type GameMove, type GameRule, type GameSnapshot, type MoveOutcome, type MoveRejectionCode,
-  type GameCreateOptions, type GameRandom, type GameSetupContext, type MoveValidationContext,
+  type GameBackend, type GameCreateOptions, type GameEpisode, type GameRandom, type GameSetupContext, type MoveValidationContext,
   type GameRecord, type GameDecision, type GameRecordValue, type GameReplayCheckpoint, type GameReplayDebugger,
   type RecordedGameDecision,
   type GameStatus, type ObservationDefinition, type PlayerObservation, type PlayerSession, type PlayerMoveOutcome,
@@ -325,7 +325,7 @@ const rules: GameDefinition<{ total: number }, Moves, { start: number }, View> =
 async function play() {
   const game: CompiledGame<{ total: number }, Moves, { start: number }, View> = defineGame(rules);
   const simultaneous: SessionParallelOptions<View, Moves> = {
-    players: ["Ada"], createMatch: seed => game.create({ start: 1 }, { seed }),
+    players: ["Ada"], createMatch: seed => game.create({ start: 1 }, { seed, backend: "memory" }),
     policy: { actionCount: 2, observationSize: 1, encode: source => [source.view.score / 10] },
   };
   const solo: SessionGymOptions<View, Moves> = {
@@ -351,6 +351,21 @@ async function play() {
   await parallel.close();
   const createOptions = { seed: 42, record: true } satisfies GameCreateOptions;
   const match = await game.create({ start: 1 }, createOptions);
+  const backend: GameBackend = "memory";
+  const episode = await game.create({ start: 1 }, { ...createOptions, backend });
+  const simulated: GameEpisode<{ total: number }, Moves, View, true> = episode;
+  await simulateMatch(simulated, { maxDecisions: 0, agents: {} });
+  const recovered = await game.replay(episode.exportRecord());
+  recovered.snapshot();
+  // @ts-expect-error disposable matches have no document Engine
+  episode.engine;
+  // @ts-expect-error no branch history on a memory episode
+  episode.fork();
+  // @ts-expect-error no snapshots on a memory episode
+  episode.snapshot();
+  // @ts-expect-error unknown backend
+  await game.create({ start: 1 }, { backend: "mem" });
+  await episode.close();
   const independent = match.fork();
   await independent.whenIdle();
   independent.compact();

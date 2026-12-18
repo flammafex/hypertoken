@@ -15,7 +15,7 @@
  */
 
 import type { Engine } from "./Engine.js";
-import type { BoundMatch, GameCreateOptions, GameInstance, GameObservations } from "./GameDefinition.js";
+import type { BoundMatch, GameInstance, GameObservations } from "./GameDefinition.js";
 import {
   assertReplayCheckpoint, GameReplayDivergenceError, parseGameRecord,
   type GameRecord, type GameRecordHeader, type GameReplayCheckpoint, type RecordedGameDecision, type StoredGameRecord,
@@ -47,7 +47,7 @@ export type GameReplayDebugger<State, Moves, View extends object = never> = {
 /** Full replay, forward steps and prefix reconstruction share the same verifier. */
 export function compileReplay<State, Moves, Options, View extends object>(
   id: string, version: number,
-  create: (options: Options, config: GameCreateOptions) => Promise<BoundMatch<State, Moves, View>>,
+  create: (options: Options, config: { seed: number; record: true }) => Promise<BoundMatch<State, Moves, View>>,
   requireRecording: (engine: Engine) => StoredGameRecord,
 ) {
   type Match = BoundMatch<State, Moves, View>;

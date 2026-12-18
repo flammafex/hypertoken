@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import type { PlayerObservation, RLPlayerOptions } from "hypertoken-monorepo";
+import type { GameBackend, PlayerObservation, RLPlayerOptions } from "hypertoken-monorepo";
 import { SessionAEC } from "hypertoken-monorepo/rl";
 import {
   CARD_COUNTS, COLORS, NUMBERS, hanabi, hanabiConfig, seatId,
@@ -22,6 +22,7 @@ import {
 } from "./HanabiGame.js";
 
 export interface HanabiAECConfig extends HanabiConfig {
+  backend?: GameBackend;
   seed?: number | null;
 }
 
@@ -88,12 +89,13 @@ export function hanabiRL(config: HanabiConfig = {}): RLPlayerOptions<HanabiPlaye
 
 export class HanabiAEC extends SessionAEC<HanabiPlayerView, HanabiMoves> {
   constructor(config: HanabiAECConfig = {}) {
+    const { backend } = config;
     const { numPlayers } = hanabiConfig(config);
     super({
       players: Array.from({ length: numPlayers }, (_, i) => seatId(i)),
       seed: config.seed ?? undefined,
       policy: hanabiRL({ numPlayers }),
-      createMatch: seed => hanabi.create({ numPlayers }, { seed }),
+      createMatch: seed => hanabi.create({ numPlayers }, { seed, backend }),
     });
   }
 

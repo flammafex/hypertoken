@@ -60,6 +60,7 @@ match. `apply` returns the complete next position as [plain JSON data](docs/exam
 | Keep hidden cards private | [Player sessions](docs/examples/custom-game.md#player-sessions) and [tests](docs/testing-games.md) |
 | Explore a branch or continue a save | [`fork`, `restore` and `resume`](docs/examples/custom-game.md#continue-a-match) |
 | Compare strategies across seeded games | [`simulateMatch` and `simulateBatch`](docs/examples/custom-game.md#simulate-a-match) |
+| Run disposable simulations and training episodes | [`backend: "memory"`](docs/api/game-api.md#choose-a-backend) and [training examples](docs/ai/rl-environments.md#train-in-memory) |
 | Inspect an unexpected decision | [Recording and verified replay](docs/concepts/deterministic-replay.md) |
 | Look up a method or update existing code | [Game API](docs/api/game-api.md) · [Migration guide](docs/api/migration.md) |
 

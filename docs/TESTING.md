@@ -43,6 +43,7 @@ npm run test:policy        # Policy evaluation
 #### Simulation and verified replay
 ```bash
 node test/run-all.js --filter GameIntegrity # Data, atomicity, observer and lifecycle regressions
+node test/run-all.js --filter GameEpisodes  # Memory/document parity across all seven games
 node test/run-all.js --filter Simulation  # Single matches, batches and interrupted games
 node test/run-all.js --filter GameReplay  # Record verification, replay debugger and branches
 node test/run-all.js --only conformance   # Fixed v2 replay, 1,000 seeded cases and reference games
@@ -75,13 +76,14 @@ window and the recovered game across runtimes.
   A, B and C take turns for nine draws, alternating slots 0 and 1. Keep this
   fixture independent of the code under test. A changed position, cursor,
   observation fingerprint or rule trace must fail at the altered decision.
-- Batch seed `0xffffffff`, indices 0–999, budget 9: recording off and
-  `record: "unfinished"` must agree on 8,986 accepted decisions, 996 finishes
+- Batch seed `0xffffffff`, indices 0–999, budget 9: both backends with
+  recording off and `record: "unfinished"` must agree on 8,986 accepted decisions, 996 finishes
   (47 draws), and one failure, rejection, stall and limit at indices 417–420.
   The suite reruns 413–422 with full records and verifies each replay.
 - Case 417 fails on B's turn after four decisions. Rerunning it alone must
-  reproduce the prefix. A debugger fork, snapshot, save/resume and compaction
-  must preserve that prefix. A fresh simulation and the three player adapters
+  reproduce the prefix. Take the memory episode's record into a document
+  debugger. A fork, snapshot, save/resume and compaction must preserve
+  that prefix. A fresh simulation and the three player adapters
   then complete the same five moves without exposing host data to players.
 
 #### Reference games
@@ -579,6 +581,98 @@ the timing loop. A larger share of samples in document operations does not
 by itself imply those operations slowed down. In Phase 8.3, Automerge/Wasm
 accounted for 31–64% of simulation samples. This is a useful target for the
 next comparison, not a prediction of the speedup from changing backends.
+
+### Episode backend comparison
+
+Phase 8.4 adopted `backend: "memory"` for disposable episodes. The gates
+were identical game behavior, at least **1.5× simulation** and **1.3×
+training** throughput over the optimized Phase 8.3 runtime, and no material
+slowdown on the default path. The memory backend cleared both throughput
+gates in every game.
+
+`testGameEpisodes.ts` checks the pinned Phase 7 hashes, including RL inputs,
+masks and rewards. For the same 684 matches it compares an unrecorded
+memory run with a recorded document run at setup and after each of 4,536
+decisions: host state, status, all seats' views and menus, and applied
+rules. It compares the complete v2 records (including cursors) from recorded
+runs on both backends and verifies the memory records through `game.replay()`.
+The independent `draw-v2.json` and the 1,000-case batch also run through
+both backends in the installed Node and browser checks.
+
+#### Throughput
+
+The control used Phase 8.3 tree `20aa507d` with the same benchmark and
+environment factories as the candidates. A second isolated copy omitted
+`history.push(action)` in `HistoryManager.recordAction` but still advanced
+the timeline. That kept the history empty and avoided periodic undo saves.
+The last two rows use the same Phase 8.4 runtime, with normal document
+history or a disposable memory session.
+
+The machine and five-round procedure were the same as in the
+[shared execution comparison](#shared-execution-comparison). Each game ran
+in all four configurations, rotating the first configuration by game.
+The remeasured control was 4–7% faster than the earlier Phase 8.3 run.
+These are **decisions per second** over the full mix, including setup and
+cleanup, using the sum of per-game median times weighted by match count.
+
+| Configuration | Checked | Simulate | Record + export | Verify replay | Train |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Phase 8.3 control | 6,731 | 6,676 | 3,510 | 3,556 | 5,079 |
+| Control without undo history | 7,069 | 6,967 | 3,649 | 3,678 | 5,258 |
+| Phase 8.4 document | 7,042 | 6,847 | 3,587 | 3,619 | 5,216 |
+| Phase 8.4 memory | 16,838 | 16,117 | 6,657 | 3,432 | 9,771 |
+
+Disabling history alone gave 1.04× simulation and 1.03× training
+throughput. Memory gave **2.41× and 1.92×** against Phase 8.3, or
+**2.35× and 1.87×** against the current document backend. Recording
+with export improved 1.90× over Phase 8.3. Replay **always builds a
+document**: the memory row timed verification of memory-produced records,
+which took 3.6% longer than the control. No default document game/mode
+median took more than 3.4% longer than the control. The separate
+`benchmarkGames.ts --compare` check flagged no regressions.
+
+Times below are **ms per match**, control → memory. Training includes
+reset; the last column isolates its contribution.
+
+| Game | Simulation | Training | Training reset |
+| --- | ---: | ---: | ---: |
+| Liar’s Dice | 2.410 → 1.099 | 3.219 → 1.851 | 0.299 → 0.086 |
+| Coup | 2.857 → 1.154 | 4.240 → 2.401 | 0.309 → 0.074 |
+| Hanabi | 3.870 → 2.049 | 5.671 → 3.716 | 0.469 → 0.181 |
+| Poker | 0.475 → 0.148 | 0.625 → 0.258 | 0.248 → 0.057 |
+| Prisoner’s Dilemma | 13.203 → 4.238 | 15.005 → 5.627 | 0.392 → 0.063 |
+| Blackjack | 0.291 → 0.070 | 0.327 → 0.101 | 0.214 → 0.040 |
+| Cuttle | 11.168 → 6.053 | 14.274 → 8.880 | 0.533 → 0.143 |
+
+The full training mix saved 429 ms, of which 135 ms came from reset.
+Closing all 684 training episodes took 1.06 ms on the control and 0.83 ms
+in memory. In checked play, creation fell from 141 ms to 17 ms.
+Short games benefited most from cheaper setup. The 100-round Prisoner’s
+Dilemma runs also improved, despite spending little time in reset.
+
+#### Memory and retention
+
+Median retained JS heap per finished match across the seven games was
+**46.7 → 8.0 KiB** without recording and **66.3 → 29.0 KiB** with
+recording (Phase 8.3 → memory). Portable record sizes matched in every
+game. Memory episodes have no binary document to save.
+
+`benchmarkEpisodeMemory.ts` sampled three runs in fresh processes. These
+are medians of within-run changes after forced GC, including runtime
+allocations. RSS is for the entire process.
+
+| Workload and interval | Document heap | Memory heap | Document RSS | Memory RSS |
+| --- | ---: | ---: | ---: | ---: |
+| Counter, decisions 500 → 5,000 | +3,895 KiB | +108 KiB | +40.7 MiB | +11.5 MiB |
+| Recorded counter, decisions 500 → 5,000 | +5,902 KiB | +1,800 KiB | +82.9 MiB | +22.3 MiB |
+| Released batches, cases 1,000 → 10,000 | −2 KiB | +58 KiB | +2.3 MiB | +38.9 MiB |
+
+The current position has fixed shape in the counter. Recording still
+retains one decision per accepted move. In the batch test, each 1,000-case
+report was released before sampling. The memory process grew more in RSS
+during this interval, then leveled off near 261 MiB, below the document
+process's 298 MiB. These samples don't bound peak memory. Keeping a whole
+batch report also retains its cases and any exported records.
 
 ### Poker training comparison
 
