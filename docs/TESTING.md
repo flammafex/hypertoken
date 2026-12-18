@@ -53,6 +53,7 @@ node test/run-all.js --filter Poker       # Poker reference and bot suites
 npm run test:liars-dice                   # Reveal and privacy stress checks, 420 seeded bot games
 npm run test:coup                         # Challenge and block regressions, 200 seeded bot games
 npm run test:poker                        # Betting, privacy and 960 recorded bot hands
+npm run test:pd                           # Sealed choices, 64 parallel episodes and 91 tournament matches
 npm run release:check                      # Strict types, full suite and isolated package consumer
 ```
 
@@ -84,7 +85,7 @@ window and the recovered game across runtimes.
 #### Reference games
 
 `test/testLiarsDice.ts`, `test/testCoup.ts`, `test/testHanabi.ts`,
-`test/testPoker.ts` and `test/testPokerBot.ts` run in the default suite
+`test/testPoker.ts`, `test/testPokerBot.ts` and `test/testPrisonersDilemma.ts` run in the default suite
 and again against an isolated package installation. Compare mismatches
 to the historical revision `f539ba7` rather than regenerating fixtures
 with the new rules.
@@ -114,11 +115,19 @@ rewards, infos and terminations, before each move and at game end.
   600 chip deltas and replay all 960 hands. Shaped episodes compare the
   historical observations, masks and outcomes separately from the corrected
   reward. Seed 0 checks the fold bonus against the price before settlement.
+- `test/fixtures/prisonersDilemma09.ts` covers 64 parallel episodes, including
+  signed, fractional and all-zero payoffs. Seeds 0–15 run four configurations
+  for 1,072 rounds in total. The original tournament and CLI mock engine
+  provided the expected standings and 9,100 ordered choices across 91 pairs
+  of strategies. For reproducibility, the archived strategies' `Math.random`
+  calls used the 0.9 simulator's per-name streams, agent seed `42 + matchIndex`.
 
-The suites compare the same challenge, private exchange, hint or bet after a
+The suites compare the same challenge, private exchange, hint, bet or sealed choice after a
 fork, snapshot restore, storage resume and verified replay. `npm run test:rl`
 checks `SessionAEC` selection, per-step rewards, unchanged waiting seats,
 info transitions with and without intermediate reads, reset and cleanup.
+It also checks `SessionParallel` against a three-seat auction with sparse
+action IDs, invalid joint actions, private bids and a broken settlement rule.
 `npm run test:rl:bridge` exercises discovery before reset, private
 features, action masks, shared rewards and terminal rewards over WebSocket. See the
 [migration steps](api/migration.md#port-one-game-at-a-time).
@@ -159,10 +168,11 @@ and exchanges a replay and save with the Node.js entry point.
 `test/packageGuides.js` extracts the JavaScript and TypeScript blocks from
 the README, [quick start](quick-start.md), [TypeScript tutorial](examples/custom-game.md),
 [Liar’s Dice](examples/liars-dice.md), [Coup](examples/coup.md), [Hanabi](examples/hanabi.md), [Poker](examples/poker.md),
+[Prisoner’s Dilemma](examples/prisoners-dilemma.md),
 [replay](concepts/deterministic-replay.md), [testing](testing-games.md) and
 [MCP](ai/mcp.md) guides. It compiles the TypeScript in strict NodeNext mode
 and runs the programs against the offline installation. A real stdio client
-observes Bo's hand, submits a bid and checks the winner. All four reference games
+observes Bo's hand, submits a bid and checks the winner. All five reference games
 and their conformance tests are copied into the consumer as TypeScript, without
 the checkout's `tsconfig.json` paths, source loader or other examples.
 
@@ -183,8 +193,9 @@ CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" npm ru
 This serves the installed module unchanged on a temporary loopback port and
 launches headless Chrome with a fresh profile. It checks the [browser quick
 start](browser/index.md#run-the-quick-start-in-a-browser) and the compiled
-[Hanabi](examples/hanabi.md#follow-a-hint-through-a-draw) and
-[Poker](examples/poker.md#follow-a-short-all-in-call) guides against Node's
+[Hanabi](examples/hanabi.md#follow-a-hint-through-a-draw),
+[Poker](examples/poker.md#follow-a-short-all-in-call) and
+[Prisoner’s Dilemma](examples/prisoners-dilemma.md#follow-a-sealed-choice) guides against Node's
 results and runs conformance with IndexedDB. An invalid executable, early exit,
 timeout or mismatch fails the check.
 
@@ -365,6 +376,22 @@ Keeping only the nine drawable cards after the full shuffle cut the new
 hand times from 1.192 and 1.469 ms, respectively. The remaining gap includes
 creating and closing a match per hand, committing each decision and producing
 private frames. The comparison measures that whole loop.
+
+### Prisoner’s Dilemma training comparison
+
+On macOS with Node.js 26.14.0, the standalone parallel wrapper at `f539ba7`
+took **0.00175 ms per round** and `SessionParallel` took **0.166 ms**.
+The old wrapper updated two scores and an in-memory history directly.
+The new path commits two checked decisions and produces two seat projections
+per round. Recording was off. This is an end-to-end comparison, not a timing
+of any individual operation.
+
+Warm each environment with ten 100-round episodes. Take the median of
+three runs of 40 episodes, calling `reset(seed)` for seeds 0–39 and `close()`
+at the end of each run. Start `next = mulberry32(seed + 100)` at each reset.
+Choose `Math.floor(next() * 2)` once per seat in roster order and submit both
+actions together. In all runs, the 4,000 rounds paid `player_0` 9,049 points
+and `player_1` 8,919 points.
 
 ## Test File Locations
 

@@ -87,6 +87,9 @@ without private rule traces or diagnostics.
 
 Keep each adapter alive between observation and play. After a stale selection,
 read a new menu and choose again. See [all three at one table](../examples/custom-game.md#player-adapters).
+For a whole training episode, `/rl` provides [SessionAEC](../ai/rl-environments.md#host-a-defined-game)
+for turns and [SessionParallel](../ai/rl-environments.md#host-simultaneous-rounds)
+for sealed, simultaneous rounds.
 
 ## Simulation and replay
 

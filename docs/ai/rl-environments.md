@@ -57,6 +57,7 @@ Import the environment classes and their types from `hypertoken-monorepo/rl`:
 | `AECEnvironment` | Agents take turns. `agentSelection()` identifies the actor and `observe(agent)` returns that seat's numeric features. |
 | `SessionAEC` | An AEC host for a `defineGame()` match with one RL adapter per seat. |
 | `ParallelEnvironment` | One action dictionary advances a simultaneous round; `step()` returns maps keyed by agent. |
+| `SessionParallel` | A parallel host for a `defineGame()` match in which every seat commits once per round. |
 
 | Environment | Interface | Episode |
 |---|---|---|
@@ -67,7 +68,7 @@ Import the environment classes and their types from `hypertoken-monorepo/rl`:
 | [Coup](../examples/coup.md) (`CoupAEC`) | AEC | First eligible responder, private exchanges, 120 features and 40 fixed action slots. |
 | [Liar's Dice](../examples/liars-dice.md) (`LiarsDiceAEC`) | AEC | Escalating bids about hidden dice; last player with dice wins. |
 | [Poker](../examples/poker.md#train-a-policy) (`PokerAEC`) | AEC | One fresh heads-up hand; 20 or 73 features, 6 or 10 action slots, net chip reward with optional shaping. |
-| [Prisoner's Dilemma](../examples/prisoners-dilemma.md) (`PrisonersDilemmaParallel`) | Parallel | A fixed number of simultaneous cooperate/defect rounds in TypeScript. |
+| [Prisoner's Dilemma](../examples/prisoners-dilemma.md#train-both-seats) (`PrisonersDilemmaParallel`) | Parallel | Five features, two choices, and a payoff for each completed round. |
 
 Call `await env.reset(seed)` before play. For a controlled run, keep policy randomness separate from game randomness and record the environment configuration, reset seed, and sequence of actions. For a turn-based policy, inspect `actionMask(agent)` on every turn; Cuttle's target action IDs, for example, depend on the current legal choices. AEC `last()` consumes only that agent's accrued reward, and `last(agent)` allows terminal reads after `agents` becomes empty.
 
@@ -108,6 +109,38 @@ same encoding and action space. See `CoupAEC.ts`, `HanabiAEC.ts`,
   stay empty until the first step.
 - `observe()` and `actionMask()` return copies. Each seat's frame is read
   at most once per position. Only `step()` advances the match.
+
+## Host simultaneous rounds
+
+Extend `SessionParallel<View, Moves>` from `hypertoken-monorepo/rl` for
+games where **every** player acts once per round. Pass `players`, `policy`,
+`createMatch` and an optional `seed` as for `SessionAEC`. Implement
+`render()` using `this.current(agent)` to read that seat's last published
+observation. The environment owns the match for the episode.
+
+1. `await env.reset(seed)` returns the opening observations by player.
+   At every live round boundary the full roster must be active and each
+   seat must have at least one legal move. Read `env.actionMask(agent)`
+   and select one policy slot per player.
+2. `await env.step({ Ada: 1, Bo: 0 })` checks the exact roster and resolves
+   all slots against the starting menus before submitting anything. A
+   missing, extra, masked or non-integer action rejects the step. Correct
+   the map and retry the same round.
+3. The host submits those commands through the bound sessions in `players`
+   order, irrespective of dictionary order. The definition must **seal**
+   the choices and keep the other seats' commands legal until the last
+   submission. Each decision is committed separately and can be replayed.
+   If a definition rejects a captured command mid-round, the host closes
+   the episode. Start a new one with `reset()`.
+4. Only after all decisions settle does the host publish `observations`,
+   `rewards`, `infos`, `terminations` and `truncations`. The same
+   `RLPlayerOptions` used by a single seat run once per seat per boundary.
+   `before` and `after` span a whole round. The final result includes all
+   players, with no legal actions left. `env.agents` is then empty.
+
+See [Prisoner’s Dilemma](../examples/prisoners-dilemma.md#train-both-seats)
+for a complete episode. Use `SessionAEC` instead when a response from one
+player can cancel another player's opportunity to act, as in Coup.
 
 ## Run an episode
 

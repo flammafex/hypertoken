@@ -124,6 +124,10 @@ npm run poker
 
 For browser play, follow the [Blackjack](examples/blackjack.md), [Cuttle](examples/cuttle.md) or [Poker](examples/poker.md) instructions.
 
+To compare strategies in [Prisoner’s Dilemma](examples/prisoners-dilemma.md),
+run `npm run prisoners-dilemma` for the demo or
+`npm run pd:tournament -- --seed=42 --rounds=50` for all 91 pairings.
+
 ## Let an LLM play
 
 ```bash

@@ -72,16 +72,17 @@ recorded continuation](../testing-games.md) with the new build.
 ## Port one game at a time
 
 Use a decision that changes both public and private information as your
-first end-to-end check. The checkout has four worked examples:
+first end-to-end check. The checkout has five worked examples:
 [a Liar’s Dice challenge](../examples/liars-dice.md#what-a-seat-can-see),
 [a private exchange in Coup](../examples/coup.md#follow-a-private-exchange),
-[a Hanabi hint through a draw](../examples/hanabi.md#follow-a-hint-through-a-draw)
-and [a short all-in call in Poker](../examples/poker.md#follow-a-short-all-in-call).
+[a Hanabi hint through a draw](../examples/hanabi.md#follow-a-hint-through-a-draw),
+[a short all-in call in Poker](../examples/poker.md#follow-a-short-all-in-call)
+and [a sealed choice in Prisoner’s Dilemma](../examples/prisoners-dilemma.md#follow-a-sealed-choice).
 
 1. **Capture the old behavior first.** Save setup inputs, seeds, decisions,
    each seat's view and ordered choices, and any policy features, masks and
    rewards. Include a terminal turn. The `liarsDice09.ts`, `coup09.ts`,
-   `hanabi09.ts` and `poker09.ts` files under `test/fixtures/` come from the previous
+   `hanabi09.ts`, `poker09.ts` and `prisonersDilemma09.ts` files under `test/fixtures/` come from the previous
    implementations, independently of the new replay code.
 2. **Move the rules into one definition.** Put setup and draws in callbacks
    that use `random`. Preserve the draw order and mapping if seeds must match.
@@ -99,7 +100,7 @@ and [a short all-in call in Poker](../examples/poker.md#follow-a-short-all-in-ca
    a random move. Submit it to each continuation and compare the resulting
    state and record. Verify the record, then corrupt a checkpoint and check
    that replay reports the right decision. See `test/testLiarsDice.ts`,
-   `test/testCoup.ts`, `test/testHanabi.ts` and `test/testPoker.ts`.
+   `test/testCoup.ts`, `test/testHanabi.ts`, `test/testPoker.ts` and `test/testPrisonersDilemma.ts`.
 5. **Run the real consumers.** Exercise the browser and bridge and compile
    the example against an installed package. Once the fixtures agree, remove
    the old rules and keep those comparisons as regression tests. If you
@@ -118,6 +119,21 @@ Choose a priority policy on the host. For a [Coup response window](../examples/c
 a single pass means *everyone declined*. Collect provisional answers before
 submitting that pass. For training, [SessionAEC](../ai/rl-environments.md#host-a-defined-game)
 and `simulateMatch` select the first active seat.
+
+### When everyone must choose
+
+Keep pending moves in the position. Remove each player from `activePlayers`
+as they commit and project only their own pending choice. Once all choices
+are in, settle them in one rule and clear the pending moves. Test that
+substituting a different first move leaves the other seat's entire
+observation unchanged. A record can stop after that first decision.
+
+In Prisoner’s Dilemma, replace `createGame(engine, { rounds })` with
+`await prisonersDilemma.create({ maxRounds, agentNames })` and
+`new Tournament(engine, ...)` with `runTournament(strategies, { rounds, seed })`.
+`PrisonersDilemmaParallel` now uses [SessionParallel](../ai/rl-environments.md#host-simultaneous-rounds).
+Always supply both actions; a missing action no longer defaults to cooperation.
+Await `env.close()` when done.
 
 ### When the team wins or scores together
 

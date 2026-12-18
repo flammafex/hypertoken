@@ -10,19 +10,20 @@ Pick a game to play in the terminal or browser, hand to an LLM, or use for agent
 | [Hanabi](hanabi.md) | Seat sessions in TypeScript | Per-seat MCP and RL adapters, AEC with shared rewards, seeded simulation and replay |
 | [Coup](coup.md) | Ouster in the browser against 1–5 bots | Per-seat MCP and RL adapters, AEC, seeded simulation and replay |
 | [Liar’s Dice](liars-dice.md) | Browser against 1–5 bots | Per-seat MCP and RL adapters, AEC, seeded simulation and replay |
-| [Prisoner’s Dilemma](prisoners-dilemma.md) | Demo and strategy tournament | Parallel environment in TypeScript |
+| [Prisoner’s Dilemma](prisoners-dilemma.md) | Demo and seeded tournament with 14 strategies | Per-seat MCP and RL adapters, simultaneous rounds in TypeScript, simulation and replay |
 
 [MCP](../ai/mcp.md) exposes moves as tools. AEC (agent-environment cycle) is the turn-based [RL interface](../ai/rl-environments.md); all six AEC environments can also run through the [Python bridge](../ai/python-bridge.md).
 
 ## Build your own
 
-[Liar’s Dice](liars-dice.md), [Coup](coup.md), [Hanabi](hanabi.md) and [Poker](poker.md) show
+Five reference games show
 how to [port an existing game](../api/migration.md#port-one-game-at-a-time)
 so player adapters, simulations and training share one definition. Start
-with Liar’s Dice for private rolls and public reveals, Coup for
+with [Liar’s Dice](liars-dice.md) for private rolls and public reveals, Coup for
 [response windows](coup.md#response-windows) where several players can act,
-Hanabi for [hints and shared rewards](hanabi.md#what-a-seat-can-see), or
-Poker for [settlement and carrying stacks across hands](poker.md#follow-a-short-all-in-call).
+Hanabi for [hints and shared rewards](hanabi.md#what-a-seat-can-see),
+Poker for [settlement and carrying stacks across hands](poker.md#follow-a-short-all-in-call),
+or Prisoner’s Dilemma for [sealed choices](prisoners-dilemma.md#follow-a-sealed-choice).
 
 The [TypeScript tutorial](custom-game.md) uses a stone-taking game to teach
 move validation and scoring, then a three-seat auction to teach private

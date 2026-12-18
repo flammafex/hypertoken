@@ -79,7 +79,7 @@ Use [player adapters](docs/examples/custom-game.md#player-adapters) to mix a hum
 | [Hanabi](docs/examples/hanabi.md) | Follow a hint through a draw, train a cooperative AEC policy, or simulate and replay a team game |
 | [Coup](docs/examples/coup.md) | Play Ouster in the browser, answer a claim from an MCP or RL seat, or simulate and replay a private exchange |
 | [Liar’s Dice](docs/examples/liars-dice.md) | One `defineGame()` for browser play, bots, MCP and RL seats, AEC, simulation and replay |
-| [Prisoner’s Dilemma](docs/examples/prisoners-dilemma.md) | `npm run prisoners-dilemma`, `npm run pd:tournament`, or simultaneous RL in TypeScript |
+| [Prisoner’s Dilemma](docs/examples/prisoners-dilemma.md) | Replay a sealed choice, train both seats with `SessionParallel`, or run a seeded `npm run pd:tournament` |
 
 ## Advanced: state, sync & multiplayer
 

@@ -71,6 +71,7 @@ const requiredFiles = [
   "package/dist/engine/PlayerAdapter.d.ts",
   "package/dist/ai/interface/RLPlayer.d.ts",
   "package/dist/ai/interface/SessionAEC.d.ts",
+  "package/dist/ai/interface/SessionParallel.d.ts",
   "package/dist/mcp/PlayerTools.d.ts",
   "package/dist/mcp/PlayerServer.d.ts",
   "package/dist/network/PeerConnection.js",
@@ -91,6 +92,11 @@ const requiredFiles = [
   "package/dist/examples/poker/PokerBot.js",
   "package/dist/examples/poker/PokerAEC.js",
   "package/dist/examples/poker/index.d.ts",
+  "package/dist/examples/prisoners-dilemma/PrisonersDilemmaGame.js",
+  "package/dist/examples/prisoners-dilemma/PrisonersDilemmaParallel.js",
+  "package/dist/examples/prisoners-dilemma/strategies.js",
+  "package/dist/examples/prisoners-dilemma/tournament.js",
+  "package/dist/examples/prisoners-dilemma/index.d.ts",
   "package/LICENSE",
   "package/NOTICE",
   "package/README.md",
@@ -215,7 +221,9 @@ import { FilesystemAdapter } from "${packageJson.name}/storage/filesystem";
 import { IndexedDBAdapter } from "${packageJson.name}/storage/indexeddb";
 import { PeerConnection, type SyncTransport } from "${packageJson.name}/network";
 import { createPlayerMcpServer } from "${packageJson.name}/mcp";
-import { terminalReward, type RLTransition, type StepResult } from "${packageJson.name}/rl";
+import {
+  terminalReward, type RLTransition, type StepResult, SessionParallel, type SessionParallelOptions, type ParallelStepResult,
+} from "${packageJson.name}/rl";
 import { defineGame as webGame } from "${packageJson.name}/browser";
 // @ts-expect-error Engine is an advanced import
 import { Engine as RootEngine } from "${packageJson.name}";
@@ -303,6 +311,20 @@ const rules: GameDefinition<{ total: number }, Moves, { start: number }, View> =
 };
 async function play() {
   const game: CompiledGame<{ total: number }, Moves, { start: number }, View> = defineGame(rules);
+  const simultaneous: SessionParallelOptions<View, Moves> = {
+    players: ["Ada"], createMatch: seed => game.create({ start: 1 }, { seed }),
+    policy: { actionCount: 2, observationSize: 1, encode: source => [source.view.score / 10] },
+  };
+  class Parallel extends SessionParallel<View, Moves> {
+    constructor() { super(simultaneous); }
+    render() { const score: number = this.current("Ada").view.score; }
+  }
+  const parallel = new Parallel();
+  await parallel.reset(7);
+  const round: ParallelStepResult = await parallel.step({ Ada: 0 });
+  // @ts-expect-error parallel actions are numeric slots, not game commands
+  await parallel.step({ Ada: { type: "reset" } });
+  await parallel.close();
   const createOptions = { seed: 42, record: true } satisfies GameCreateOptions;
   const match = await game.create({ start: 1 }, createOptions);
   const independent = match.fork();
@@ -703,6 +725,7 @@ strictEqual(typeof network.ConsensusCore, "function");
 strictEqual(typeof network.AuthoritativeServer, "function");
 strictEqual(typeof rl.AECEnvironment, "function");
 strictEqual(typeof rl.SessionAEC, "function");
+strictEqual(typeof rl.SessionParallel, "function");
 strictEqual(rl.createRLAdapter, pkg.createRLAdapter);
 strictEqual(advanced.listActions().length, 81);
 globalThis.crypto ??= webcrypto;

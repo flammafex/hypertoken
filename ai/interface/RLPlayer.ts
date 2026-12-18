@@ -72,6 +72,17 @@ export function createRLAdapter<View, Moves>(
   options: RLPlayerOptions<View, Moves>,
   { fromStart = false }: RLBinding = {},
 ): PlayerAdapter<RLPlayerFrame> {
+  const project = createRLProjection(options, fromStart ? undefined : session.observe());
+  return indexedAdapter(session, (source, menuId) => {
+    const { actions, ...values } = project(source);
+    return { frame: Object.freeze({ player: source.player, menuId, ...values }), actions };
+  });
+}
+
+/** Internal: keep the exact command for each policy slot alongside the frame that offered it. */
+export function createRLProjection<View, Moves>(
+  options: RLPlayerOptions<View, Moves>, before?: PlayerObservation<View, Moves>,
+) {
   const { observationSize, actionCount, encode, actionId, reward = terminalReward, info } = options;
   if (!Number.isSafeInteger(observationSize) || observationSize < 1 ||
       !Number.isSafeInteger(actionCount) || actionCount < 1) {
@@ -79,10 +90,8 @@ export function createRLAdapter<View, Moves>(
   }
   // Rewards accrue from the seat's position when the policy joins. A seat
   // that only looks on its own turn still collects what happened between.
-  let before = fromStart ? undefined : session.observe();
-
-  return indexedAdapter(session, (source, menuId) => {
-    const { player, status, legalMoves } = source;
+  return (source: PlayerObservation<View, Moves>) => {
+    const { status, legalMoves } = source;
     const features = adapterValue("RL encoding", () => encode(source));
     if (!Array.isArray(features) || features.length !== observationSize) {
       throw new TypeError(`Expected ${observationSize} observation features.`);
@@ -105,13 +114,11 @@ export function createRLAdapter<View, Moves>(
       if (!isPlainObject(value)) throw new TypeError("RL info must be a plain object.");
       return snapshot(value, { label: "RL info" });
     }) : noInfo;
-    Object.freeze(observation);
-    const frame = Object.freeze({
-      player, menuId, observation, actionMask: Object.freeze(actions.map(Boolean)),
-      reward: signal, terminated: status.phase === "finished", truncated: false, info: details,
-    });
     // Advance only once the whole frame is valid, so a failed read loses nothing.
     before = source;
-    return { frame, actions };
-  });
+    return {
+      actions, observation: Object.freeze(observation), actionMask: Object.freeze(actions.map(Boolean)),
+      reward: signal, terminated: status.phase === "finished", truncated: false, info: details,
+    };
+  };
 }

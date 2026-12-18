@@ -60,6 +60,7 @@ const CATEGORIES = {
     { file: 'testHanabi.ts' },
     { file: 'testPoker.ts' },
     { file: 'testPokerBot.ts', timeoutMs: 180_000 },
+    { file: 'testPrisonersDilemma.ts' },
   ],
   safety: [
     { file: 'testDispatchOutcomes.ts' },
@@ -110,7 +111,6 @@ const CATEGORIES = {
   rl: [
     { file: 'testRLInterfaces.ts' },
     { file: 'testRLBridge.ts' },
-    { file: '../examples/prisoners-dilemma/testPD.js' },
   ],
 };
 

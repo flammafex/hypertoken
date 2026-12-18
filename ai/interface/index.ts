@@ -41,6 +41,7 @@ export {
   ParallelEnvironment,
   type ParallelStepResult,
 } from "./PettingZooParallel.js";
+export { SessionParallel, type SessionParallelOptions } from "./SessionParallel.js";
 
 // ONNX inference agent (browser/Node.js)
 export {

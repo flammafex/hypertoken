@@ -17,7 +17,7 @@
 import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert";
 import { defineGame } from "hypertoken-monorepo";
 import { mulberry32, RuleEngine } from "hypertoken-monorepo/engine";
-import { SessionAEC } from "hypertoken-monorepo/rl";
+import { SessionAEC, SessionParallel } from "hypertoken-monorepo/rl";
 import type { Observation, Space } from "../ai/interface/Gym.js";
 import type { AECEnvironment } from "../ai/interface/PettingZoo.js";
 import { BlackjackAEC } from "../examples/blackjack/BlackjackAEC.js";
@@ -28,7 +28,7 @@ import { HanabiAEC } from "../examples/hanabi/HanabiAEC.js";
 import { LiarsDiceAEC } from "../examples/liars-dice/LiarsDiceAEC.js";
 import { PokerAEC } from "../examples/poker/PokerAEC.js";
 import { VectorizedPoker } from "../examples/poker/VectorizedPoker.js";
-import { PrisonersDilemmaParallel, PAYOFFS } from "../examples/prisoners-dilemma/PrisonersDilemmaParallel.js";
+import { PrisonersDilemmaParallel, PAYOFFS } from "../examples/prisoners-dilemma/index.js";
 import { sealedBids, type Moves as BidMoves, type View as BidView } from "./fixtures/sealedBids.js";
 
 let passed = 0;
@@ -338,6 +338,103 @@ async function main(): Promise<void> {
     for (const seed of [7, 42, 123]) deepStrictEqual(await episode(seed), await episode(seed));
   });
 
+  await test("SessionParallel captures every legal slot before playing and publishes only complete rounds", async () => {
+    const bids = defineGame(sealedBids);
+    const players = ["Cy", "Alice", "Bob"];
+    const createMatch = (seed?: number) => bids.create({ opponent: 5, third: 3 }, { seed, record: true });
+    const games: Awaited<ReturnType<typeof createMatch>>[] = [];
+    const observed: string[] = [];
+    class Auction extends SessionParallel<BidView, BidMoves> {
+      constructor(roster = players) {
+        super({
+          players: roster,
+          async createMatch(seed) {
+            const match = await createMatch(seed);
+            games.push(match);
+            const rules = new RuleEngine(match.engine);
+            match.engine.useRuleEngine(rules);
+            rules.addRule("after-bid", () => true, () => new Promise<void>(resolve => setImmediate(resolve)));
+            return match;
+          },
+          policy: {
+            observationSize: 1, actionCount: 4,
+            encode({ view, status }) {
+              observed.push(status.phase === "playing" ? status.activePlayers.join(",") : "finished");
+              return [(view.bid ?? 0) / 10];
+            },
+            actionId: move => move.type === "pass" ? 0 : move.payload.slot + 2,
+            info: ({ before, after }) => ({ from: before?.status.phase ?? null, bid: after.view.bid }),
+          },
+        });
+      }
+      render() {}
+    }
+    const partial = new Auction(["Alice", "Bob"]);
+    await rejects(partial.reset(0), /every player/);
+    strictEqual(games[0].engine.isClosed, true);
+    const env = new Auction();
+    deepStrictEqual(env.possibleAgents, players);
+    strictEqual(env.actionSpace("Bob").n, 4);
+    await rejects(env.step({}), /Reset/);
+    try {
+      const initial = await env.reset(-1);
+      strictEqual(games[1].seed, 0xffffffff);
+      initial.Alice[0] = 100;
+      env.actionMask("Alice").fill(false);
+      deepStrictEqual(env.actionMask("Alice"), [true, false, true, true]);
+      deepStrictEqual(env.actionMask("Bob"), [true, false, true, false]);
+      const valid = { Bob: 2, Alice: 3, Cy: 0 };
+      const invalidActions: Record<string, number>[] = [
+        { Alice: 3, Cy: 0 }, { ...valid, unknown: 0 }, { Alice: 3, Cy: 0, unknown: 2 },
+        { ...valid, Bob: 3 }, { ...valid, Bob: 0.5 }, { ...valid, Bob: NaN },
+      ];
+      for (const invalid of invalidActions) await rejects(env.step(invalid));
+      strictEqual(games[1].exportRecord().decisions.length, 0, "bad last action must not commit earlier seats");
+      const pending = env.step(valid);
+      valid.Bob = 0;
+      await rejects(env.step(valid), /busy/);
+      deepStrictEqual(env.state(), { Alice: [0], Bob: [0], Cy: [0] });
+      const result = await pending;
+      deepStrictEqual(observed, [...Array(3).fill("Alice,Bob,Cy"), ...Array(3).fill("finished")]);
+      deepStrictEqual(result.observations, { Alice: [0.7], Bob: [0.5], Cy: [0] });
+      deepStrictEqual(result.rewards, { Alice: 1, Bob: -1, Cy: -1 });
+      deepStrictEqual(result.infos.Bob, { from: "playing", bid: 5 });
+      deepStrictEqual(games[1].exportRecord().decisions.map(d => d.player), players);
+      deepStrictEqual(env.agents, []);
+      await rejects(env.step(valid), /Reset/);
+      await env.reset(42);
+      strictEqual(games[1].engine.isClosed, true);
+      deepStrictEqual(env.agents, players);
+    } finally {
+      await env.close();
+    }
+    strictEqual(games[2].engine.isClosed, true);
+    deepStrictEqual(env.state(), {});
+  });
+
+  await test("SessionParallel releases a match if a definition invalidates another seat's choice", async () => {
+    const broken = defineGame({
+      ...sealedBids,
+      rules: [{ name: "premature", resolve: ({ state }) => state.winners ? undefined : { ...state, winners: [] } }],
+    });
+    const match = await broken.create({ opponent: 3 }, { seed: 1 });
+    class Auction extends SessionParallel<BidView, BidMoves> {
+      constructor() {
+        super({
+          players: ["Alice", "Bob"], createMatch: async () => match,
+          policy: { observationSize: 1, actionCount: 3, encode: () => [0] },
+        });
+      }
+      render() {}
+    }
+    const env = new Auction();
+    await env.reset();
+    await rejects(env.step({ Alice: 0, Bob: 0 }), /rejected for Bob/);
+    strictEqual(match.engine.isClosed, true);
+    deepStrictEqual(env.state(), {});
+    deepStrictEqual(env.agents, []);
+  });
+
   await test("Prisoner's Dilemma: simultaneous actions and payoff totals", async () => {
     const env = new PrisonersDilemmaParallel({ maxRounds: 25 });
     async function episode(seed: number) {
@@ -370,8 +467,11 @@ async function main(): Promise<void> {
       deepStrictEqual(env.getStatistics().scores, scores);
       return trace;
     }
-    deepStrictEqual(await episode(42), await episode(42));
-    env.close();
+    try {
+      deepStrictEqual(await episode(42), await episode(42));
+    } finally {
+      await env.close();
+    }
   });
 
   console.log(`\n${passed} passed, ${failed} failed`);

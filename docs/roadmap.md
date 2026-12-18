@@ -29,8 +29,13 @@ framework work; they are independent of the [versions inside saved data](api/mig
 4. [Poker](examples/poker.md) checks chip conservation across hands, private
    cards through a river fold, split pots, uncalled bets and hands that end
    before the first decision.
+5. [Prisoner’s Dilemma](examples/prisoners-dilemma.md) checks simultaneous
+   choices, replay from a sealed decision and seeded strategy tournaments.
 
-All four use [SessionAEC](ai/rl-environments.md#host-a-defined-game) for training.
+The first four use [SessionAEC](ai/rl-environments.md#host-a-defined-game)
+for training. Prisoner’s Dilemma uses [SessionParallel](ai/rl-environments.md#host-simultaneous-rounds):
+the host captures all choices before playing any, then reports one transition
+per seat for the completed round.
 
 The [migration pattern](api/migration.md#port-one-game-at-a-time) includes
 fixtures from the previous game and an isolated package consumer.
@@ -48,10 +53,11 @@ once, even when a private move leaves a waiting seat's frame unchanged.
 
 Training throughput remains an open issue. In a local comparison over 400
 seeded hands, basic Poker took 0.89 ms per hand with `SessionAEC`, versus
-0.03 ms in the standalone game. See the Poker benchmark in `docs/TESTING.md`
-in the checkout for the workload and chip totals.
+0.03 ms in the standalone game. Prisoner’s Dilemma took 0.166 ms per
+two-decision round versus 0.00175 ms for the old in-memory wrapper. See
+`docs/TESTING.md` in the checkout for the workloads and payoff totals.
 
-Prisoner’s Dilemma, Blackjack and Cuttle follow. The game definition,
+Blackjack and Cuttle follow. The game definition,
 sessions and adapters are not yet stable: Cuttle's authoritative server will
 be the first network path to use them.
 

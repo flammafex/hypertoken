@@ -14,32 +14,15 @@
  * limitations under the License.
  */
 
-import type { GameObservations } from "../../engine/GameDefinition.js";
 import type { PlayerAdapter } from "../../engine/PlayerAdapter.js";
 import type { GameStatus, PlayerObservation } from "../../engine/PlayerObservation.js";
-import type { PlayerSession } from "../../engine/PlayerSession.js";
 import type { ActionID, Observation, Space } from "./Gym.js";
 import { AECEnvironment } from "./PettingZoo.js";
-import { createRLAdapter, type RLPlayerFrame, type RLPlayerOptions } from "./RLPlayer.js";
+import { createRLAdapter, type RLPlayerFrame } from "./RLPlayer.js";
+import { closeEpisode, episodePlayers, episodeSeed, featureSpace, type Episode, type SessionOptions } from "./SessionEpisode.js";
 
-interface Episode<View, Moves> extends GameObservations<View, Moves> {
-  forPlayer(player: string): PlayerSession<View, Moves>;
-  whenIdle(): Promise<void>;
-  close(): Promise<void>;
-}
-
-export interface SessionAECOptions<View, Moves> {
-  /** Fixed roster and spaces are available to the bridge before the first reset. */
-  readonly players: readonly string[];
-  /**
-   * Encodes every seat; features default to [0, 1]. Custom reward and info
-   * callbacks see each seat's successive frames, including while it waits.
-   */
-  readonly policy: RLPlayerOptions<View, Moves>;
-  readonly seed?: number;
-  /** Create a fresh match. Only this environment may advance it. */
-  readonly createMatch: (seed?: number) => Promise<Episode<View, Moves>>;
-}
+/** Custom reward and info callbacks see successive frames even while a seat waits. */
+export type SessionAECOptions<View, Moves> = SessionOptions<View, Moves>;
 
 /** Turn-based host for defined games. The first active seat answers each decision. */
 export abstract class SessionAEC<View, Moves> extends AECEnvironment {
@@ -50,15 +33,11 @@ export abstract class SessionAEC<View, Moves> extends AECEnvironment {
 
   protected constructor(private readonly options: SessionAECOptions<View, Moves>) {
     super();
-    this._possibleAgents = [...options.players];
-    if (!this._possibleAgents.length || new Set(this._possibleAgents).size !== this._possibleAgents.length) {
-      throw new RangeError("Expected a nonempty roster of distinct players");
-    }
+    this._possibleAgents = episodePlayers(options.players);
   }
 
   observationSpace(_agent: string): Space {
-    const n = this.options.policy.observationSize;
-    return { shape: [n], low: new Array(n).fill(0), high: new Array(n).fill(1) };
+    return featureSpace(this.options.policy.observationSize);
   }
 
   actionSpace(_agent: string): Space {
@@ -66,10 +45,9 @@ export abstract class SessionAEC<View, Moves> extends AECEnvironment {
   }
 
   async reset(seed = this.options.seed): Promise<void> {
-    // Bridge seeds are integers. Only their low word enters the match.
-    if (seed !== undefined && !Number.isSafeInteger(seed)) throw new TypeError("Expected an integer seed");
+    const next = episodeSeed(seed);
     await this.close();
-    this.match = await this.options.createMatch(seed === undefined ? undefined : seed >>> 0);
+    this.match = await this.options.createMatch(next);
     try {
       await this.match.whenIdle();
       // Bound as the match is created, each seat's first frame includes setup.
@@ -166,9 +144,6 @@ export abstract class SessionAEC<View, Moves> extends AECEnvironment {
     this.reported = false;
     this._agents = [];
     this._currentAgent = "";
-    if (match) {
-      await match.whenIdle();
-      await match.close();
-    }
+    await closeEpisode(match);
   }
 }

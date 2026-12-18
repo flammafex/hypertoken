@@ -164,7 +164,7 @@ export abstract class ParallelEnvironment {
   /**
    * Cleans up any resources used by the environment.
    */
-  abstract close(): void;
+  abstract close(): void | Promise<void>;
 
   // === Protected Helpers ===
 
@@ -182,12 +182,7 @@ export abstract class ParallelEnvironment {
   protected resetState(agents: string[]): void {
     this._possibleAgents = [...agents];
     this._agents = [...agents];
-    this._terminations = {};
-    this._truncations = {};
-
-    for (const agent of agents) {
-      this._terminations[agent] = false;
-      this._truncations[agent] = false;
-    }
+    this._terminations = Object.fromEntries(agents.map(agent => [agent, false]));
+    this._truncations = { ...this._terminations };
   }
 }
