@@ -28,7 +28,8 @@
  * - Batch game execution for efficiency
  */
 
-import { PokerAEC, PokerAECConfig } from "./PokerAEC.js";
+import { mulberry32 } from "hypertoken-monorepo/engine";
+import { PokerAEC, type PokerAECConfig } from "./PokerAEC.js";
 
 /**
  * Policy function type - takes observation and valid actions, returns action
@@ -36,19 +37,15 @@ import { PokerAEC, PokerAECConfig } from "./PokerAEC.js";
 export type PolicyFunction = (
   observation: number[],
   validActions: boolean[],
-  info: PolicyInfo
+  info: PolicyInfo,
+  /** This seat's seeded stream, separate from the deck and opponent. */
+  random: () => number
 ) => number;
 
 /**
  * Additional info passed to policy functions
  */
-export interface PolicyInfo {
-  agentName: string;
-  phase: string;
-  pot: number;
-  myChips: number;
-  oppChips: number;
-}
+export type PolicyInfo = ReturnType<PokerAEC["getPolicyInfo"]>;
 
 /**
  * Match result
@@ -90,15 +87,16 @@ export interface SelfPlayStats {
 export function randomPolicy(
   _obs: number[],
   validActions: boolean[],
-  _info: PolicyInfo
+  _info: PolicyInfo,
+  random: () => number
 ): number {
   const valid = validActions.map((v, i) => v ? i : -1).filter(i => i >= 0);
   if (valid.length === 0) return 0;
-  return valid[Math.floor(Math.random() * valid.length)];
+  return valid[Math.floor(random() * valid.length)];
 }
 
 /**
- * Call-station policy - never folds, always calls/checks
+ * Call-station policy - check or call when possible, otherwise fold
  */
 export function callStationPolicy(
   _obs: number[],
@@ -117,10 +115,11 @@ export function callStationPolicy(
 export function aggressivePolicy(
   _obs: number[],
   validActions: boolean[],
-  _info: PolicyInfo
+  _info: PolicyInfo,
+  random: () => number
 ): number {
   // 70% raise, 20% call/check, 10% fold
-  const roll = Math.random();
+  const roll = random();
 
   if (roll < 0.7) {
     // Try to raise - find highest available raise
@@ -146,7 +145,8 @@ export function aggressivePolicy(
 export function tagPolicy(
   obs: number[],
   validActions: boolean[],
-  info: PolicyInfo
+  info: PolicyInfo,
+  random: () => number
 ): number {
   // Use observation features to make decisions
   // Assumes rich observations where obs[0-3] are hole card features
@@ -161,7 +161,7 @@ export function tagPolicy(
   if (info.phase === "preflop") {
     if (handStrength < 0.4) {
       // Weak hand - usually fold, sometimes call
-      if (Math.random() < 0.8) {
+      if (random() < 0.8) {
         if (validActions[1]) return 1; // check if possible
         return 0; // fold
       }
@@ -189,7 +189,7 @@ export function tagPolicy(
 export function createModelPolicy(
   predict: (observation: number[]) => number[]
 ): PolicyFunction {
-  return (obs: number[], validActions: boolean[], _info: PolicyInfo): number => {
+  return (obs, validActions, info, random) => {
     // Get action probabilities from model
     const probs = predict(obs);
 
@@ -199,19 +199,19 @@ export function createModelPolicy(
 
     if (sum <= 0) {
       // Fallback to random valid action
-      return randomPolicy(obs, validActions, _info);
+      return randomPolicy(obs, validActions, info, random);
     }
 
     // Normalize and sample
     const normalized = maskedProbs.map(p => p / sum);
-    const roll = Math.random();
+    const roll = random();
     let cumsum = 0;
     for (let i = 0; i < normalized.length; i++) {
       cumsum += normalized[i];
       if (roll < cumsum) return i;
     }
 
-    return normalized.length - 1;
+    return validActions.findIndex(Boolean);
   };
 }
 
@@ -235,6 +235,7 @@ export class SelfPlayManager {
   private config: Required<SelfPlayConfig>;
   private stats: SelfPlayStats;
   private matchHistory: MatchResult[] = [];
+  private readonly streams: (() => number)[];
 
   constructor(config: SelfPlayConfig = {}) {
     this.config = {
@@ -243,6 +244,8 @@ export class SelfPlayManager {
       seed: config.seed ?? Date.now(),
     };
 
+    const random = mulberry32(this.config.seed);
+    this.streams = [mulberry32(random() * 2 ** 32), mulberry32(random() * 2 ** 32)];
     this.stats = this.createEmptyStats();
   }
 
@@ -268,10 +271,8 @@ export class SelfPlayManager {
     policy0: PolicyFunction,
     policy1: PolicyFunction
   ): Promise<MatchResult> {
-    const env = new PokerAEC({
-      ...this.config.envConfig,
-      seed: this.config.seed++,
-    });
+    // Preserve the original sequence: one match seed, then one seed per hand.
+    const env = new PokerAEC({ ...this.config.envConfig, seed: this.config.seed++ });
 
     let totalReward0 = 0;
     let totalReward1 = 0;
@@ -280,46 +281,22 @@ export class SelfPlayManager {
     let wins1 = 0;
     let ties = 0;
 
-    const policies = [policy0, policy1];
     const playerNames = env.possibleAgents;
-
-    for (let hand = 0; hand < this.config.handsPerMatch; hand++) {
-      await env.reset(this.config.seed++);
-      handsPlayed++;
-
-      // Play until hand is complete
-      while (!env.terminations()[playerNames[0]]) {
-        const agent = env.agentSelection();
-        const playerIdx = playerNames.indexOf(agent);
-        const policy = policies[playerIdx];
-
-        const obs = env.observe(agent);
-        const validActions = env.actionMask(agent) ?? [];
-
-        const info: PolicyInfo = {
-          agentName: agent,
-          phase: env.getPhase(),
-          pot: env.getPotSize(),
-          myChips: env.getChips(agent),
-          oppChips: env.getChips(playerNames[1 - playerIdx]),
-        };
-
-        const proposed = policy(obs, validActions, info);
-        const action = validActions[proposed] ? proposed : validActions.findIndex(Boolean);
-        await env.step(action);
+    try {
+      for (let hand = 0; hand < this.config.handsPerMatch; hand++) {
+        await env.reset(this.config.seed++);
+        const { rewards } = await this.runHand(policy0, policy1, env);
+        handsPlayed++;
+        totalReward0 += rewards[0];
+        totalReward1 += rewards[1];
+        // Optional training bonuses never break a showdown tie.
+        const results = env.infos();
+        if (results[playerNames[0]].winner) wins0++;
+        else if (results[playerNames[1]].winner) wins1++;
+        else ties++;
       }
-
-      // Record rewards
-      const reward0 = env.last(playerNames[0]).reward;
-      const reward1 = env.last(playerNames[1]).reward;
-      totalReward0 += reward0;
-      totalReward1 += reward1;
-
-      // Track wins
-      if (reward0 > reward1) wins0++;
-      else if (reward1 > reward0) wins1++;
-      else ties++;
-
+    } finally {
+      await env.close();
     }
 
     const result: MatchResult = {
@@ -352,56 +329,31 @@ export class SelfPlayManager {
   }
 
   /**
-   * Run a single hand (for step-by-step training)
+   * Play out a hand. The caller owns the returned environment and must close it.
    */
   async runHand(
     policy0: PolicyFunction,
     policy1: PolicyFunction,
     env?: PokerAEC
   ): Promise<{ env: PokerAEC; rewards: [number, number]; done: boolean }> {
-    if (!env) {
-      env = new PokerAEC({
-        ...this.config.envConfig,
-        seed: this.config.seed++,
-      });
-      await env.reset();
-    }
-
+    const episode = env ?? new PokerAEC(this.config.envConfig);
     const policies = [policy0, policy1];
-    const playerNames = env.possibleAgents;
-
-    // Play until hand is complete
-    while (!env.terminations()[playerNames[0]]) {
-      const agent = env.agentSelection();
-      const playerIdx = playerNames.indexOf(agent);
-      const policy = policies[playerIdx];
-
-      const obs = env.observe(agent);
-      const validActions = env.actionMask(agent) ?? [];
-
-      const info: PolicyInfo = {
-        agentName: agent,
-        phase: env.getPhase(),
-        pot: env.getPotSize(),
-        myChips: env.getChips(agent),
-        oppChips: env.getChips(playerNames[1 - playerIdx]),
-      };
-
-      const proposed = policy(obs, validActions, info);
-      const action = validActions[proposed] ? proposed : validActions.findIndex(Boolean);
-      await env.step(action);
+    const names = episode.possibleAgents;
+    try {
+      if (!env) await episode.reset(this.config.seed++);
+      for (const agent of episode.agentIteration()) {
+        const i = names.indexOf(agent);
+        const mask = episode.actionMask(agent);
+        const action = policies[i](episode.observe(agent), [...mask], episode.getPolicyInfo(), this.streams[i]);
+        if (!mask[action]) throw new RangeError(`Illegal poker policy action ${action} for ${agent}`);
+        await episode.step(action);
+      }
+      const [a, b] = names.map(name => episode.last(name));
+      return { env: episode, rewards: [a.reward, b.reward], done: a.info.chips <= 0 || b.info.chips <= 0 };
+    } catch (error) {
+      if (!env) await episode.close();
+      throw error;
     }
-
-    const rewardsMap = env.rewards();
-    const rewards: [number, number] = [
-      rewardsMap[playerNames[0]],
-      rewardsMap[playerNames[1]],
-    ];
-
-    // Check if match should continue
-    const done = env.getChips(playerNames[0]) <= 0 || env.getChips(playerNames[1]) <= 0;
-
-    return { env, rewards, done };
   }
 
   /**

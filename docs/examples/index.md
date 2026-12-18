@@ -6,7 +6,7 @@ Pick a game to play in the terminal or browser, hand to an LLM, or use for agent
 | --- | --- | --- |
 | [Blackjack](blackjack.md) | Terminal and browser | MCP, Gym, AEC |
 | [Cuttle](cuttle.md) | Terminal and browser; authoritative multiplayer with per-player views | MCP (classic), AEC |
-| [Poker](poker.md) | Heads-up Texas Hold’em against a bot in the terminal | AEC |
+| [Poker](poker.md) | Heads-up Hold’em against a bot in the terminal or browser | Per-seat MCP and RL adapters, AEC with chip rewards, seeded simulation and replay |
 | [Hanabi](hanabi.md) | Seat sessions in TypeScript | Per-seat MCP and RL adapters, AEC with shared rewards, seeded simulation and replay |
 | [Coup](coup.md) | Ouster in the browser against 1–5 bots | Per-seat MCP and RL adapters, AEC, seeded simulation and replay |
 | [Liar’s Dice](liars-dice.md) | Browser against 1–5 bots | Per-seat MCP and RL adapters, AEC, seeded simulation and replay |
@@ -16,12 +16,13 @@ Pick a game to play in the terminal or browser, hand to an LLM, or use for agent
 
 ## Build your own
 
-[Liar’s Dice](liars-dice.md), [Coup](coup.md) and [Hanabi](hanabi.md) show
+[Liar’s Dice](liars-dice.md), [Coup](coup.md), [Hanabi](hanabi.md) and [Poker](poker.md) show
 how to [port an existing game](../api/migration.md#port-one-game-at-a-time)
 so player adapters, simulations and training share one definition. Start
 with Liar’s Dice for private rolls and public reveals, Coup for
 [response windows](coup.md#response-windows) where several players can act,
-or Hanabi for [hints and shared rewards](hanabi.md#what-a-seat-can-see).
+Hanabi for [hints and shared rewards](hanabi.md#what-a-seat-can-see), or
+Poker for [settlement and carrying stacks across hands](poker.md#follow-a-short-all-in-call).
 
 The [TypeScript tutorial](custom-game.md) uses a stone-taking game to teach
 move validation and scoring, then a three-seat auction to teach private

@@ -15,20 +15,12 @@
  */
 
 /**
- * Vectorized Poker Environment for Batch RL Training
- *
- * Runs N parallel poker environments for efficient batch training.
- * Compatible with standard vectorized environment interfaces (Gym VecEnv).
- *
- * Features:
- * - Batched reset/step operations
- * - Automatic environment reset on termination
- * - Support for both players in self-play
- * - Efficient memory layout for GPU training
+ * Batch independent PokerAEC hands. With auto-reset the rewards and flags
+ * describe the completed hand, while observations come from the next one.
  */
 
-import { PokerAEC, PokerAECConfig } from "./PokerAEC.js";
-import { mulberry32 } from "../../core/random.js";
+import { mulberry32 } from "hypertoken-monorepo/engine";
+import { PokerAEC, type PokerAECConfig } from "./PokerAEC.js";
 
 /**
  * Configuration for vectorized environment
@@ -38,8 +30,6 @@ export interface VectorizedPokerConfig extends PokerAECConfig {
   numEnvs?: number;
   /** Auto-reset environments when done (default: true) */
   autoReset?: boolean;
-  /** Return observations for both players (default: false = current player only) */
-  dualObservations?: boolean;
 }
 
 /**
@@ -92,7 +82,7 @@ export interface DualBatchStepResult extends BatchStepResult {
  */
 export class VectorizedPoker {
   private envs: PokerAEC[];
-  private config: Required<VectorizedPokerConfig>;
+  private readonly autoReset: boolean;
   private _numEnvs: number;
   private _obsSize: number;
   private _actionSize: number;
@@ -100,35 +90,18 @@ export class VectorizedPoker {
   private nextSeeds: Array<() => number>;
 
   constructor(config: VectorizedPokerConfig = {}) {
-    this._numEnvs = config.numEnvs ?? 8;
+    const { numEnvs = 8, autoReset = true, seed, ...episode } = config;
+    this._numEnvs = numEnvs;
     if (!Number.isInteger(this._numEnvs) || this._numEnvs < 1) throw new Error("numEnvs must be positive");
 
-    this.config = {
-      smallBlind: config.smallBlind ?? 1,
-      bigBlind: config.bigBlind ?? 2,
-      startingChips: config.startingChips ?? 100,
-      playerNames: config.playerNames ?? ["player_0", "player_1"],
-      seed: config.seed ?? null,
-      richObservations: config.richObservations ?? false,
-      extendedActions: config.extendedActions ?? false,
-      rewardShaping: config.rewardShaping ?? false,
-      numEnvs: this._numEnvs,
-      autoReset: config.autoReset ?? true,
-      dualObservations: config.dualObservations ?? false,
-    };
-
-    this._playerNames = this.config.playerNames;
-
-    // Create environments with different seeds
-    this.envs = [];
-    const baseSeed = this.config.seed ?? Date.now();
-    this.nextSeeds = Array.from({ length: this._numEnvs }, (_, i) => mulberry32(baseSeed + i * 1000));
-    for (let i = 0; i < this._numEnvs; i++) {
-      this.envs.push(new PokerAEC(this.config));
-    }
+    this.autoReset = autoReset;
+    const baseSeed = seed ?? Date.now();
+    this.nextSeeds = Array.from({ length: numEnvs }, (_, i) => mulberry32(baseSeed + i * 1000));
+    this.envs = Array.from({ length: numEnvs }, () => new PokerAEC(episode));
 
     // Get observation and action sizes from first env
     const sampleEnv = this.envs[0];
+    this._playerNames = sampleEnv.possibleAgents;
     const obsSpace = sampleEnv.observationSpace(this._playerNames[0]);
     const actionSpace = sampleEnv.actionSpace(this._playerNames[0]);
 
@@ -266,7 +239,7 @@ export class VectorizedPoker {
         infos[i] = infosMap[agent];
 
         // Auto-reset if done
-        if ((terminated || truncated) && this.config.autoReset) {
+        if ((terminated || truncated) && this.autoReset) {
           await this.resetAt(i);
         }
 
@@ -373,10 +346,10 @@ export class VectorizedPoker {
   }
 
   /**
-   * Close all environments
+   * Close all environments. Await this before reusing the process.
    */
-  close(): void {
-    this.envs.forEach((env) => env.close());
+  async close(): Promise<void> {
+    await Promise.all(this.envs.map((env) => env.close()));
   }
 
   /**
@@ -423,12 +396,12 @@ export function reshapeObservations(
 /**
  * Sample random valid actions for all environments
  */
-export function sampleRandomActions(actionMasks: boolean[][]): number[] {
+export function sampleRandomActions(actionMasks: boolean[][], random: () => number): number[] {
   return actionMasks.map((mask) => {
     const validActions = mask
       .map((valid, idx) => (valid ? idx : -1))
       .filter((idx) => idx >= 0);
     if (validActions.length === 0) return 0;
-    return validActions[Math.floor(Math.random() * validActions.length)];
+    return validActions[Math.floor(random() * validActions.length)];
   });
 }

@@ -14,358 +14,173 @@
  * limitations under the License.
  */
 
-/**
- * PokerAEC - PettingZoo AEC Environment for Texas Hold'em
- *
- * Implements the AEC (Agent Environment Cycle) interface for turn-based
- * heads-up no-limit Texas Hold'em poker.
- *
- * Actions (6 discrete):
- *   0: Fold       - Give up the hand
- *   1: Check      - Pass (when no bet to call)
- *   2: Call       - Match the current bet
- *   3: Raise Half - Raise by half the pot
- *   4: Raise Pot  - Raise by the full pot
- *   5: All-In     - Bet all remaining chips
- *
- * Observation Space:
- *   Basic mode (20 values): Card encodings + betting context
- *   Rich mode (75 values): Hand strength, draws, board texture, betting context
- */
-
-import { AECEnvironment } from "../../ai/interface/PettingZoo.js";
-import { mulberry32 } from "../../core/random.js";
-import { Observation, ActionID, Space } from "../../ai/interface/Gym.js";
-import { PokerGame, PokerConfig, PokerGameState } from "./PokerGame.js";
+import type { DeepReadonly, RLPlayerOptions, RLTransition } from "hypertoken-monorepo";
+import { SessionAEC } from "hypertoken-monorepo/rl";
+import { mulberry32 } from "hypertoken-monorepo/engine";
 import { extractFeatures, getFeatureNames } from "./HandFeatures.js";
-import { RewardShaper, RewardShapingConfig, RewardContext, ShapedReward } from "./RewardShaping.js";
+import {
+  POKER_ACTIONS, poker, pokerActionId, pokerConfig,
+  type PokerConfig, type PokerMoves, type PokerPlayerView,
+} from "./PokerGame.js";
+import { RewardShaper, type RewardShapingConfig, type ShapedReward } from "./RewardShaping.js";
 
-// Action constants
-export const ACTION_FOLD = 0;
-export const ACTION_CHECK = 1;
-export const ACTION_CALL = 2;
-export const ACTION_RAISE_HALF = 3;
-export const ACTION_RAISE_POT = 4;
-export const ACTION_ALL_IN = 5;
-
-export interface PokerAECConfig {
-  /** Small blind amount (default: 1) */
-  smallBlind?: number;
-  /** Big blind amount (default: 2) */
-  bigBlind?: number;
-  /** Starting chip stack (default: 100) */
-  startingChips?: number;
-  /** Player names (default: ["player_0", "player_1"]) */
-  playerNames?: string[];
-  /** Random seed for reproducibility */
+export interface PokerAECConfig extends Omit<PokerConfig, "stacks" | "dealer" | "handNumber"> {
+  /** Default reset seed. */
   seed?: number | null;
-  /** Use rich observations with hand features (default: false) */
+  /** Hand-strength, draw and board features instead of the 20 basic values. */
   richObservations?: boolean;
-  /** Use extended action space with 10 bet sizes (default: false = 6 actions) */
-  extendedActions?: boolean;
-  /** Reward shaping configuration (default: disabled) */
+  /** Add shaped rewards during and at the end of each hand. */
   rewardShaping?: RewardShapingConfig | boolean;
 }
 
+const BASIC_FEATURES = [
+  "hole_card1_rank", "hole_card1_suit", "hole_card2_rank", "hole_card2_suit",
+  "comm1_rank", "comm1_suit", "comm2_rank", "comm2_suit", "comm3_rank", "comm3_suit",
+  "comm4_rank", "comm4_suit", "comm5_rank", "comm5_suit",
+  "pot_size", "my_chips", "opp_chips", "to_call", "phase", "position",
+];
+const RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"];
+const SUITS = ["hearts", "diamonds", "clubs", "spades"];
+const PHASES = ["preflop", "flop", "turn", "river", "showdown", "complete"];
+
+/** The previous game's 20 normalized values for one seat. */
+function basicFeatures(view: DeepReadonly<PokerPlayerView>): number[] {
+  const cards = (list: readonly { rank: string; suit: string }[], count: number) =>
+    Array.from({ length: count }, (_, i) => list[i]).flatMap(card => card
+      ? [(RANKS.indexOf(card.rank) + 1) / 13, (SUITS.indexOf(card.suit) + 1) / 4] : [0, 0]);
+  const stack = view.startingChips;
+  return [
+    ...cards(view.holeCards, 2), ...cards(view.communityCards, 5),
+    Math.min(view.pot / (stack * 2), 1),
+    Math.min(view.player.chips / stack, 1),
+    Math.min(view.opponent.chips / stack, 1),
+    Math.min(view.toCall / stack, 1),
+    PHASES.indexOf(view.phase) / 5,
+    view.dealer === view.player.name ? 1 : 0,
+  ];
+}
+
+/** Chips won or lost in this hand, including the blinds. */
+function handResult(view: DeepReadonly<PokerPlayerView>): number {
+  return (view.payouts[view.player.name] ?? 0) - view.player.committed;
+}
+
+const unshaped: ShapedReward = {
+  baseReward: 0, shapedReward: 0, components: { foldSavings: 0, potEquity: 0, actionQuality: 0, aggressionBonus: 0 },
+};
+
 /**
- * PettingZoo AEC Environment for Texas Hold'em Poker
+ * One seat's shaped reward for a transition: the acting seat during a hand,
+ * and both seats at the end. A hand settled during setup is not shaped.
  */
-export class PokerAEC extends AECEnvironment {
-  private game: PokerGame;
-  private config: Required<Omit<PokerAECConfig, 'rewardShaping'>> & { rewardShaping: RewardShapingConfig | null };
-  private _lastChips: Record<string, number> = {};
-  private _richObsSize: number;
-  private _rewardShaper: RewardShaper | null = null;
-  private _prevState: PokerGameState | null = null;
-  private _lastActions: Record<string, number> = {};
-  private _shapedRewards: Record<string, ShapedReward> = {};
+function shapedReward(shaper: RewardShaper | null, { before, after }: RLTransition<PokerPlayerView, PokerMoves>): ShapedReward {
+  const { view } = after;
+  const me = view.player.name;
+  const finished = after.status.phase === "finished";
+  // A late join starts at the current position. In particular the big blind
+  // can check preflop and immediately be on turn again on the flop.
+  if (before?.view.phase === view.phase && before.view.actionsThisRound === view.actionsThisRound) return unshaped;
+  const base = finished ? handResult(view) : 0;
+  if (!shaper || !before) return { ...unshaped, baseReward: base, shapedReward: base };
+  // Score the price and board the seat faced. An opponent ending the hand
+  // settles our potential, but must not score our previous bet a second time.
+  const action = before.view.currentPlayer === me && view.lastAction?.player === me
+    ? view.lastAction.move.type : null;
+  if (!finished && !action) return unshaped;
+  return shaper.computeReward({ before: before.view, after: view, action }, base);
+}
+
+/** The same encoding, action IDs and rewards for one seat or a full episode. */
+export function pokerRL(config: PokerAECConfig = {}): RLPlayerOptions<PokerPlayerView, PokerMoves> {
+  const { actionMode } = pokerConfig(config);
+  const rich = config.richObservations;
+  const shaping = config.rewardShaping === true ? {} : config.rewardShaping || null;
+  const shaper = shaping ? new RewardShaper(shaping) : null;
+  return {
+    observationSize: rich ? getFeatureNames().length : BASIC_FEATURES.length,
+    actionCount: POKER_ACTIONS[actionMode].length,
+    actionId: move => pokerActionId(actionMode, move),
+    encode({ view }) {
+      if (view.actionMode !== actionMode) throw new RangeError("Poker policy and table need the same action layout");
+      return rich ? extractFeatures(view).features : basicFeatures(view);
+    },
+    reward: transition => shapedReward(shaper, transition).shapedReward,
+    info(transition) {
+      const { view, status } = transition.after;
+      if (status.phase !== "finished") return {};
+      return {
+        chips: view.player.chips, winner: view.winner === view.player.name, winningHand: view.winningHand,
+        // Without shaping the breakdown stays at zero, as before.
+        folded: view.player.folded, shapedReward: shaper ? shapedReward(shaper, transition) : unshaped,
+      };
+    },
+  };
+}
+
+/**
+ * One fresh hand per episode. A seed decides the deck and which seat has the
+ * button, as before; rewards are the chips won or lost, optionally shaped.
+ */
+export class PokerAEC extends SessionAEC<PokerPlayerView, PokerMoves> {
+  private readonly config: PokerAECConfig;
 
   constructor(config: PokerAECConfig = {}) {
-    super();
-
-    // Parse reward shaping config
-    let rewardShapingConfig: RewardShapingConfig | null = null;
-    if (config.rewardShaping === true) {
-      rewardShapingConfig = {}; // Use defaults
-    } else if (config.rewardShaping && typeof config.rewardShaping === 'object') {
-      rewardShapingConfig = config.rewardShaping;
-    }
-
-    this.config = {
-      smallBlind: config.smallBlind ?? 1,
-      bigBlind: config.bigBlind ?? 2,
-      startingChips: config.startingChips ?? 100,
-      playerNames: config.playerNames ?? ["player_0", "player_1"],
-      seed: config.seed ?? null,
-      richObservations: config.richObservations ?? false,
-      extendedActions: config.extendedActions ?? false,
-      rewardShaping: rewardShapingConfig,
-    };
-
-    // Initialize reward shaper if configured
-    if (this.config.rewardShaping) {
-      this._rewardShaper = new RewardShaper(this.config.rewardShaping);
-    }
-
-    // Calculate rich observation size
-    this._richObsSize = getFeatureNames().length;
-
-    this.game = new PokerGame(this.config);
-
-    // Initialize AEC state
-    this._possibleAgents = [...this.config.playerNames];
-    this._agents = [...this._possibleAgents];
-    this._currentAgent = this._possibleAgents[0];
-
-    for (const agent of this._possibleAgents) {
-      this._rewards[agent] = 0;
-      this._terminations[agent] = false;
-      this._truncations[agent] = false;
-      this._infos[agent] = {};
-      this._lastChips[agent] = this.config.startingChips;
-    }
+    const { playerNames } = pokerConfig(config);
+    const { seed, richObservations, rewardShaping, ...table } = config;
+    super({
+      players: playerNames,
+      seed: seed ?? undefined,
+      policy: pokerRL(config),
+      createMatch(next) {
+        const handSeed = next ?? Math.floor(Math.random() * 2 ** 32);
+        // The seat draw and deck each start at the first word of the same seed.
+        const order = mulberry32(handSeed)() < 0.5 ? [...playerNames].reverse() : playerNames;
+        return poker.create({ ...table, playerNames: order }, { seed: handSeed });
+      },
+    });
+    this.config = { ...config };
   }
-
-  // === Spaces ===
-
-  observationSpace(_agent: string): Space {
-    const size = this.config.richObservations ? this._richObsSize : 20;
-    return {
-      shape: [size],
-      low: new Array(size).fill(0),
-      high: new Array(size).fill(1),
-    };
-  }
-
-  actionSpace(_agent: string): Space {
-    const n = this.config.extendedActions ? 10 : 6;
-    return { n, shape: [] };
-  }
-
-  /**
-   * Get action names for the current action space
-   */
-  getActionNames(): string[] {
-    return this.game.getActionNames();
-  }
-
-  /**
-   * Returns action mask for valid actions.
-   * [Fold, Check, Call, RaiseHalf, RaisePot, AllIn]
-   */
-  override actionMask(agent: string): boolean[] {
-    if (agent !== this._currentAgent || this._terminations[agent]) {
-      return Array<boolean>(this.actionSpace(agent).n!).fill(false);
-    }
-    return this.game.getValidActions();
-  }
-
-  // === Core Loop ===
-
-  async reset(seed?: number): Promise<void> {
-    const actualSeed = seed ?? this.config.seed ?? undefined;
-
-    // A new RL episode is a fresh hand, with independent stacks and a
-    // reproducible dealer. PokerGame's CLI can still carry stacks between hands.
-    const swap = (actualSeed === undefined ? Math.random() : mulberry32(actualSeed)()) < 0.5;
-    const playerNames = [...this.config.playerNames];
-    this.game = new PokerGame({ ...this.config, playerNames: swap ? playerNames.reverse() : playerNames });
-    this.game.reset(actualSeed);
-
-    // Reset AEC state
-    this.resetState(this._possibleAgents);
-
-    for (const agent of this._possibleAgents) {
-      this._rewards[agent] = 0;
-      this._terminations[agent] = false;
-      this._truncations[agent] = false;
-      this._infos[agent] = {};
-
-      // Fresh stacks are the baseline, even if the blinds have already
-      // forced a showdown and the pot was paid during reset.
-      this._lastChips[agent] = this.config.startingChips;
-      this._lastActions[agent] = -1;
-      this._shapedRewards[agent] = {
-        baseReward: 0,
-        shapedReward: 0,
-        components: { foldSavings: 0, potEquity: 0, actionQuality: 0, aggressionBonus: 0 },
-      };
-    }
-
-    // Reset reward shaper
-    if (this._rewardShaper) {
-      this._rewardShaper.reset();
-    }
-
-    const gameState = this.game.getState();
-    this._prevState = gameState;
-    this._currentAgent = gameState.players[gameState.currentPlayerIndex].name;
-    if (gameState.phase === "complete") {
-      this.finishHand(gameState, null);
-    }
-  }
-
-  observe(agent: string): Observation {
-    if (this.config.richObservations) {
-      const gameState = this.game.getState();
-      const { features } = extractFeatures(gameState, agent);
-      return features;
-    }
-    return this.game.getObservation(agent);
-  }
-
-  /**
-   * Get feature names for the rich observation space
-   */
-  getFeatureNames(): string[] {
-    if (this.config.richObservations) {
-      return getFeatureNames();
-    }
-    return [
-      "hole_card1_rank", "hole_card1_suit", "hole_card2_rank", "hole_card2_suit",
-      "comm1_rank", "comm1_suit", "comm2_rank", "comm2_suit", "comm3_rank", "comm3_suit",
-      "comm4_rank", "comm4_suit", "comm5_rank", "comm5_suit",
-      "pot_size", "my_chips", "opp_chips", "to_call", "phase", "position"
-    ];
-  }
-
-  async step(action: ActionID): Promise<void> {
-    const currentAgent = this._currentAgent;
-    if (this._terminations[currentAgent]) return;
-    this.clearStepRewards();
-    const actionNum = action as number;
-    if (!this.actionMask(currentAgent)[actionNum]) return;
-
-    // Track action for reward shaping
-    this._lastActions[currentAgent] = actionNum;
-
-    // Store state before action for reward shaping
-    const prevState = this._prevState;
-
-    // Execute the action
-    this.game.action(actionNum);
-
-    // Get updated state
-    const gameState = this.game.getState();
-
-    // Check if hand is complete
-    if (gameState.phase === "complete") {
-      this.finishHand(gameState, prevState);
-    } else {
-      // Update current agent
-      this._currentAgent = gameState.players[gameState.currentPlayerIndex].name;
-
-      // Apply intermediate reward shaping
-      if (this._rewardShaper && prevState) {
-        const player = this.game.getPlayer(currentAgent);
-        const context: RewardContext = {
-          prevState,
-          currState: gameState,
-          action: actionNum,
-          playerName: currentAgent,
-          folded: player?.folded ?? false,
-        };
-
-        const shaped = this._rewardShaper.computeReward(context, 0);
-        this.addReward(currentAgent, shaped.shapedReward);
-        this._shapedRewards[currentAgent] = shaped;
-
-        // Other agent gets no intermediate reward
-        for (const agent of this._possibleAgents) {
-          if (agent !== currentAgent) {
-            this._rewards[agent] = 0;
-          }
-        }
-      } else {
-        // No reward during hand
-        for (const agent of this._possibleAgents) {
-          this._rewards[agent] = 0;
-        }
-      }
-    }
-
-    // Update previous state for next step
-    this._prevState = gameState;
-  }
-
-  private finishHand(gameState: PokerGameState, prevState: PokerGameState | null): void {
-    for (const player of gameState.players) {
-      const agent = player.name;
-      const chipChange = player.chips - this._lastChips[agent];
-      let finalReward = chipChange;
-      if (this._rewardShaper) {
-        // Auto-showdown has no action to shape; still report the base reward.
-        const shaped = prevState ? this._rewardShaper.computeReward({
-          prevState,
-          currState: gameState,
-          action: this._lastActions[agent],
-          playerName: agent,
-          folded: player.folded,
-        }, chipChange) : { ...this._shapedRewards[agent], baseReward: chipChange, shapedReward: chipChange };
-        finalReward = shaped.shapedReward;
-        this._shapedRewards[agent] = shaped;
-      }
-
-      this.addReward(agent, finalReward);
-      this._lastChips[agent] = player.chips;
-      this._terminations[agent] = true;
-      this._infos[agent] = {
-        chips: player.chips,
-        winner: gameState.winner === agent,
-        winningHand: gameState.winningHand,
-        folded: player.folded,
-        shapedReward: this._shapedRewards[agent],
-      };
-    }
-  }
-
-  // === Rendering ===
 
   render(): void {
-    this.game.render();
+    const { phase, pot, communityCards, player, opponent } = this.current().view;
+    const board = communityCards.map(card => `${card.rank}${card.suit[0]}`).join(" ");
+    console.info(`${phase} — pot ${pot} [${board}] ${player.name}: ${player.chips}, ${opponent.name}: ${opponent.chips}`);
   }
 
-  close(): void {
-    // No cleanup needed
+  getActionNames(): string[] {
+    return POKER_ACTIONS[this.config.extendedActions ? "extended" : "basic"].map(action => action.label);
   }
 
-  // === Additional Helpers ===
+  getFeatureNames(): string[] {
+    return this.config.richObservations ? getFeatureNames() : [...BASIC_FEATURES];
+  }
 
-  /**
-   * Get the current pot size
-   */
   getPotSize(): number {
-    return this.game.getState().pot;
+    return this.current().view.pot;
   }
 
-  /**
-   * Get current phase
-   */
   getPhase(): string {
-    return this.game.getState().phase;
+    return this.current().view.phase;
   }
 
-  /**
-   * Get chip count for an agent
-   */
   getChips(agent: string): number {
-    return this.game.getPlayer(agent)?.chips ?? 0;
+    return this.current(agent).view.player.chips;
   }
 
-  /**
-   * Get detailed shaped reward breakdown for an agent
-   */
+  /** All self-play context comes from one projection of the acting seat. */
+  getPolicyInfo() {
+    const { phase, pot, player, opponent } = this.current().view;
+    return { agentName: player.name, phase, pot, myChips: player.chips, oppChips: opponent.chips };
+  }
+
+  /** The breakdown reported with the final reward, or null during a hand. */
   getShapedReward(agent: string): ShapedReward | null {
-    return this._shapedRewards[agent] ?? null;
+    return (this.infos()[agent]?.shapedReward as ShapedReward | undefined) ?? null;
   }
 
-  /**
-   * Check if reward shaping is enabled
-   */
   hasRewardShaping(): boolean {
-    return this._rewardShaper !== null;
+    return Boolean(this.config.rewardShaping);
   }
 }
 
-// Default export for convenience
 export default PokerAEC;

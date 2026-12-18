@@ -32,8 +32,8 @@ export interface SessionAECOptions<View, Moves> {
   /** Fixed roster and spaces are available to the bridge before the first reset. */
   readonly players: readonly string[];
   /**
-   * Encodes every seat; features default to [0, 1]. A custom reward is
-   * collected from every seat after each accepted step.
+   * Encodes every seat; features default to [0, 1]. Custom reward and info
+   * callbacks see each seat's successive frames, including while it waits.
    */
   readonly policy: RLPlayerOptions<View, Moves>;
   readonly seed?: number;
@@ -45,8 +45,8 @@ export interface SessionAECOptions<View, Moves> {
 export abstract class SessionAEC<View, Moves> extends AECEnvironment {
   private readonly seats = new Map<string, { adapter: PlayerAdapter<RLPlayerFrame>; frame?: RLPlayerFrame }>();
   private match?: Episode<View, Moves>;
-  /** Infos stay empty until the first accepted step of an episode. */
-  private stepped = false;
+  /** Infos stay empty until the first accepted step, or the end of a match settled in setup. */
+  private reported = false;
 
   protected constructor(private readonly options: SessionAECOptions<View, Moves>) {
     super();
@@ -72,8 +72,10 @@ export abstract class SessionAEC<View, Moves> extends AECEnvironment {
     this.match = await this.options.createMatch(seed === undefined ? undefined : seed >>> 0);
     try {
       await this.match.whenIdle();
+      // Bound as the match is created, each seat's first frame includes setup.
       for (const agent of this._possibleAgents) {
-        this.seats.set(agent, { adapter: createRLAdapter(this.match.forPlayer(agent), this.options.policy) });
+        const adapter = createRLAdapter(this.match.forPlayer(agent), this.options.policy, { fromStart: true });
+        this.seats.set(agent, { adapter });
       }
       this.resetState(this._possibleAgents);
       this.updateTurn(this.match.status());
@@ -106,36 +108,45 @@ export abstract class SessionAEC<View, Moves> extends AECEnvironment {
     return new Array(this.options.policy.actionCount).fill(false);
   }
 
-  protected current(): PlayerObservation<View, Moves> {
+  /** A seat's observation of the live match, by default the selected agent's. */
+  protected current(agent = this._currentAgent): PlayerObservation<View, Moves> {
     if (!this.match) throw new Error("Reset the environment before playing");
-    return this.match.observe(this._currentAgent);
+    return this.match.observe(agent);
   }
 
   async step(action: ActionID): Promise<void> {
+    // A finished episode ignores further steps until the next reset.
+    if (this._terminations[this._currentAgent]) return;
     const frame = this.frame(this._currentAgent);
     if (!frame.actionMask[action]) return;
     const result = await this.seat(this._currentAgent).adapter.play(frame.menuId, action);
-    for (const seat of this.seats.values()) seat.frame = undefined;
     if (result.status !== "accepted") throw new Error(`Episode move ${result.status}`);
     // An attached RuleEngine can still be processing the committed move.
     await this.match!.whenIdle();
-    this.stepped = true;
     this.clearStepRewards();
     this.updateTurn(this.match!.status(), true);
   }
 
-  /** Each seat's info comes from its own latest frame, computed when read. */
+  /** Each seat's info comes from its own latest frame. */
   protected override info(agent: string): Record<string, any> {
-    return this.stepped ? { ...this.frame(agent).info } : {};
+    return this.reported ? { ...this.frame(agent).info } : {};
   }
 
   private updateTurn(status: GameStatus, stepped = false): void {
-    // A custom reward can score a move for waiting seats, too. The default
-    // win/draw/loss signal needs no extra projections until the game ends.
-    if (status.phase === "finished" || (stepped && this.options.policy.reward)) {
-      for (const agent of this._possibleAgents) {
-        this.addReward(agent, this.frame(agent).reward);
+    this.reported = stepped || status.phase === "finished";
+    const { reward, info } = this.options.policy;
+    for (const [agent, seat] of this.seats) {
+      // Only the default terminal signal can skip waiting seats. With either
+      // callback, the previous frame must not depend on which seats a host read.
+      if (status.phase === "playing" && !reward && !info) {
+        seat.frame = undefined;
+        continue;
       }
+      const frame = seat.adapter.observe();
+      // A private move can leave a waiting seat on exactly the same frame.
+      // Its reward was already credited when that frame first appeared.
+      if (this.reported && frame !== seat.frame) this.addReward(agent, frame.reward);
+      seat.frame = frame;
     }
     if (status.phase === "playing") {
       const [first] = status.activePlayers;
@@ -143,7 +154,8 @@ export abstract class SessionAEC<View, Moves> extends AECEnvironment {
       this._currentAgent = first;
       return;
     }
-    // Keep the last actor for terminal reads.
+    // Keep the last actor for terminal reads. A match that ends during setup
+    // has none, so select the first seat and report the result immediately.
     for (const agent of this._possibleAgents) this._terminations[agent] = true;
   }
 
@@ -151,7 +163,7 @@ export abstract class SessionAEC<View, Moves> extends AECEnvironment {
     const match = this.match;
     this.match = undefined;
     this.seats.clear();
-    this.stepped = false;
+    this.reported = false;
     this._agents = [];
     this._currentAgent = "";
     if (match) {

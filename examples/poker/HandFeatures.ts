@@ -14,41 +14,9 @@
  * limitations under the License.
  */
 
-/**
- * Rich Hand Feature Extraction for Poker RL
- *
- * Extracts ~80 features from the current game state for RL training:
- *
- * Card Encodings (28 features):
- *   - Hole cards: rank, suit, suited, connected, pocket pair
- *   - Community cards: encoded by position
- *
- * Hand Strength (10 features):
- *   - Current hand rank (0-9)
- *   - Hand rank one-hot encoding
- *
- * Drawing Features (8 features):
- *   - Flush draw, open-ended straight, gutshot
- *   - Backdoor draws
- *   - Overcards
- *
- * Board Texture (8 features):
- *   - Paired, two-paired, trips on board
- *   - Monotone, two-tone
- *   - Connectedness, high card
- *
- * Betting Context (15 features):
- *   - Pot odds, stack-to-pot ratio
- *   - Position, street
- *   - Bet sizes relative to pot
- *
- * History (10 features):
- *   - Actions this street
- *   - Aggression indicators
- */
-
-import { Card, getRankValue, evaluateHand, HandRank } from "./HandEvaluator.js";
-import { PokerGameState, PokerPhase } from "./PokerGame.js";
+import type { DeepReadonly } from "hypertoken-monorepo";
+import { type Card, getRankValue, evaluateHand } from "./HandEvaluator.js";
+import type { PokerPlayerView, PokerPhase, PokerSeatView } from "./PokerGame.js";
 
 export interface RichObservation {
   features: number[];
@@ -56,57 +24,55 @@ export interface RichObservation {
 }
 
 const SUITS = ["hearts", "diamonds", "clubs", "spades"];
-const RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"];
 
-/**
- * Extract all features for a player's observation
- */
-export function extractFeatures(
-  state: PokerGameState,
-  playerName: string
-): RichObservation {
+// Only public betting information and this seat's own cards enter the encoder.
+type FeatureView = DeepReadonly<Pick<PokerPlayerView,
+  "holeCards" | "communityCards" | "pot" | "currentBet" | "minRaise" | "actionsThisRound" | "phase" | "dealer" | "toCall"
+> & {
+  player: Pick<PokerSeatView, "name" | "chips" | "committed" | "allIn">;
+  opponent: Pick<PokerSeatView, "chips" | "allIn">;
+}>;
+
+/** The 73 features expected by the rich policy, in training order. */
+export function extractFeatures(state: FeatureView): RichObservation {
   const features: number[] = [];
   const featureNames: string[] = [];
 
-  const player = state.players.find(p => p.name === playerName);
-  const opponent = state.players.find(p => p.name !== playerName);
+  const holeCards = [...state.holeCards];
+  const communityCards = [...state.communityCards];
 
-  if (!player || !opponent) {
-    return { features: new Array(80).fill(0), featureNames: [] };
-  }
-
-  // === HOLE CARD FEATURES (14) ===
-  const holeFeatures = extractHoleCardFeatures(player.holeCards);
+  // === HOLE CARD FEATURES (13) ===
+  const holeFeatures = extractHoleCardFeatures(holeCards);
   features.push(...holeFeatures.values);
   featureNames.push(...holeFeatures.names);
 
   // === COMMUNITY CARD FEATURES (10) ===
-  const commFeatures = extractCommunityFeatures(state.communityCards);
+  const commFeatures = extractCommunityFeatures(communityCards);
   features.push(...commFeatures.values);
   featureNames.push(...commFeatures.names);
 
   // === HAND STRENGTH (12) ===
-  const strengthFeatures = extractHandStrength(player.holeCards, state.communityCards);
+  const strengthFeatures = extractHandStrength(holeCards, communityCards);
   features.push(...strengthFeatures.values);
   featureNames.push(...strengthFeatures.names);
 
   // === DRAWING FEATURES (8) ===
-  const drawFeatures = extractDrawingFeatures(player.holeCards, state.communityCards);
+  const drawFeatures = extractDrawingFeatures(holeCards, communityCards);
   features.push(...drawFeatures.values);
   featureNames.push(...drawFeatures.names);
 
   // === BOARD TEXTURE (8) ===
-  const textureFeatures = extractBoardTexture(state.communityCards);
+  const textureFeatures = extractBoardTexture(communityCards);
   features.push(...textureFeatures.values);
   featureNames.push(...textureFeatures.names);
 
   // === BETTING CONTEXT (16) ===
-  const bettingFeatures = extractBettingContext(state, player, opponent);
+  const bettingFeatures = extractBettingContext(state);
   features.push(...bettingFeatures.values);
   featureNames.push(...bettingFeatures.names);
 
   // === POSITION & STREET (6) ===
-  const positionFeatures = extractPositionFeatures(state, player);
+  const positionFeatures = extractPositionFeatures(state);
   features.push(...positionFeatures.values);
   featureNames.push(...positionFeatures.names);
 
@@ -124,10 +90,6 @@ interface FeatureSet {
 function extractHoleCardFeatures(holeCards: Card[]): FeatureSet {
   const values: number[] = [];
   const names: string[] = [];
-
-  if (holeCards.length < 2) {
-    return { values: new Array(14).fill(0), names: new Array(14).fill("hole_empty") };
-  }
 
   const [card1, card2] = holeCards;
   const rank1 = getRankValue(card1.rank);
@@ -393,16 +355,11 @@ function extractBoardTexture(community: Card[]): FeatureSet {
 /**
  * Betting context features
  */
-function extractBettingContext(
-  state: PokerGameState,
-  player: { chips: number; currentBet: number; totalBetThisRound: number; allIn: boolean },
-  opponent: { chips: number; currentBet: number; allIn: boolean }
-): FeatureSet {
+function extractBettingContext(state: FeatureView): FeatureSet {
   const values: number[] = [];
   const names: string[] = [];
 
-  const pot = state.pot;
-  const toCall = state.currentBet - player.currentBet;
+  const { pot, toCall, player, opponent } = state;
   const effectiveStack = Math.min(player.chips, opponent.chips);
   const totalChips = player.chips + opponent.chips + pot;
 
@@ -459,7 +416,7 @@ function extractBettingContext(
   names.push("can_check");
 
   // Committed to pot (total bet this hand / starting stack)
-  values.push(normalize(player.totalBetThisRound, 0, 100));
+  values.push(normalize(player.committed, 0, 100));
   names.push("committed");
 
   // Current bet level
@@ -467,7 +424,7 @@ function extractBettingContext(
   names.push("current_bet");
 
   // Last raise amount (normalized)
-  values.push(normalize(state.lastRaiseAmount, 0, 50));
+  values.push(normalize(state.minRaise, 0, 50));
   names.push("last_raise");
 
   // Actions this round
@@ -480,15 +437,12 @@ function extractBettingContext(
 /**
  * Position and street features
  */
-function extractPositionFeatures(
-  state: PokerGameState,
-  player: { isDealer: boolean }
-): FeatureSet {
+function extractPositionFeatures(state: FeatureView): FeatureSet {
   const values: number[] = [];
   const names: string[] = [];
 
   // Position (dealer = in position for heads-up post-flop)
-  values.push(player.isDealer ? 1 : 0);
+  values.push(state.dealer === state.player.name ? 1 : 0);
   names.push("is_button");
 
   // Street one-hot encoding
@@ -617,24 +571,17 @@ function hasNutDraw(holeCards: Card[], community: Card[]): boolean {
  */
 export function getFeatureNames(): string[] {
   // Generate a dummy observation to get names
-  const dummyState: PokerGameState = {
-    players: [
-      { name: "p1", chips: 100, holeCards: [{rank: "A", suit: "hearts"}, {rank: "K", suit: "hearts"}], currentBet: 0, totalBetThisRound: 0, folded: false, allIn: false, isDealer: true },
-      { name: "p2", chips: 100, holeCards: [{rank: "2", suit: "clubs"}, {rank: "3", suit: "clubs"}], currentBet: 0, totalBetThisRound: 0, folded: false, allIn: false, isDealer: false },
-    ],
+  return extractFeatures({
+    player: { name: "p1", chips: 100, committed: 0, allIn: false },
+    opponent: { chips: 100, allIn: false },
+    holeCards: [{rank: "A", suit: "hearts"}, {rank: "K", suit: "hearts"}],
     communityCards: [{rank: "Q", suit: "hearts"}, {rank: "J", suit: "hearts"}, {rank: "10", suit: "diamonds"}],
     pot: 10,
     currentBet: 0,
     phase: "flop",
-    currentPlayerIndex: 0,
-    dealerIndex: 0,
-    smallBlind: 1,
-    bigBlind: 2,
-    lastRaiseAmount: 2,
+    dealer: "p1",
+    toCall: 0,
+    minRaise: 2,
     actionsThisRound: 0,
-    winner: null,
-    winningHand: null,
-  };
-
-  return extractFeatures(dummyState, "p1").featureNames;
+  }).featureNames;
 }

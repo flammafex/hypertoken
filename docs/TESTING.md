@@ -49,8 +49,10 @@ node test/run-all.js --only conformance   # Fixed v2 replay, 1,000 seeded cases 
 node test/run-all.js --filter LiarsDice   # Liar's Dice conformance
 node test/run-all.js --filter Coup        # Coup conformance
 node test/run-all.js --filter Hanabi      # Hanabi conformance
+node test/run-all.js --filter Poker       # Poker reference and bot suites
 npm run test:liars-dice                   # Reveal and privacy stress checks, 420 seeded bot games
 npm run test:coup                         # Challenge and block regressions, 200 seeded bot games
+npm run test:poker                        # Betting, privacy and 960 recorded bot hands
 npm run release:check                      # Strict types, full suite and isolated package consumer
 ```
 
@@ -81,15 +83,16 @@ window and the recovered game across runtimes.
 
 #### Reference games
 
-`test/testLiarsDice.ts`, `test/testCoup.ts` and `test/testHanabi.ts` run in
-the default suite and again against an isolated package installation. All
-three use historical traces from `f539ba7`. Compare mismatches to that revision rather than regenerating
-fixtures with the new rules.
+`test/testLiarsDice.ts`, `test/testCoup.ts`, `test/testHanabi.ts`,
+`test/testPoker.ts` and `test/testPokerBot.ts` run in the default suite
+and again against an isolated package installation. Compare mismatches
+to the historical revision `f539ba7` rather than regenerating fixtures
+with the new rules.
 
 `test/referenceGame.ts` hashes sorted-key JSON with SHA-256 and keeps the
-first 20 hex digits. Array order matters. Each frame includes every seat's
-view, ordered action IDs, numeric observations and masks, plus the AEC
-actor, rewards, infos and terminations, before each move and at game end.
+first 20 hex digits. Array order matters. Fixtures cover seat views,
+ordered action IDs, numeric observations and masks, plus the AEC actor,
+rewards, infos and terminations, before each move and at game end.
 
 - `test/fixtures/liarsDice09.ts` pins rolls, actors, winners and frame
   hashes for seeds 24 and 61. Three mixed-style bot games pin every choice.
@@ -104,10 +107,18 @@ actor, rewards, infos and terminations, before each move and at game end.
   before every move and at the end. Three games cover three, four and five
   players and end on lives, deck exhaustion and a perfect 25. The perfect
   game also checks that a single RL seat collects teammates' points.
+- `test/fixtures/poker09.ts` covers 240 AEC hands (seeds 0–39 across six
+  configurations), 360 bot hands with carried stacks and 600 hands against
+  the former terminal policy with seats swapped. The bot tests compare both
+  seats' views, action costs and decisions across the 360 hands, verify the
+  600 chip deltas and replay all 960 hands. Shaped episodes compare the
+  historical observations, masks and outcomes separately from the corrected
+  reward. Seed 0 checks the fold bonus against the price before settlement.
 
-The suites compare the same challenge, private exchange or hint after a
+The suites compare the same challenge, private exchange, hint or bet after a
 fork, snapshot restore, storage resume and verified replay. `npm run test:rl`
-checks `SessionAEC` selection, per-step rewards, reset and cleanup.
+checks `SessionAEC` selection, per-step rewards, unchanged waiting seats,
+info transitions with and without intermediate reads, reset and cleanup.
 `npm run test:rl:bridge` exercises discovery before reset, private
 features, action masks, shared rewards and terminal rewards over WebSocket. See the
 [migration steps](api/migration.md#port-one-game-at-a-time).
@@ -147,11 +158,11 @@ and exchanges a replay and save with the Node.js entry point.
 
 `test/packageGuides.js` extracts the JavaScript and TypeScript blocks from
 the README, [quick start](quick-start.md), [TypeScript tutorial](examples/custom-game.md),
-[Liar’s Dice](examples/liars-dice.md), [Coup](examples/coup.md), [Hanabi](examples/hanabi.md),
+[Liar’s Dice](examples/liars-dice.md), [Coup](examples/coup.md), [Hanabi](examples/hanabi.md), [Poker](examples/poker.md),
 [replay](concepts/deterministic-replay.md), [testing](testing-games.md) and
 [MCP](ai/mcp.md) guides. It compiles the TypeScript in strict NodeNext mode
 and runs the programs against the offline installation. A real stdio client
-observes Bo's hand, submits a bid and checks the winner. All three reference games
+observes Bo's hand, submits a bid and checks the winner. All four reference games
 and their conformance tests are copied into the consumer as TypeScript, without
 the checkout's `tsconfig.json` paths, source loader or other examples.
 
@@ -172,7 +183,8 @@ CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" npm ru
 This serves the installed module unchanged on a temporary loopback port and
 launches headless Chrome with a fresh profile. It checks the [browser quick
 start](browser/index.md#run-the-quick-start-in-a-browser) and the compiled
-[Hanabi guide](examples/hanabi.md#follow-a-hint-through-a-draw) against Node's
+[Hanabi](examples/hanabi.md#follow-a-hint-through-a-draw) and
+[Poker](examples/poker.md#follow-a-short-all-in-call) guides against Node's
 results and runs conformance with IndexedDB. An invalid executable, early exit,
 timeout or mismatch fails the check.
 
@@ -328,6 +340,31 @@ npm run benchmark:memory       # Memory usage
 npm run benchmark:chronicle    # CRDT operations
 npm run benchmark:all          # The three lower-level suites above
 ```
+
+### Poker training comparison
+
+The Poker migration compared the standalone `PokerAEC` at `f539ba7` with
+the `SessionAEC` implementation, with recording off. Both ran the same
+hands in one Node.js 26.14.0 process on macOS. These are local medians,
+not performance thresholds.
+
+| Policy | Decisions | Final chip difference | 0.9 ms/hand | `SessionAEC` ms/hand |
+| --- | ---: | ---: | ---: | ---: |
+| Basic | 1,173 | −3,246 | 0.033 | 0.886 |
+| Rich features, extended actions and shaping | 1,505 | −2,538 | 0.127 | 1.129 |
+
+To repeat the comparison, warm each environment with 80 hands and time
+three runs of `reset(seed)` for seeds 0–399. On each turn, read the
+actor's observation and choose uniformly from its legal mask using a
+`mulberry32(seed + 100)` stream started once per hand. Read both seats'
+`last()` results at settlement and close the environment after each run.
+Check the decision count and the sum of `player_0` minus `player_1` ending
+chips before comparing times. Shaping changes the reward, not the chips.
+
+Keeping only the nine drawable cards after the full shuffle cut the new
+hand times from 1.192 and 1.469 ms, respectively. The remaining gap includes
+creating and closing a match per hand, committing each decision and producing
+private frames. The comparison measures that whole loop.
 
 ## Test File Locations
 

@@ -15,29 +15,90 @@
  */
 
 /**
- * Texas Hold'em Poker Game
- *
- * Core game logic for heads-up (2-player) no-limit Texas Hold'em.
- * Simplified for reinforcement learning with discretized bet sizes.
- *
- * Game Flow:
- *   1. Post blinds (small blind, big blind)
- *   2. Deal 2 hole cards to each player
- *   3. Preflop betting round
- *   4. Deal 3 community cards (flop)
- *   5. Flop betting round
- *   6. Deal 1 community card (turn)
- *   7. Turn betting round
- *   8. Deal 1 community card (river)
- *   9. River betting round
- *   10. Showdown (if needed)
+ * Heads-up no-limit Texas Hold'em with discrete bet sizes. Each match is one
+ * hand: setup shuffles, posts the blinds and deals; the moves are the betting
+ * decisions. A host plays a session by creating the next hand from
+ * nextPokerHand(), which carries the stacks forward and moves the button.
  */
 
-import { Card, evaluateHand, compareHands, formatCards } from "./HandEvaluator.js";
-import { shuffleArray } from "../../core/random.js";
+import { defineGame, type DeepReadonly, type GameInstance, type GameMove, type GameRandom, type PlayerObservation } from "hypertoken-monorepo";
+import { compareHands, evaluateHand, type Card } from "./HandEvaluator.js";
 
 export type PokerPhase = "preflop" | "flop" | "turn" | "river" | "showdown" | "complete";
+export type PokerActionMode = "basic" | "extended";
+export type PokerActionKind = "fold" | "check" | "call" | "raise" | "allIn";
+/** A raise adds this fraction of the current pot on top of the call. */
+export type PotFraction = readonly [number, number];
 
+export type PokerMoves = {
+  fold: void;
+  check: void;
+  call: void;
+  raise: { potFraction: PotFraction };
+  allIn: void;
+};
+export type PokerMove = GameMove<PokerMoves>;
+
+export type PokerActionDescription =
+  | { readonly kind: Exclude<PokerActionKind, "raise">; readonly label: string }
+  | { readonly kind: "raise"; readonly label: string; readonly potFraction: PotFraction };
+
+const FOLD = { kind: "fold", label: "Fold" } as const;
+const CHECK = { kind: "check", label: "Check" } as const;
+const CALL = { kind: "call", label: "Call" } as const;
+const HALF_POT = { kind: "raise", label: "Raise ½", potFraction: [1, 2] } as const;
+const POT = { kind: "raise", label: "Raise Pot", potFraction: [1, 1] } as const;
+const ALL_IN = { kind: "allIn", label: "All-In" } as const;
+
+/** The fixed action layouts. A policy's action IDs are indices into these lists. */
+export const POKER_ACTIONS = {
+  basic: [FOLD, CHECK, CALL, HALF_POT, POT, ALL_IN],
+  extended: [
+    FOLD, CHECK, CALL,
+    { kind: "raise", label: "Raise ⅓", potFraction: [1, 3] },
+    HALF_POT,
+    { kind: "raise", label: "Raise ⅔", potFraction: [2, 3] },
+    POT,
+    { kind: "raise", label: "Raise 1.5x", potFraction: [3, 2] },
+    { kind: "raise", label: "Raise 2x", potFraction: [2, 1] },
+    ALL_IN,
+  ],
+} as const satisfies Record<PokerActionMode, readonly PokerActionDescription[]>;
+
+/** Basic layout indices. */
+export const BASIC_ACTIONS = {
+  FOLD: 0, CHECK: 1, CALL: 2, RAISE_HALF_POT: 3, RAISE_POT: 4, ALL_IN: 5,
+} as const;
+
+/** Extended layout indices. */
+export const EXTENDED_ACTIONS = {
+  FOLD: 0, CHECK: 1, CALL: 2, RAISE_THIRD_POT: 3, RAISE_HALF_POT: 4, RAISE_TWO_THIRDS: 5,
+  RAISE_POT: 6, RAISE_1_5X_POT: 7, RAISE_2X_POT: 8, ALL_IN: 9,
+} as const;
+
+/** The chips a raise adds above the call. Whole-pot multiples are exact; fractions round down. */
+export function raiseIncrement(pot: number, [numerator, denominator]: PotFraction): number {
+  return denominator === 1 ? pot * numerator : Math.floor(pot * numerator / denominator);
+}
+
+/** The move for an index in the layout. */
+export function pokerMove(mode: PokerActionMode, index: number): PokerMove {
+  const action: PokerActionDescription | undefined = POKER_ACTIONS[mode][index];
+  if (!action) throw new RangeError(`No ${mode} poker action ${index}`);
+  return action.kind === "raise"
+    ? { type: "raise", payload: { potFraction: action.potFraction } }
+    : { type: action.kind };
+}
+
+/** The index of a move in the layout, or -1. */
+export function pokerActionId(mode: PokerActionMode, move: DeepReadonly<PokerMove>): number {
+  return POKER_ACTIONS[mode].findIndex((action: PokerActionDescription) => action.kind === move.type && (
+    action.kind !== "raise" || (move.type === "raise" &&
+      action.potFraction[0] === move.payload.potFraction[0] && action.potFraction[1] === move.payload.potFraction[1])
+  ));
+}
+
+/** One seat at the table. `holeCards` is private outside the host. */
 export interface PlayerState {
   name: string;
   chips: number;
@@ -46,10 +107,10 @@ export interface PlayerState {
   totalBetThisRound: number;
   folded: boolean;
   allIn: boolean;
-  isDealer: boolean;
 }
 
-export interface PokerGameState {
+/** The host's position. `deck` holds the remaining board cards, next card last. */
+export interface PokerHandState {
   players: PlayerState[];
   communityCards: Card[];
   pot: number;
@@ -63,661 +124,443 @@ export interface PokerGameState {
   actionsThisRound: number;
   winner: string | null;
   winningHand: string | null;
-}
-
-/** Full snapshot; PokerGameState remains usable for synthetic observations. */
-export interface PokerGameSnapshot extends PokerGameState {
+  deck: Card[];
   handNumber: number;
+  startingChips: number;
+  actionMode: PokerActionMode;
   winners: string[];
   /** Pot awards, not including uncalled-bet refunds. */
   payouts: Record<string, number>;
   refunds: Record<string, number>;
+  lastAction: { player: string; move: PokerMove } | null;
 }
 
 export interface PokerConfig {
   smallBlind?: number;
   bigBlind?: number;
+  /** A new player's stack, and the rebuy for an empty one. */
   startingChips?: number;
+  /** The two seat IDs, in seat order. */
   playerNames?: string[];
-  /** Use extended action space with 10 bet sizes (default: false = 6 actions) */
+  /** Ten policy slots instead of six. */
   extendedActions?: boolean;
+  /** Chips per seat at the start of this hand. Defaults to startingChips. */
+  stacks?: number[];
+  /** The button's seat, which posts the small blind. Defaults to seat 1. */
+  dealer?: number;
+  /** One-based. Defaults to 1. */
+  handNumber?: number;
 }
 
-/**
- * Action definitions for basic mode (6 actions)
- */
-export const BASIC_ACTIONS = {
-  FOLD: 0,
-  CHECK: 1,
-  CALL: 2,
-  RAISE_HALF_POT: 3,
-  RAISE_POT: 4,
-  ALL_IN: 5,
-} as const;
+export interface PokerSeatView {
+  name: string;
+  chips: number;
+  currentBet: number;
+  /** Total contribution over the hand, net of any uncalled-bet refund. */
+  committed: number;
+  folded: boolean;
+  allIn: boolean;
+}
 
-/**
- * Action definitions for extended mode (10 actions)
- *
- * More granular bet sizing for advanced RL training:
- * - Min raise (1/3 pot)
- * - Half pot, 2/3 pot, pot
- * - Overbet sizes (1.5x, 2x pot)
- */
-export const EXTENDED_ACTIONS = {
-  FOLD: 0,
-  CHECK: 1,
-  CALL: 2,
-  RAISE_THIRD_POT: 3,   // ~33% pot (min raise)
-  RAISE_HALF_POT: 4,    // 50% pot
-  RAISE_TWO_THIRDS: 5,  // ~67% pot
-  RAISE_POT: 6,         // 100% pot
-  RAISE_1_5X_POT: 7,    // 150% pot
-  RAISE_2X_POT: 8,      // 200% pot
-  ALL_IN: 9,
-} as const;
+export interface PokerPlayerView {
+  player: PokerSeatView;
+  opponent: PokerSeatView;
+  holeCards: Card[];
+  /** Shown only at a contested showdown. */
+  opponentHoleCards: Card[] | null;
+  communityCards: Card[];
+  /** The final pot remains for display after it is awarded. */
+  pot: number;
+  currentBet: number;
+  toCall: number;
+  /** Minimum raise increment above the call (not a raise-to amount). */
+  minRaise: number;
+  actionsThisRound: number;
+  phase: PokerPhase;
+  dealer: string;
+  smallBlindPlayer: string;
+  bigBlindPlayer: string;
+  smallBlind: number;
+  bigBlind: number;
+  startingChips: number;
+  currentPlayer: string | null;
+  handNumber: number;
+  actionMode: PokerActionMode;
+  lastAction: { player: string; move: PokerMove } | null;
+  winner: string | null;
+  winners: string[];
+  isSplit: boolean;
+  /** Pot awards by player name; uncalled bets are recorded in refunds. */
+  payouts: Record<string, number>;
+  refunds: Record<string, number>;
+  winningHand: string | null;
+}
 
-export const BASIC_ACTION_NAMES = ["Fold", "Check", "Call", "Raise ½", "Raise Pot", "All-In"];
-export const EXTENDED_ACTION_NAMES = ["Fold", "Check", "Call", "Raise ⅓", "Raise ½", "Raise ⅔", "Raise Pot", "Raise 1.5x", "Raise 2x", "All-In"];
+export type PokerMatch = GameInstance<PokerHandState, PokerMoves, PokerPlayerView>;
 
-// Standard deck for internal use
 const RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"];
 const SUITS = ["hearts", "diamonds", "clubs", "spades"];
 
-/**
- * Generate a fresh shuffled deck
- */
-function createDeck(seed?: number): Card[] {
-  const deck: Card[] = [];
-  for (const suit of SUITS) {
-    for (const rank of RANKS) {
-      deck.push({ rank, suit });
-    }
-  }
-  return shuffleArray(deck, seed);
+function positive(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0;
 }
 
-/**
- * Texas Hold'em Poker Game
- */
-export class PokerGame {
-  private deck: Card[] = [];
-  private state: PokerGameSnapshot;
-  private config: Required<PokerConfig>;
+export function pokerConfig(config: PokerConfig = {}) {
+  const {
+    smallBlind = 1, bigBlind = 2, startingChips = 100, playerNames = ["player_0", "player_1"],
+    extendedActions = false, dealer = 1, handNumber = 1,
+  } = config;
+  const stacks = config.stacks ?? [startingChips, startingChips];
+  if (!positive(smallBlind) || !positive(bigBlind) || !positive(startingChips)) {
+    throw new RangeError("Blinds and starting chips must be positive numbers");
+  }
+  if (!Array.isArray(playerNames) || playerNames.length !== 2 || new Set(playerNames).size !== 2 ||
+      !playerNames.every(name => typeof name === "string" && name.trim())) {
+    throw new RangeError("Heads-up poker needs two distinct player names");
+  }
+  if (!Array.isArray(stacks) || stacks.length !== 2 || !stacks.every(chips => Number.isFinite(chips) && chips >= 0)) {
+    throw new RangeError("Expected a nonnegative chip count for each seat");
+  }
+  if (dealer !== 0 && dealer !== 1) throw new RangeError("The dealer must be seat 0 or 1");
+  if (!Number.isSafeInteger(handNumber) || handNumber < 1) throw new RangeError("Hand numbers start at 1");
+  const actionMode: PokerActionMode = extendedActions ? "extended" : "basic";
+  return { smallBlind, bigBlind, startingChips, playerNames: [...playerNames], stacks: [...stacks], dealer, handNumber, actionMode };
+}
 
-  constructor(config: PokerConfig = {}) {
-    this.config = {
-      smallBlind: config.smallBlind ?? 1,
-      bigBlind: config.bigBlind ?? 2,
-      startingChips: config.startingChips ?? 100,
-      playerNames: config.playerNames ?? ["player_0", "player_1"],
-      extendedActions: config.extendedActions ?? false,
-    };
+/** The options for the following hand: same table, current stacks, next button. */
+export function nextPokerHand(state: DeepReadonly<PokerHandState>): PokerConfig {
+  if (state.phase !== "complete") throw new Error("Finish the current hand before carrying stacks forward");
+  return {
+    smallBlind: state.smallBlind, bigBlind: state.bigBlind, startingChips: state.startingChips,
+    playerNames: state.players.map(player => player.name),
+    extendedActions: state.actionMode === "extended",
+    stacks: state.players.map(player => player.chips),
+    dealer: 1 - state.dealerIndex, handNumber: state.handNumber + 1,
+  };
+}
 
-    this.state = this.createInitialState();
+function emptyPayouts(players: readonly { name: string }[]): Record<string, number> {
+  return Object.fromEntries(players.map(({ name }) => [name, 0]));
+}
+
+/** A mutable draft used only inside setup or a single move. */
+class Table {
+  constructor(readonly s: PokerHandState) {}
+
+  private get current() {
+    return this.s.players[this.s.currentPlayerIndex];
   }
 
-  /**
-   * Get the number of actions in the action space
-   */
-  getNumActions(): number {
-    return this.config.extendedActions ? 10 : 6;
-  }
-
-  /**
-   * Get action names
-   */
-  getActionNames(): string[] {
-    return this.config.extendedActions ? EXTENDED_ACTION_NAMES : BASIC_ACTION_NAMES;
-  }
-
-  private createInitialState(): PokerGameSnapshot {
-    const players: PlayerState[] = this.config.playerNames.map((name, i) => ({
-      name,
-      chips: this.config.startingChips,
-      holeCards: [],
-      currentBet: 0,
-      totalBetThisRound: 0,
-      folded: false,
-      allIn: false,
-      isDealer: i === 0,
-    }));
-
-    return {
-      players,
-      communityCards: [],
-      pot: 0,
-      currentBet: 0,
-      phase: "preflop",
-      currentPlayerIndex: 0,
-      dealerIndex: 0,
-      smallBlind: this.config.smallBlind,
-      bigBlind: this.config.bigBlind,
-      lastRaiseAmount: this.config.bigBlind,
-      actionsThisRound: 0,
-      winner: null,
-      winningHand: null,
-      handNumber: 0,
-      winners: [],
-      payouts: this.emptyPayouts(players),
-      refunds: this.emptyPayouts(players),
-    };
-  }
-
-  private emptyPayouts(players: PlayerState[]): Record<string, number> {
-    return Object.fromEntries(players.map(({ name }) => [name, 0]));
-  }
-
-  /**
-   * Reset and start a new hand
-   */
-  reset(seed?: number): void {
-    // Create fresh shuffled deck
-    this.deck = createDeck(seed);
-
-    // Rotate dealer
-    const prevDealerIndex = this.state.dealerIndex;
-    const newDealerIndex = (prevDealerIndex + 1) % this.state.players.length;
-
-    // Reset player states
-    for (let i = 0; i < this.state.players.length; i++) {
-      const player = this.state.players[i];
-      // Keep chips from previous round (or reset if busted)
-      if (player.chips <= 0) {
-        player.chips = this.config.startingChips;
-      }
-      player.holeCards = [];
-      player.currentBet = 0;
-      player.totalBetThisRound = 0;
-      player.folded = false;
-      player.allIn = false;
-      player.isDealer = i === newDealerIndex;
-    }
-
-    // Reset game state
-    this.state.communityCards = [];
-    this.state.pot = 0;
-    this.state.currentBet = 0;
-    this.state.phase = "preflop";
-    this.state.dealerIndex = newDealerIndex;
-    this.state.lastRaiseAmount = this.config.bigBlind;
-    this.state.actionsThisRound = 0;
-    this.state.winner = null;
-    this.state.winningHand = null;
-    this.state.handNumber++;
-    this.state.winners = [];
-    this.state.payouts = this.emptyPayouts(this.state.players);
-    this.state.refunds = this.emptyPayouts(this.state.players);
-
-    // Post blinds (heads-up: dealer posts SB, other posts BB)
-    const sbIndex = this.state.dealerIndex;
-    const bbIndex = (this.state.dealerIndex + 1) % 2;
-
-    this.postBlind(sbIndex, this.config.smallBlind);
-    this.postBlind(bbIndex, this.config.bigBlind);
-    this.state.currentBet = Math.max(...this.state.players.map(player => player.currentBet));
-
-    // Deal hole cards
+  deal() {
+    const { s } = this;
+    // Heads-up: the button posts the small blind and acts first preflop.
+    const sb = s.dealerIndex;
+    const bb = 1 - sb;
+    this.postBlind(sb, s.smallBlind);
+    this.postBlind(bb, s.bigBlind);
+    s.currentBet = Math.max(...s.players.map(player => player.currentBet));
     for (let i = 0; i < 2; i++) {
-      for (const player of this.state.players) {
-        player.holeCards.push(this.deck.pop()!);
+      for (const player of s.players) player.holeCards.push(s.deck.pop()!);
+    }
+    s.currentPlayerIndex = sb;
+    if (s.players.some(player => player.allIn)) this.advance();
+  }
+
+  private postBlind(index: number, amount: number) {
+    const player = this.s.players[index];
+    this.pay(player, Math.min(amount, player.chips));
+  }
+
+  act(move: PokerMove) {
+    const { s } = this;
+    const player = this.current;
+    s.lastAction = { player: player.name, move };
+    switch (move.type) {
+      case "fold":
+        player.folded = true;
+        return this.endHand([s.players[1 - s.currentPlayerIndex].name], "fold");
+      case "check":
+        break;
+      case "call":
+        this.pay(player, Math.min(s.currentBet - player.currentBet, player.chips));
+        break;
+      case "raise": {
+        const raise = raiseIncrement(s.pot, move.payload.potFraction);
+        this.pay(player, Math.min(s.currentBet - player.currentBet + raise, player.chips));
+        if (player.currentBet > s.currentBet) {
+          s.lastRaiseAmount = player.currentBet - s.currentBet;
+          s.currentBet = player.currentBet;
+        }
+        break;
+      }
+      case "allIn": {
+        this.pay(player, player.chips);
+        if (player.currentBet > s.currentBet) {
+          // A short all-in raise doesn't reduce the full-raise increment.
+          const raise = player.currentBet - s.currentBet;
+          if (raise >= s.lastRaiseAmount) s.lastRaiseAmount = raise;
+          s.currentBet = player.currentBet;
+        }
+        break;
       }
     }
-
-    // In heads-up, dealer (SB) acts first preflop
-    this.state.currentPlayerIndex = sbIndex;
-    if (this.state.players.some(player => player.allIn)) {
-      this.advanceToNextPlayer();
-    }
+    s.actionsThisRound++;
+    this.advance();
   }
 
-  /**
-   * Post a blind bet
-   */
-  private postBlind(playerIndex: number, amount: number): void {
-    const player = this.state.players[playerIndex];
-    const actualAmount = Math.min(amount, player.chips);
-    player.chips -= actualAmount;
-    player.currentBet = actualAmount;
-    player.totalBetThisRound = actualAmount;
-    this.state.pot += actualAmount;
-    if (player.chips === 0) {
-      player.allIn = true;
-    }
+  private pay(player: PlayerState, amount: number) {
+    player.chips -= amount;
+    player.currentBet += amount;
+    player.totalBetThisRound += amount;
+    this.s.pot += amount;
+    if (player.chips === 0) player.allIn = true;
   }
 
-  /**
-   * Get the current game state
-   */
-  getState(): PokerGameSnapshot {
-    return { ...this.state };
-  }
-
-  /**
-   * Get the current player
-   */
-  getCurrentPlayer(): PlayerState {
-    return this.state.players[this.state.currentPlayerIndex];
-  }
-
-  /**
-   * Get player by name
-   */
-  getPlayer(name: string): PlayerState | undefined {
-    return this.state.players.find(p => p.name === name);
-  }
-
-  /**
-   * Check if the hand is complete
-   */
-  isComplete(): boolean {
-    return this.state.phase === "complete";
-  }
-
-  /**
-   * Get valid actions for the current player
-   * Basic mode: [fold, check, call, raise_half, raise_pot, all_in]
-   * Extended mode: [fold, check, call, raise_1/3, raise_1/2, raise_2/3, raise_pot, raise_1.5x, raise_2x, all_in]
-   */
-  getValidActions(): boolean[] {
-    const numActions = this.getNumActions();
-
-    if (this.state.phase === "complete" || this.state.phase === "showdown") {
-      return new Array(numActions).fill(false);
-    }
-
-    const player = this.getCurrentPlayer();
-    if (player.folded || player.allIn) {
-      return new Array(numActions).fill(false);
-    }
-
-    const toCall = this.state.currentBet - player.currentBet;
-    const opponent = this.state.players[1 - this.state.currentPlayerIndex];
-    const canCheck = toCall === 0;
-    const canCall = toCall > 0 && player.chips >= toCall;
-    // Against an all-in opponent there's nobody left to respond to a raise.
-    // ALL_IN remains available when it is a full or partial call.
-    const canAllIn = player.chips > 0 && (!opponent.allIn || player.chips <= toCall);
-    const minRaiseAmount = this.state.lastRaiseAmount;
-
-    /**
-     * Check if a raise of given amount is valid
-     */
-    const canRaise = (raiseAmount: number): boolean => {
-      return !opponent.allIn && player.chips > toCall + raiseAmount && raiseAmount >= minRaiseAmount;
-    };
-
-    if (this.config.extendedActions) {
-      // Extended mode: 10 actions
-      const thirdPot = Math.floor(this.state.pot / 3);
-      const halfPot = Math.floor(this.state.pot / 2);
-      const twoThirdsPot = Math.floor((this.state.pot * 2) / 3);
-      const potRaise = this.state.pot;
-      const oneAndHalfPot = Math.floor((this.state.pot * 3) / 2);
-      const twoPot = this.state.pot * 2;
-
-      return [
-        true,                    // 0: fold
-        canCheck,                // 1: check
-        canCall,                 // 2: call
-        canRaise(thirdPot),      // 3: raise 1/3 pot
-        canRaise(halfPot),       // 4: raise 1/2 pot
-        canRaise(twoThirdsPot),  // 5: raise 2/3 pot
-        canRaise(potRaise),      // 6: raise pot
-        canRaise(oneAndHalfPot), // 7: raise 1.5x pot
-        canRaise(twoPot),        // 8: raise 2x pot
-        canAllIn,                // 9: all-in
-      ];
-    } else {
-      // Basic mode: 6 actions
-      const halfPot = Math.floor(this.state.pot / 2);
-      const potRaise = this.state.pot;
-
-      return [
-        true,               // 0: fold
-        canCheck,           // 1: check
-        canCall,            // 2: call
-        canRaise(halfPot),  // 3: raise half pot
-        canRaise(potRaise), // 4: raise pot
-        canAllIn,           // 5: all-in
-      ];
-    }
-  }
-
-  /**
-   * Execute an action
-   * Basic: 0=fold, 1=check, 2=call, 3=raise_half_pot, 4=raise_pot, 5=all_in
-   * Extended: 0=fold, 1=check, 2=call, 3=raise_1/3, 4=raise_1/2, 5=raise_2/3, 6=raise_pot, 7=raise_1.5x, 8=raise_2x, 9=all_in
-   */
-  action(actionId: number): void {
-    if (this.state.phase === "complete") return;
-
-    const player = this.getCurrentPlayer();
-    if (player.folded || player.allIn) {
-      this.advanceToNextPlayer();
-      return;
-    }
-
-    const validActions = this.getValidActions();
-    if (!validActions[actionId]) {
-      // Invalid action - default to check/fold
-      if (validActions[1]) {
-        actionId = 1; // check
-      } else {
-        actionId = 0; // fold
-      }
-    }
-
-    if (this.config.extendedActions) {
-      // Extended action space (10 actions)
-      switch (actionId) {
-        case 0: this.doFold(player); break;
-        case 1: this.doCheck(player); break;
-        case 2: this.doCall(player); break;
-        case 3: this.doRaise(player, Math.floor(this.state.pot / 3)); break;        // 1/3 pot
-        case 4: this.doRaise(player, Math.floor(this.state.pot / 2)); break;        // 1/2 pot
-        case 5: this.doRaise(player, Math.floor((this.state.pot * 2) / 3)); break;  // 2/3 pot
-        case 6: this.doRaise(player, this.state.pot); break;                         // pot
-        case 7: this.doRaise(player, Math.floor((this.state.pot * 3) / 2)); break;  // 1.5x pot
-        case 8: this.doRaise(player, this.state.pot * 2); break;                     // 2x pot
-        case 9: this.doAllIn(player); break;
-      }
-    } else {
-      // Basic action space (6 actions)
-      switch (actionId) {
-        case 0: this.doFold(player); break;
-        case 1: this.doCheck(player); break;
-        case 2: this.doCall(player); break;
-        case 3: this.doRaise(player, Math.floor(this.state.pot / 2)); break;  // 1/2 pot
-        case 4: this.doRaise(player, this.state.pot); break;                   // pot
-        case 5: this.doAllIn(player); break;
-      }
-    }
-
-    if (!this.isComplete()) {
-      this.state.actionsThisRound++;
-      this.advanceToNextPlayer();
-    }
-  }
-
-  private doFold(player: PlayerState): void {
-    player.folded = true;
-    // Check if only one player remains
-    const activePlayers = this.state.players.filter(p => !p.folded);
-    if (activePlayers.length === 1) {
-      this.endHand([activePlayers[0].name], "fold");
-    }
-  }
-
-  private doCheck(_player: PlayerState): void {
-    // Nothing to do
-  }
-
-  private doCall(player: PlayerState): void {
-    const toCall = this.state.currentBet - player.currentBet;
-    const actualAmount = Math.min(toCall, player.chips);
-    player.chips -= actualAmount;
-    player.currentBet += actualAmount;
-    player.totalBetThisRound += actualAmount;
-    this.state.pot += actualAmount;
-    if (player.chips === 0) {
-      player.allIn = true;
-    }
-  }
-
-  private doRaise(player: PlayerState, raiseAmount: number): void {
-    const toCall = this.state.currentBet - player.currentBet;
-    const totalNeeded = toCall + raiseAmount;
-    const actualAmount = Math.min(totalNeeded, player.chips);
-
-    player.chips -= actualAmount;
-    player.currentBet += actualAmount;
-    player.totalBetThisRound += actualAmount;
-    this.state.pot += actualAmount;
-
-    if (player.currentBet > this.state.currentBet) {
-      this.state.lastRaiseAmount = player.currentBet - this.state.currentBet;
-      this.state.currentBet = player.currentBet;
-    }
-
-    if (player.chips === 0) {
-      player.allIn = true;
-    }
-  }
-
-  private doAllIn(player: PlayerState): void {
-    const allInAmount = player.chips;
-    player.currentBet += allInAmount;
-    player.totalBetThisRound += allInAmount;
-    this.state.pot += allInAmount;
-    player.chips = 0;
-    player.allIn = true;
-
-    if (player.currentBet > this.state.currentBet) {
-      const raise = player.currentBet - this.state.currentBet;
-      if (raise >= this.state.lastRaiseAmount) this.state.lastRaiseAmount = raise;
-      this.state.currentBet = player.currentBet;
-    }
-  }
-
-  private advanceToNextPlayer(): void {
-    if (this.state.phase === "complete") return;
-
-    if (this.state.players.some(player => player.allIn)) {
+  private advance() {
+    const { s } = this;
+    if (s.phase === "complete") return;
+    if (s.players.some(player => player.allIn)) {
       // If the other player still owes chips, let them respond. Otherwise
       // no further betting is possible, including after a short blind.
-      const responder = this.state.players.findIndex(player =>
-        !player.folded && !player.allIn && player.currentBet < this.state.currentBet
-      );
+      const responder = s.players.findIndex(player =>
+        !player.folded && !player.allIn && player.currentBet < s.currentBet);
       if (responder >= 0) {
-        this.state.currentPlayerIndex = responder;
+        s.currentPlayerIndex = responder;
       } else {
-        while (this.state.communityCards.length < 5) {
-          this.state.communityCards.push(this.deck.pop()!);
-        }
-        this.state.phase = "showdown";
-        this.resolveShowdown();
+        while (s.communityCards.length < 5) s.communityCards.push(s.deck.pop()!);
+        s.phase = "showdown";
+        this.showdown();
       }
       return;
     }
-
-    const allMatched = this.state.players.every(player => player.currentBet === this.state.currentBet);
+    const matched = s.players.every(player => player.currentBet === s.currentBet);
     // In particular, the big blind must still get an option after a limp.
-    if (allMatched && this.state.actionsThisRound >= 2) {
-      this.advancePhase();
+    if (matched && s.actionsThisRound >= 2) {
+      this.nextStreet();
     } else {
-      this.state.currentPlayerIndex = 1 - this.state.currentPlayerIndex;
+      s.currentPlayerIndex = 1 - s.currentPlayerIndex;
     }
   }
 
-  private resetStreetBetting(): void {
-    for (const player of this.state.players) {
-      player.currentBet = 0;
-    }
-    this.state.currentBet = 0;
-    this.state.lastRaiseAmount = this.config.bigBlind;
-    this.state.actionsThisRound = 0;
+  private resetStreetBetting() {
+    const { s } = this;
+    for (const player of s.players) player.currentBet = 0;
+    s.currentBet = 0;
+    s.lastRaiseAmount = s.bigBlind;
+    s.actionsThisRound = 0;
   }
 
-  private advancePhase(): void {
+  private nextStreet() {
+    const { s } = this;
     this.resetStreetBetting();
-    // Post-flop: non-dealer acts first (in heads-up, that's BB)
-    this.state.currentPlayerIndex = 1 - this.state.dealerIndex;
-
-    switch (this.state.phase) {
-      case "preflop":
-        this.state.phase = "flop";
-        // Deal flop (3 cards)
-        this.state.communityCards.push(this.deck.pop()!);
-        this.state.communityCards.push(this.deck.pop()!);
-        this.state.communityCards.push(this.deck.pop()!);
-        break;
-
-      case "flop":
-        this.state.phase = "turn";
-        // Deal turn (1 card)
-        this.state.communityCards.push(this.deck.pop()!);
-        break;
-
-      case "turn":
-        this.state.phase = "river";
-        // Deal river (1 card)
-        this.state.communityCards.push(this.deck.pop()!);
-        break;
-
-      case "river":
-        this.state.phase = "showdown";
-        this.resolveShowdown();
-        break;
+    // After the flop the big blind, out of position, acts first.
+    s.currentPlayerIndex = 1 - s.dealerIndex;
+    const deal = (count: number) => {
+      for (let i = 0; i < count; i++) s.communityCards.push(s.deck.pop()!);
+    };
+    switch (s.phase) {
+      case "preflop": s.phase = "flop"; deal(3); break;
+      case "flop": s.phase = "turn"; deal(1); break;
+      case "turn": s.phase = "river"; deal(1); break;
+      case "river": s.phase = "showdown"; this.showdown(); break;
     }
   }
 
-  private resolveShowdown(): void {
-    const activePlayers = this.state.players.filter(p => !p.folded);
-
-    if (activePlayers.length === 1) {
-      this.endHand([activePlayers[0].name], "last player");
-      return;
-    }
-
-    const winners: string[] = [];
-    let bestHand: ReturnType<typeof evaluateHand> | null = null;
-
-    for (const player of activePlayers) {
-      const allCards = [...player.holeCards, ...this.state.communityCards];
-      const hand = evaluateHand(allCards);
-      const comparison = bestHand ? compareHands(hand, bestHand) : 1;
-      if (comparison > 0) {
-        bestHand = hand;
-        winners.length = 0;
-      }
-      if (comparison >= 0) winners.push(player.name);
-    }
-
-    if (bestHand) {
-      this.endHand(winners, bestHand.name);
-    }
+  private showdown() {
+    const { players, communityCards } = this.s;
+    const [a, b] = players.map(player => evaluateHand([...player.holeCards, ...communityCards]));
+    const comparison = compareHands(a, b);
+    const winners = comparison === 0 ? players : [players[comparison > 0 ? 0 : 1]];
+    this.endHand(winners.map(player => player.name), comparison < 0 ? b.name : a.name);
   }
 
-  private endHand(winners: string[], reason: string): void {
-    const [first, second] = this.state.players;
+  private endHand(winners: string[], reason: string) {
+    const { s } = this;
+    const [first, second] = s.players;
     const difference = first.totalBetThisRound - second.totalBetThisRound;
     if (difference !== 0) {
-      // Heads-up only: the excess over the other player's contribution is
-      // uncalled, whether the other player folded or called short.
+      // Heads-up: the excess over the other contribution is uncalled, whether
+      // the other player folded or called short.
       const unmatched = difference > 0 ? first : second;
       const refund = Math.abs(difference);
       unmatched.chips += refund;
       unmatched.totalBetThisRound -= refund;
-      this.state.pot -= refund;
-      this.state.refunds = { ...this.state.refunds, [unmatched.name]: refund };
+      s.pot -= refund;
+      s.refunds = { ...s.refunds, [unmatched.name]: refund };
     }
-
-    this.state.winner = winners.length === 1 ? winners[0] : null;
-    this.state.winners = winners;
-    this.state.winningHand = reason;
-
-    const share = winners.length === 1 ? this.state.pot : Math.floor(this.state.pot / winners.length);
-    const oddChips = this.state.pot - share * winners.length;
-    const bigBlind = this.state.players[1 - this.state.dealerIndex].name;
-    const payouts = this.emptyPayouts(this.state.players);
+    s.winner = winners.length === 1 ? winners[0] : null;
+    s.winners = winners;
+    s.winningHand = reason;
+    const share = winners.length === 1 ? s.pot : Math.floor(s.pot / winners.length);
+    const oddChips = s.pot - share * winners.length;
+    // An odd chip goes to the big blind, left of the button.
+    const bigBlind = s.players[1 - s.dealerIndex].name;
+    const payouts = emptyPayouts(s.players);
     for (const name of winners) {
       const amount = share + (name === bigBlind ? oddChips : 0);
-      this.getPlayer(name)!.chips += amount;
+      s.players.find(p => p.name === name)!.chips += amount;
       payouts[name] = amount;
     }
-    this.state.payouts = payouts;
+    s.payouts = payouts;
     this.resetStreetBetting();
-    this.state.phase = "complete";
+    s.phase = "complete";
   }
+}
 
-  /**
-   * Get observation for a specific player
-   * Returns normalized values for RL
-   */
-  getObservation(playerName: string): number[] {
-    const player = this.getPlayer(playerName);
-    const opponent = this.state.players.find(p => p.name !== playerName);
+// Fisher-Yates with one word per swap, so a hand seed deals the same cards
+// as the previous game's reset(seed).
+function shuffledDeck(random: GameRandom): Card[] {
+  const deck = SUITS.flatMap(suit => RANKS.map(rank => ({ rank, suit })));
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = Math.floor(random.next() * (i + 1));
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  // Only four hole cards and five board cards can ever be drawn. Keep the
+  // full shuffle's deal and cursor without copying 43 unused cards per move.
+  return deck.slice(-9);
+}
 
-    if (!player || !opponent) {
-      return new Array(20).fill(0);
+function play(state: DeepReadonly<PokerHandState>, move: PokerMove): PokerHandState {
+  // Cards and settled amounts are values. Only the stacks, deck and board
+  // can be edited in place during a decision.
+  const table = new Table({
+    ...state, deck: [...state.deck], communityCards: [...state.communityCards],
+    players: state.players.map(player => ({ ...player, holeCards: [...player.holeCards] })),
+    winners: [...state.winners],
+  });
+  table.act(move);
+  return table.s;
+}
+
+function isLegal(view: DeepReadonly<PokerPlayerView>, action: PokerActionDescription): boolean {
+  const { player, opponent, toCall } = view;
+  switch (action.kind) {
+    case "fold": return true;
+    case "check": return toCall === 0;
+    case "call": return toCall > 0 && player.chips >= toCall;
+    // Against an all-in opponent nobody can respond to a raise. All-in
+    // remains available when it is a full or partial call.
+    case "allIn": return player.chips > 0 && (!opponent.allIn || player.chips <= toCall);
+    case "raise": {
+      const amount = raiseIncrement(view.pot, action.potFraction);
+      return !opponent.allIn && player.chips > toCall + amount && amount >= view.minRaise;
     }
-
-    // Encode hole cards (4 values: rank and suit for each card)
-    const holeCard1 = player.holeCards[0];
-    const holeCard2 = player.holeCards[1];
-
-    const card1Rank = holeCard1 ? this.normalizeRank(holeCard1.rank) : 0;
-    const card1Suit = holeCard1 ? this.normalizeSuit(holeCard1.suit) : 0;
-    const card2Rank = holeCard2 ? this.normalizeRank(holeCard2.rank) : 0;
-    const card2Suit = holeCard2 ? this.normalizeSuit(holeCard2.suit) : 0;
-
-    // Encode community cards (10 values: rank and suit for 5 cards)
-    const commCards: number[] = [];
-    for (let i = 0; i < 5; i++) {
-      const card = this.state.communityCards[i];
-      commCards.push(card ? this.normalizeRank(card.rank) : 0);
-      commCards.push(card ? this.normalizeSuit(card.suit) : 0);
-    }
-
-    // Game state values
-    const potNorm = Math.min(this.state.pot / (this.config.startingChips * 2), 1);
-    const myChipsNorm = Math.min(player.chips / this.config.startingChips, 1);
-    const oppChipsNorm = Math.min(opponent.chips / this.config.startingChips, 1);
-    const toCallNorm = Math.max(0, Math.min((this.state.currentBet - player.currentBet) / this.config.startingChips, 1));
-    const phaseNorm = this.normalizePhase(this.state.phase);
-    const positionNorm = player.isDealer ? 1 : 0;
-
-    return [
-      card1Rank, card1Suit, card2Rank, card2Suit,
-      ...commCards,
-      potNorm, myChipsNorm, oppChipsNorm, toCallNorm, phaseNorm, positionNorm
-    ];
   }
+}
 
-  private normalizeRank(rank: string): number {
-    const ranks = ["2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K", "A"];
-    return (ranks.indexOf(rank) + 1) / 13;
-  }
+function seatView(player: DeepReadonly<PlayerState>): PokerSeatView {
+  return {
+    name: player.name, chips: player.chips, currentBet: player.currentBet,
+    committed: player.totalBetThisRound, folded: player.folded, allIn: player.allIn,
+  };
+}
 
-  private normalizeSuit(suit: string): number {
-    const suits = ["hearts", "diamonds", "clubs", "spades"];
-    return (suits.indexOf(suit) + 1) / 4;
-  }
+export const poker = defineGame<PokerHandState, PokerMoves, PokerConfig, PokerPlayerView>({
+  id: "poker",
+  version: 1,
+  setup(options, { random }) {
+    const config = pokerConfig(options);
+    const players: PlayerState[] = config.playerNames.map((name, i) => ({
+      name,
+      // An empty stack rebuys, as between the previous game's hands.
+      chips: config.stacks[i] || config.startingChips,
+      holeCards: [], currentBet: 0, totalBetThisRound: 0, folded: false, allIn: false,
+    }));
+    const table = new Table({
+      players, deck: shuffledDeck(random), communityCards: [], pot: 0, currentBet: 0, phase: "preflop",
+      currentPlayerIndex: 0, dealerIndex: config.dealer, smallBlind: config.smallBlind, bigBlind: config.bigBlind,
+      lastRaiseAmount: config.bigBlind, actionsThisRound: 0, winner: null, winningHand: null,
+      handNumber: config.handNumber, startingChips: config.startingChips, actionMode: config.actionMode,
+      winners: [], payouts: emptyPayouts(players), refunds: emptyPayouts(players),
+      lastAction: null,
+    });
+    // A short blind can settle the hand before anyone acts.
+    table.deal();
+    return table.s;
+  },
+  observations: {
+    players: state => state.players.map(player => player.name),
+    // The table lists both recipients of a split pot. For simulations a
+    // split is a draw, not a team win.
+    status: state => state.phase === "complete"
+      ? { phase: "finished", winners: state.winner === null ? [] : [state.winner] }
+      : { phase: "playing", activePlayers: [state.players[state.currentPlayerIndex].name] },
+    view({ state, player: name }) {
+      const seat = state.players.findIndex(p => p.name === name);
+      const player = state.players[seat];
+      const opponent = state.players[1 - seat];
+      // Showdown resolves synchronously; a fold, even on a full board, never shows a hand.
+      const showdown = state.phase === "complete" && state.communityCards.length === 5 && !player.folded && !opponent.folded;
+      const betting = state.phase !== "showdown" && state.phase !== "complete";
+      const acting = state.players[state.currentPlayerIndex];
+      return {
+        player: seatView(player),
+        opponent: seatView(opponent),
+        holeCards: player.holeCards,
+        opponentHoleCards: showdown ? opponent.holeCards : null,
+        communityCards: state.communityCards,
+        pot: state.pot,
+        currentBet: state.currentBet,
+        toCall: betting ? Math.max(0, state.currentBet - player.currentBet) : 0,
+        minRaise: state.lastRaiseAmount,
+        actionsThisRound: state.actionsThisRound,
+        phase: state.phase,
+        dealer: state.players[state.dealerIndex].name,
+        smallBlindPlayer: state.players[state.dealerIndex].name,
+        bigBlindPlayer: state.players[1 - state.dealerIndex].name,
+        smallBlind: state.smallBlind,
+        bigBlind: state.bigBlind,
+        startingChips: state.startingChips,
+        currentPlayer: betting && !acting.folded && !acting.allIn ? acting.name : null,
+        handNumber: state.handNumber,
+        actionMode: state.actionMode,
+        lastAction: state.lastAction,
+        winner: state.winner,
+        winners: state.winners,
+        isSplit: state.winners.length > 1,
+        payouts: state.payouts,
+        refunds: state.refunds,
+        winningHand: state.winningHand,
+      };
+    },
+    // Ordered like the policy layout: fold, check, call, raises, all-in.
+    legalMoves: ({ view }) => POKER_ACTIONS[view.actionMode].flatMap((action: PokerActionDescription, index) =>
+      isLegal(view, action) ? [pokerMove(view.actionMode, index)] : []),
+  },
+  moves: {
+    fold: { apply: ({ state }) => play(state, { type: "fold" }) },
+    check: { apply: ({ state }) => play(state, { type: "check" }) },
+    call: { apply: ({ state }) => play(state, { type: "call" }) },
+    raise: { apply: ({ state }, payload) => play(state, { type: "raise", payload }) },
+    allIn: { apply: ({ state }) => play(state, { type: "allIn" }) },
+  },
+});
 
-  private normalizePhase(phase: PokerPhase): number {
-    const phases: PokerPhase[] = ["preflop", "flop", "turn", "river", "showdown", "complete"];
-    return phases.indexOf(phase) / 5;
-  }
+/** The seat's legal menu as a mask over the policy layout. */
+export function pokerActionMask(observation: PlayerObservation<PokerPlayerView, PokerMoves>): boolean[] {
+  const { actionMode } = observation.view;
+  const mask = POKER_ACTIONS[actionMode].map(() => false);
+  for (const move of observation.legalMoves) mask[pokerActionId(actionMode, move)] = true;
+  return mask;
+}
 
-  /**
-   * Render the current game state to console
-   */
-  render(): void {
-    console.log("\n=== Texas Hold'em ===");
-    console.log(`Phase: ${this.state.phase.toUpperCase()}`);
-    console.log(`Pot: ${this.state.pot}`);
+export interface PokerActionOption {
+  index: number;
+  kind: PokerActionKind;
+  label: string;
+  /** Chips this action would add to the pot, including any call. */
+  amount: number;
+}
 
-    if (this.state.communityCards.length > 0) {
-      console.log(`Community: ${formatCards(this.state.communityCards)}`);
-    }
-
-    console.log("");
-    for (const player of this.state.players) {
-      const isActive = this.state.currentPlayerIndex === this.state.players.indexOf(player);
-      const marker = isActive ? " <--" : "";
-      const position = player.isDealer ? "(D)" : "(BB)";
-      const status = player.folded ? " [FOLD]" : player.allIn ? " [ALL-IN]" : "";
-
-      console.log(`${player.name} ${position}: ${formatCards(player.holeCards)}${status}${marker}`);
-      console.log(`  Chips: ${player.chips} | Bet: ${player.currentBet}`);
-    }
-
-    if (this.state.winner) {
-      console.log(`\nWinner: ${this.state.winner} (${this.state.winningHand})`);
-    } else if (this.state.winners.length > 1) {
-      console.log(`\nSplit pot: ${this.state.winners.join(", ")} (${this.state.winningHand})`);
-    }
-
-    console.log("=====================\n");
-  }
+/** Every action in the layout with what it would cost this seat now. */
+export function pokerActionOptions(view: DeepReadonly<PokerPlayerView>): PokerActionOption[] {
+  const betting = view.phase !== "showdown" && view.phase !== "complete";
+  return POKER_ACTIONS[view.actionMode].map((action: PokerActionDescription, index) => ({
+    index, kind: action.kind, label: action.label,
+    amount: !betting ? 0
+      : action.kind === "call" ? Math.min(view.toCall, view.player.chips)
+      : action.kind === "allIn" ? view.player.chips
+      : action.kind === "raise" ? view.toCall + raiseIncrement(view.pot, action.potFraction)
+      : 0,
+  }));
 }

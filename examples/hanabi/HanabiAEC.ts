@@ -48,8 +48,8 @@ export function hanabiRL(config: HanabiConfig = {}): RLPlayerOptions<HanabiPlaye
     actionId: hanabiActionId,
     observationSize: handSize * numPlayers * 10 + 30 + 9 + 4 + 1 + numPlayers + 25,
     // Every seat earns each point, including points scored while it waits.
-    reward: ({ before, after }) => after.view.score - before.view.score,
-    info: ({ view }) => ({
+    reward: ({ before, after }) => after.view.score - (before?.view.score ?? 0),
+    info: ({ after: { view } }) => ({
       score: view.score, infoTokens: view.infoTokens, lifeTokens: view.lifeTokens,
       lastAction: view.lastAction, lastResult: view.lastActionResult,
     }),

@@ -83,7 +83,7 @@ without private rule traces or diagnostics.
 | --- | --- |
 | `createHumanAdapter(session, label?)` | `observe()` gives numbered choices. Call `await play(menuId, index)`. |
 | `createMcpAdapter(session, label?)` | `listTools()` and `await callTool(name, args)` for [`game_observe` and `game_play`](../ai/mcp.md#serve-a-player-session). Check `isError` before reading the payload. |
-| `createRLAdapter(session, options)` | `observe()` gives a [numeric frame and mask](../ai/rl-environments.md#control-one-seat). Call `await play(menuId, actionId)`. |
+| `createRLAdapter(session, options, binding?)` | `observe()` gives a [numeric frame and mask](../ai/rl-environments.md#control-one-seat). Pass `{ fromStart: true }` at match creation to include setup in the first reward. Call `await play(menuId, actionId)`. |
 
 Keep each adapter alive between observation and play. After a stale selection,
 read a new menu and choose again. See [all three at one table](../examples/custom-game.md#player-adapters).

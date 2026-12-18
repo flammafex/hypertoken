@@ -55,9 +55,10 @@ export function coupRL(): RLPlayerOptions<CoupPlayerView, CoupMoves> {
     reward(transition) {
       const { before, after } = transition;
       if (after.status.phase === "finished") return terminalReward(transition);
-      return alive(before.view) && !alive(after.view) ? -0.5 : 0;
+      // Every seat starts with influence, including in a first frame without a predecessor.
+      return (!before || alive(before.view)) && !alive(after.view) ? -0.5 : 0;
     },
-    info: ({ view }) => ({ phase: view.phase, coins: view.myCoins, alive: alive(view), lastAction: view.lastAction }),
+    info: ({ after: { view } }) => ({ phase: view.phase, coins: view.myCoins, alive: alive(view), lastAction: view.lastAction }),
     encode({ view }) {
       const features: number[] = [];
       function oneHot(values: readonly string[], selected?: string) {

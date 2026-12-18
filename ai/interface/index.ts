@@ -29,7 +29,7 @@ export {
 } from "./Gym.js";
 
 export {
-  createRLAdapter, terminalReward, type RLPlayerFrame, type RLPlayerOptions, type RLTransition,
+  createRLAdapter, terminalReward, type RLBinding, type RLPlayerFrame, type RLPlayerOptions, type RLTransition,
 } from "./RLPlayer.js";
 
 // PettingZoo AEC interface (multi-agent, turn-based)

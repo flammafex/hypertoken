@@ -67,7 +67,7 @@ match. `apply` returns the complete next position as [plain JSON data](docs/exam
 
 Use [player adapters](docs/examples/custom-game.md#player-adapters) to mix a human, an LLM, and an RL policy in one match. `createHumanAdapter`, `createMcpAdapter`, and `createRLAdapter` each take one session and submit choices through the same game rules.
 
-1. **Human:** Play Blackjack, Cuttle, or Poker in a terminal. Blackjack, Cuttle, Coup, and Liar’s Dice have browser examples.
+1. **Human:** Play Blackjack, Cuttle, or Poker in a terminal or browser. Coup and Liar’s Dice also have browser examples.
 2. **LLM:** Run `npm run mcp` as a local stdio server. An [MCP client](docs/ai/mcp.md) can play Blackjack or Cuttle by calling tools for moves and reading text descriptions of the game.
 3. **RL:** Train on [Gym- and PettingZoo-style environments](docs/ai/rl-environments.md) in TypeScript, or start `npm run bridge -- --env hanabi` and connect from [Python](docs/ai/python-bridge.md). A trained policy can be [exported to ONNX](docs/ai/onnx-export.md) for inference in TypeScript.
 
@@ -75,7 +75,7 @@ Use [player adapters](docs/examples/custom-game.md#player-adapters) to mix a hum
 | --- | --- |
 | [Blackjack](docs/examples/blackjack.md) | `npm run blackjack`, browser, MCP, Gym, or AEC |
 | [Cuttle](docs/examples/cuttle.md) | `npm run cuttle`, browser, authoritative multiplayer, MCP, or AEC |
-| [Poker](docs/examples/poker.md) | `npm run poker` for heads-up Hold’em, or AEC |
+| [Poker](docs/examples/poker.md) | Play heads-up Hold’em in the terminal or browser, replay a short all-in call, or train on net chip rewards |
 | [Hanabi](docs/examples/hanabi.md) | Follow a hint through a draw, train a cooperative AEC policy, or simulate and replay a team game |
 | [Coup](docs/examples/coup.md) | Play Ouster in the browser, answer a claim from an MCP or RL seat, or simulate and replay a private exchange |
 | [Liar’s Dice](docs/examples/liars-dice.md) | One `defineGame()` for browser play, bots, MCP and RL seats, AEC, simulation and replay |

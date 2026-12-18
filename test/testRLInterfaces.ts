@@ -15,6 +15,7 @@
  */
 
 import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert";
+import { defineGame } from "hypertoken-monorepo";
 import { mulberry32, RuleEngine } from "hypertoken-monorepo/engine";
 import { SessionAEC } from "hypertoken-monorepo/rl";
 import type { Observation, Space } from "../ai/interface/Gym.js";
@@ -28,6 +29,7 @@ import { LiarsDiceAEC } from "../examples/liars-dice/LiarsDiceAEC.js";
 import { PokerAEC } from "../examples/poker/PokerAEC.js";
 import { VectorizedPoker } from "../examples/poker/VectorizedPoker.js";
 import { PrisonersDilemmaParallel, PAYOFFS } from "../examples/prisoners-dilemma/PrisonersDilemmaParallel.js";
+import { sealedBids, type Moves as BidMoves, type View as BidView } from "./fixtures/sealedBids.js";
 
 let passed = 0;
 let failed = 0;
@@ -152,8 +154,8 @@ async function main(): Promise<void> {
           players,
           policy: {
             ...coupRL(),
-            reward: ({ before, after }) => !before.view.exchangeOptions && after.view.exchangeOptions ? 0.5 : 0,
-            info: ({ view }) => ({ exchanging: view.exchangeOptions !== null }),
+            reward: ({ before, after }) => !before?.view.exchangeOptions && after.view.exchangeOptions ? 0.5 : 0,
+            info: ({ after: { view } }) => ({ exchanging: view.exchangeOptions !== null }),
           },
           async createMatch(seed) {
             const game = await coup.create({}, { seed });
@@ -205,11 +207,88 @@ async function main(): Promise<void> {
     throws(() => env.observe("player_0"));
   });
 
+  await test("SessionAEC credits a waiting seat once when the next decision is private", async () => {
+    type View = { points: number };
+    type Moves = { draw: void };
+    const players = ["dealer", "waiting"];
+    const game = defineGame<{ count: number }, Moves, {}, View>({
+      id: "private-draw",
+      setup: () => ({ count: 0 }),
+      observations: {
+        players: () => players,
+        status: ({ count }) => count === 3
+          ? { phase: "finished", winners: [] }
+          : { phase: "playing", activePlayers: ["dealer"] },
+        view: ({ state, player }) => ({ points: player === "dealer" ? state.count : Math.min(state.count, 1) }),
+        legalMoves: () => [{ type: "draw" }],
+      },
+      moves: { draw: { apply: ({ state }) => ({ count: state.count + 1 }) } },
+    });
+    class Episode extends SessionAEC<View, Moves> {
+      constructor() {
+        super({
+          players, createMatch: seed => game.create({}, { seed }),
+          policy: {
+            observationSize: 1, actionCount: 1, encode: ({ view }) => [view.points / 3],
+            reward: ({ before, after }) => after.view.points - (before?.view.points ?? 0),
+          },
+        });
+      }
+      render() {}
+    }
+    const env = new Episode();
+    try {
+      await env.reset(7);
+      await env.step(0);
+      deepStrictEqual(env.rewards(), { dealer: 1, waiting: 1 });
+      await env.step(0);
+      deepStrictEqual(env.rewards(), { dealer: 1, waiting: 0 });
+      await env.step(0);
+      strictEqual(env.last("waiting").reward, 1);
+      strictEqual(env.last("dealer").reward, 3);
+    } finally {
+      await env.close();
+    }
+  });
+
+  await test("SessionAEC info with default rewards follows the steps even when a waiting seat is never read", async () => {
+    const bids = defineGame(sealedBids);
+    class Auction extends SessionAEC<BidView, BidMoves> {
+      constructor() {
+        super({
+          players: ["Alice", "Bob", "Cy"],
+          createMatch: seed => bids.create({ opponent: 5, third: 3 }, { seed }),
+          policy: {
+            observationSize: 1, actionCount: 3, encode: ({ view }) => [view.bid === null ? 0 : 1],
+            info: ({ before }) => ({
+              previousActor: before?.status.phase === "playing" ? before.status.activePlayers[0] : null,
+            }),
+          },
+        });
+      }
+      render() {}
+    }
+    const env = new Auction();
+    try {
+      for (const readBetweenSteps of [false, true]) {
+        await env.reset(7);
+        await env.step(0);
+        if (readBetweenSteps) deepStrictEqual(env.infos().Cy, { previousActor: "Alice" });
+        await env.step(0);
+        deepStrictEqual(env.last("Cy").info, { previousActor: "Bob" });
+        await env.step(0);
+        deepStrictEqual(env.rewards(), { Alice: -1, Bob: 1, Cy: -1 });
+      }
+    } finally {
+      await env.close();
+    }
+  });
+
   await test("Vectorized Poker retains both terminal rewards across auto-reset", async () => {
     async function run() {
       const env = new VectorizedPoker({ seed: 42, numEnvs: 4 });
-      const initial = await env.reset();
       try {
+        const initial = await env.reset();
         assert(env.getActionMasks().every(mask => mask[0]), "fold is legal in every freshly dealt hand");
         const result = await env.stepDual([0, 0, 0, 0]);
         assert(result.terminateds.every(Boolean), "fold settles each hand");
@@ -220,7 +299,8 @@ async function main(): Promise<void> {
         assert(env.getActionMasks().every(mask => mask[0]), "new hands start after settlement");
         return { initial, result };
       } finally {
-        env.close();
+        await env.close();
+        for (let i = 0; i < env.numEnvs; i++) deepStrictEqual(env.getEnv(i)!.agents, []);
       }
     }
     function strictlyLosingSeat(a: number, b: number): void {

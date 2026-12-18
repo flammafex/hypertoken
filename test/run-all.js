@@ -24,7 +24,7 @@ const ROOT = path.resolve(__dirname, '..');
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 
-// Default set — the sequential functional release gate for Phases 1–3.
+// Default set — the sequential functional release gate.
 const CATEGORIES = {
   unit: [
     { file: 'testCore.js' },
@@ -58,6 +58,8 @@ const CATEGORIES = {
     { file: 'testLiarsDice.ts' },
     { file: 'testCoup.ts' },
     { file: 'testHanabi.ts' },
+    { file: 'testPoker.ts' },
+    { file: 'testPokerBot.ts', timeoutMs: 180_000 },
   ],
   safety: [
     { file: 'testDispatchOutcomes.ts' },

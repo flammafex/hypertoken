@@ -26,19 +26,32 @@ framework work; they are independent of the [versions inside saved data](api/mig
    and moves that resume after a challenge.
 3. [Hanabi](examples/hanabi.md) adds hidden own cards, accumulated hint
    knowledge, team victories and rewards shared by waiting players.
+4. [Poker](examples/poker.md) checks chip conservation across hands, private
+   cards through a river fold, split pots, uncalled bets and hands that end
+   before the first decision.
 
-All three use [SessionAEC](ai/rl-environments.md#host-a-defined-game) for training.
+All four use [SessionAEC](ai/rl-environments.md#host-a-defined-game) for training.
 
 The [migration pattern](api/migration.md#port-one-game-at-a-time) includes
 fixtures from the previous game and an isolated package consumer.
 
-The reassessment after these three games changed two shared contracts.
+The reassessment after the first three games changed two shared contracts.
 RL rewards now compare two of a seat's observations, so a single seat and a
 full episode earn the same rewards. Each position and its random cursor are
 stored as one immutable value, which made training episodes about three
 times faster.
 
-Poker, Prisoner’s Dilemma, Blackjack and Cuttle follow. The game definition,
+Poker added a way to bind a policy at setup. A hand can pay out as the
+blinds are posted, so a seat bound at creation must receive that result
+while one joining later must not. The host also counts each visible reward
+once, even when a private move leaves a waiting seat's frame unchanged.
+
+Training throughput remains an open issue. In a local comparison over 400
+seeded hands, basic Poker took 0.89 ms per hand with `SessionAEC`, versus
+0.03 ms in the standalone game. See the Poker benchmark in `docs/TESTING.md`
+in the checkout for the workload and chip totals.
+
+Prisoner’s Dilemma, Blackjack and Cuttle follow. The game definition,
 sessions and adapters are not yet stable: Cuttle's authoritative server will
 be the first network path to use them.
 

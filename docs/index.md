@@ -24,7 +24,7 @@ project? Start with the [migration guide](api/migration.md).
 
 | Player | Start here |
 | --- | --- |
-| **Human** | Run `npm run blackjack` or `npm run cuttle` in a terminal, or try their [browser examples](examples/index.md). |
+| **Human** | Run `npm run blackjack`, `npm run cuttle` or `npm run poker` in a terminal, or try the [browser examples](examples/index.md). |
 | **LLM** | Start the [Model Context Protocol server](ai/mcp.md) and ask your MCP client to play Blackjack or Cuttle with its tools. |
 | **RL agent** | Use a [Gym- or PettingZoo-style environment](ai/rl-environments.md) with numeric observations, legal-action masks, and rewards. Run in TypeScript or connect [from Python](ai/python-bridge.md) to a supported game. |
 

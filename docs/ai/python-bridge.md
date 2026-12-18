@@ -34,6 +34,12 @@ with HyperTokenAECEnv("ws://127.0.0.1:9999") as env:
 
 The bridge hosts Blackjack, Poker, Hanabi, Coup, Cuttle, and Liar's Dice; see [RL environments](rl-environments.md) for details. A client controls the entire episode. Player observations hide game-specific private information from a policy, but the connection can query **any seat**. This is not a human multiplayer service or a confidentiality boundary between independent policies.
 
+For [Poker](../examples/poker.md#train-a-policy), start
+`npm run bridge -- --env poker --rich --extended --shaped`. This selects
+73 features, 10 policy slots and shaped rewards. With `--chips 1` the
+blinds settle the hand at reset. `agent_iter()` then yields no turns;
+read `last(agent=name)` for each seat as above.
+
 ## Stable-Baselines3
 
 Install the `sb3` extra and run the single-agent Blackjack example:

@@ -61,7 +61,7 @@ export async function checkPackageGuides(root, directory, run) {
   const files = new Map();
   for (const page of [
     "README.md", "docs/quick-start.md", "docs/examples/custom-game.md",
-    "docs/examples/liars-dice.md", "docs/examples/coup.md", "docs/examples/hanabi.md",
+    "docs/examples/liars-dice.md", "docs/examples/coup.md", "docs/examples/hanabi.md", "docs/examples/poker.md",
     "docs/concepts/deterministic-replay.md", "docs/testing-games.md", "docs/ai/mcp.md",
   ]) {
     const markdown = await readPage(page);
@@ -85,6 +85,11 @@ export async function checkPackageGuides(root, directory, run) {
     "test/fixtures/coup09.ts", "test/testCoup.ts",
     "examples/hanabi/HanabiGame.ts", "examples/hanabi/HanabiAEC.ts", "examples/hanabi/index.ts",
     "test/fixtures/hanabi09.ts", "test/testHanabi.ts",
+    "examples/poker/PokerGame.ts", "examples/poker/PokerBot.ts", "examples/poker/PokerAEC.ts",
+    "examples/poker/HandEvaluator.ts", "examples/poker/HandFeatures.ts", "examples/poker/RewardShaping.ts",
+    "examples/poker/SelfPlay.ts", "examples/poker/VectorizedPoker.ts", "examples/poker/index.ts",
+    "examples/poker/play.ts", "examples/poker/train-example.ts",
+    "test/fixtures/poker09.ts", "test/testPoker.ts", "test/testPokerBot.ts",
   ];
   await Promise.all(referenceFiles.map(async name => {
     const destination = join(work, name);
@@ -106,9 +111,13 @@ export async function checkPackageGuides(root, directory, run) {
   deepStrictEqual(output("out/play-coup.js"), ["player_1, player_2", "assassin, captain, duke, captain", "player_0 won in 38 moves."]);
   const hanabi = output("out/play-hanabi.js");
   deepStrictEqual(hanabi, ["? 1 1 ? ?", "Played green 1", "5 points in 26 moves."]);
+  const poker = output("out/play-poker.js");
+  deepStrictEqual(poker, ["fold, allIn", "Next stacks: 150, 80", "80 awarded to Bo, 150 returned to Ada."]);
   output("out/test/testLiarsDice.js");
   output("out/test/testCoup.js");
   output("out/test/testHanabi.js");
+  output("out/test/testPoker.js");
+  output("out/test/testPokerBot.js");
   deepStrictEqual(output("out/seats.js"), ["7", "null"]);
   deepStrictEqual(output("out/continue.js"), ["Bo 3", "Bo", "2"]);
   strictEqual(output("out/replay.js").at(-1), "Bo Ada");
@@ -116,15 +125,18 @@ export async function checkPackageGuides(root, directory, run) {
     output(`out/${name}.js`);
   }
   await playMcpSeat(work);
-  console.log(`Package guides passed: ${documented.length} actions, README, quick start, TypeScript games, Liar's Dice, Coup and Hanabi conformance, MCP stdio, replay, privacy and recovery.`);
+  console.log(`Package guides passed: ${documented.length} actions, README, quick start, TypeScript games, Liar's Dice, Coup, Hanabi and Poker conformance, MCP stdio, replay, privacy and recovery.`);
 
   const browser = await readPage("docs/browser/index.md");
   const html = /^```html\n([\s\S]*?)^```$/m.exec(browser)?.[1];
   ok(html, "Missing browser quick start");
   return {
     html, game: files.get("first-game.mjs"), outcome: firstGame.at(-1),
-    hanabi: hanabi.at(-1),
-    modules: await Promise.all(["play-hanabi.js", "examples/hanabi/HanabiGame.js"].map(async name =>
+    hanabi: hanabi.at(-1), poker: poker.at(-1),
+    modules: await Promise.all([
+      "play-hanabi.js", "examples/hanabi/HanabiGame.js",
+      "play-poker.js", "examples/poker/PokerGame.js", "examples/poker/HandEvaluator.js",
+    ].map(async name =>
       [`/${name}`, await readFile(join(work, "out", name))])),
   };
 }

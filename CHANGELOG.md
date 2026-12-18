@@ -60,7 +60,9 @@ available via `git log`.
 - An RL frame's reward covers what the seat earned since its previous frame:
   `reward({ before, after })` compares two of its observations. The default
   `terminalReward`, exported from `/rl`, gives the result once. An optional
-  `info(observation)` fills each frame's JSON info.
+  `info({ before, after })` receives the same transition as `reward`.
+  Hosts can bind a seat with `{ fromStart: true }` to include setup in the
+  first frame. In that frame `before` is absent.
 - `defineGame()` creates independent matches with typed moves and automatic
   rules. `play()` and `playChecked()` stage the whole move before one position
   update. `playChecked()` reports acceptance, rejection, or execution failure.
@@ -73,6 +75,12 @@ available via `git log`.
 - Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.
 
 ### Changed
+- Poker's terminal, Heads Up browser, bots, player adapters, simulation
+  and training now use one `poker` definition. Replace `new PokerGame()`
+  with `await poker.create(options, { seed })` for one hand. Use
+  `nextPokerHand(hand.state)` to rotate the button and carry stacks.
+  The six- and ten-slot policies keep their historical IDs. Self-play
+  policies receive a seeded random function; await `VectorizedPoker.close()`.
 - Hanabi now uses one `hanabi` definition for player adapters, simulation,
   training and verified replay. Use `hanabi.create({ numPlayers }, { seed })`
   and typed `play`, `discard` and `hint` moves instead of `new HanabiGame()`.
@@ -97,7 +105,7 @@ available via `git log`.
   { seed })` and typed moves instead of `new CoupGame()` and action strings.
   `createCoupBot(style)` takes its evidence from a seat's view. Seeded deals,
   challenge outcomes and the 40 policy slots match the previous game.
-- `CoupAEC`, `HanabiAEC` and `LiarsDiceAEC` share `SessionAEC`. The three
+- `CoupAEC`, `HanabiAEC`, `LiarsDiceAEC` and `PokerAEC` share `SessionAEC`. The four
   reference games and their conformance tests run against an isolated
   package installation.
 - Liar’s Dice now uses one `liarsDice` definition for browser play, bots,
@@ -124,6 +132,13 @@ available via `git log`.
   handlers without returning a value.
 
 ### Fixed
+- `SessionAEC` reports terminal rewards and infos even if setup ends a
+  game. A private move that leaves a waiting seat's frame unchanged no
+  longer pays the same reward twice. Each seat's `info` transition is
+  independent of how often the host reads it.
+- Poker's optional shaping compares the actual board and bets before
+  and after a decision. It no longer scores a previous bet again when an
+  opponent ends the hand. A split pot counts as a draw even with shaping.
 - A Hanabi hint that matches no card is rejected before it can mark the
   target's other cards as excluded.
 - The `/rl` source entry point marks type-only exports explicitly so the

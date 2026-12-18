@@ -17,9 +17,8 @@
 /**
  * Heads Up: heads-up no-limit Texas Hold'em, one person against the computer.
  *
- * Hidden information: everything on screen comes from
- * buildPlayerView(game, "You"). The bot is given only
- * buildPlayerView(game, botName) and game.getValidActions(). The opponent's
+ * Hidden information: the session returns only your view and the cost
+ * of each announced action. The bot plays from its own seat. The opponent's
  * hole cards are drawn only when the view includes them (a contested
  * showdown). The hand history is written from public events: blinds,
  * announced actions, dealt board cards, showdown reveals and payouts.
@@ -72,13 +71,18 @@ const el = {
 
 /** @type {any} */
 let P = null; // the bundle module
-const bundleReady = import(BUNDLE_URL).then((mod) => { P = mod; return mod; });
+const bundleReady = import(BUNDLE_URL).then(async (mod) => {
+  await mod.initAutomerge(fetch('./automerge.wasm'));
+  P = mod;
+}).catch(() => {
+  setStatus('The game files failed to load. Check your connection and reload.');
+});
 
 const S = {
   setup: loadSetup(),
   opts: loadOpts(),
   game: null,
-  bot: null,
+  view: null,
   botName: 'Sal',
   style: 'balanced',
   token: 0,
@@ -165,10 +169,6 @@ function releasePause() {
   if (modalOpen()) return;
   const list = S.resumers.splice(0);
   list.forEach((fn) => fn());
-}
-
-function view() {
-  return P.buildPlayerView(S.game, ME);
 }
 
 // ---------------------------------------------------------------------------
@@ -413,8 +413,8 @@ function renderMeta(v) {
 }
 
 function render() {
-  if (!S.game) return;
-  const v = view();
+  const v = S.view;
+  if (!v) return;
   renderMeta(v);
   renderSeatPlates(v);
   renderCards(v);
@@ -539,7 +539,7 @@ el.actions.addEventListener('click', (e) => {
 
 function chooseHuman(index) {
   if (S.mode !== 'human' || !S.waitHuman) return;
-  const v = view();
+  const v = S.view;
   if (!v.validMask[index]) return;
   const resolve = S.waitHuman;
   S.waitHuman = null;
@@ -596,18 +596,23 @@ const who = (name) => `<span class="who">${esc(name)}</span>`;
 function botLabel() { return BOTS[S.style]; }
 
 async function startMatch() {
-  await bundleReady;
+  const token = ++S.token;
   closeDialog(el.over);
-  S.token += 1;
-  const token = S.token;
-  if (S.waitHuman) { S.waitHuman = null; }
+  S.mode = 'deal';
+  S.waitHuman?.(null);
+  S.waitHuman = null;
+  await S.game?.close();
+  await bundleReady;
+  if (!P || token !== S.token) return;
   const [sb, bb] = S.setup.blinds.split('/').map(Number);
   S.style = S.setup.style;
   S.botName = botLabel().name;
   const order = FIXED_SEED !== null ? [ME, S.botName] : (Math.random() < 0.5 ? [ME, S.botName] : [S.botName, ME]);
-  S.game = new P.PokerGame({ playerNames: order, startingChips: S.setup.stack, smallBlind: sb, bigBlind: bb });
-  S.bot = P.createPokerBot({ style: S.style, seed: FIXED_SEED !== null ? FIXED_SEED : randomSeed() });
+  S.game = P.openSession({
+    playerNames: order, startingChips: S.setup.stack, smallBlind: sb, bigBlind: bb,
+  }, ME, S.style, FIXED_SEED ?? randomSeed());
   S.handsDealt = 0;
+  S.lastEvent = '';
   S.history = [];
   S.stats = { hands: 0, won: 0, biggest: 0, showdowns: 0, showdownsWon: 0, start: S.setup.stack };
   renderHistory();
@@ -622,13 +627,10 @@ function nextHand() {
 
 async function playHand(token) {
   S.mode = 'deal';
-  S.game.reset(nextDeckSeed());
-  let v = view();
-  S.hand = {
-    start: { [ME]: v.player.chips + v.player.committed, [S.botName]: v.opponent.chips + v.opponent.committed },
-    entry: null,
-    lastAction: '',
-  };
+  let v = await S.game.deal(nextDeckSeed());
+  if (token !== S.token) return;
+  S.view = v;
+  S.hand = { entry: null };
   S.boardShown = 0;
   S.oppShown = false;
   el.result.hidden = true;
@@ -644,7 +646,7 @@ async function playHand(token) {
   const seatOf = (name) => (name === ME ? v.player : v.opponent);
   const blindLine = (name, label) => {
     const s = seatOf(name);
-    return `${who(name)} ${name === ME ? 'post' : 'posts'} ${label} ${fmt(s.committed)}${s.allIn ? ' (all in)' : ''}`;
+    return `${who(name)} ${name === ME ? 'post' : 'posts'} ${label} ${fmt(s.committed + v.refunds[name])}${s.allIn ? ' (all in)' : ''}`;
   };
   log({ html: `${who(v.dealer)} ${v.dealer === ME ? 'have' : 'has'} the button. Blinds ${fmt(v.smallBlind)}/${fmt(v.bigBlind)}.`, cls: 'meta' });
   log({ html: blindLine(sbName, 'the small blind') });
@@ -658,7 +660,7 @@ async function playHand(token) {
   while (token === S.token) {
     await pauseGate();
     if (token !== S.token) return;
-    v = view();
+    v = S.view;
     if (v.phase === 'complete') break;
     if (v.communityCards.length > S.boardShown) {
       await revealBoard(v, token, false);
@@ -672,7 +674,7 @@ async function playHand(token) {
       index = await humanTurn(v);
     } else if (v.currentPlayer === S.botName) {
       actor = S.botName;
-      index = await botTurn(token);
+      await botTurn();
     } else {
       // Nobody can act but the hand isn't over: an engine problem. Say so
       // rather than guessing a move for someone.
@@ -682,8 +684,12 @@ async function playHand(token) {
       render();
       return;
     }
-    if (token !== S.token || index == null) return;
-    applyAction(actor, index);
+    if (token !== S.token) return;
+    const result = await S.game.play(actor, index);
+    if (token !== S.token) return;
+    announceAction(actor, v, result.option);
+    S.view = result.view;
+    S.mode = 'deal';
     render();
     await delay(actor === ME ? 260 : 420);
   }
@@ -705,27 +711,20 @@ function humanTurn(v) {
   return new Promise((resolve) => { S.waitHuman = resolve; });
 }
 
-async function botTurn(token) {
+async function botTurn() {
   S.mode = 'bot';
   render();
   await delay(650 + Math.random() * 650);
   await pauseGate();
-  if (token !== S.token) return null;
-  const botView = P.buildPlayerView(S.game, S.botName);
-  const mask = S.game.getValidActions();
-  return S.bot.chooseAction(botView, mask);
 }
 
-/** Apply an action and narrate it from the actor's own (pre-action) view. */
-function applyAction(actor, index) {
-  const actorView = P.buildPlayerView(S.game, actor);
-  const opt = actorView.actions[index];
-  S.game.action(index);
-
+/** Narrate the public bet using the stacks before the action. */
+function announceAction(actor, before, opt) {
   const isMe = actor === ME;
+  const seat = isMe ? before.player : before.opponent;
   const verb = (you, them) => (isMe ? you : them);
-  const to = actorView.player.currentBet + opt.amount;
-  const opening = actorView.currentBet === 0;
+  const to = seat.currentBet + opt.amount;
+  const opening = before.currentBet === 0;
   let text;
   let short;
   let tone = opt.kind;
@@ -733,7 +732,7 @@ function applyAction(actor, index) {
     case 'fold': text = verb('fold', 'folds'); short = 'Fold'; break;
     case 'check': text = verb('check', 'checks'); short = 'Check'; break;
     case 'call': {
-      const allInCall = opt.amount === actorView.player.chips;
+      const allInCall = opt.amount === seat.chips;
       text = `${verb('call', 'calls')} ${fmt(opt.amount)}${allInCall ? ' and is all in' : ''}`;
       if (allInCall && isMe) text = `call ${fmt(opt.amount)} and are all in`;
       short = `Call ${fmt(opt.amount)}`;
@@ -746,7 +745,7 @@ function applyAction(actor, index) {
       break;
     case 'allIn':
       tone = 'allin';
-      if (opt.amount <= actorView.toCall) {
+      if (to <= before.currentBet) {
         text = `${verb('call', 'calls')} all in for ${fmt(opt.amount)}`;
         short = `All in ${fmt(opt.amount)}`;
       } else if (opening) {
@@ -788,7 +787,7 @@ async function revealBoard(v, token, runout) {
 }
 
 async function finishHand(token) {
-  let v = view();
+  const v = S.view;
   const contested = !!v.opponentHoleCards;
   S.mode = 'runout';
   clearSays();
@@ -815,15 +814,11 @@ async function finishHand(token) {
     await delay(300);
   }
   if (token !== S.token) return;
-  v = view();
 
-  // Outcome (payouts/refunds from the view; diff stacks as a fallback).
-  const winners = Array.isArray(v.winners) ? v.winners : (v.winner ? [v.winner] : []);
-  const isSplit = v.isSplit ?? winners.length > 1;
-  const refunds = v.refunds || {};
-  const payouts = v.payouts || null;
-  const net = v.player.chips - S.hand.start[ME];
-  const won = (name) => (payouts && payouts[name] != null ? payouts[name] : (winners.includes(name) ? v.pot : 0));
+  // Uncalled chips have already been removed from each seat's contribution.
+  const { winners, isSplit, refunds, payouts } = v;
+  const net = payouts[ME] - v.player.committed;
+  const won = (name) => payouts[name];
 
   const board = v.communityCards;
   const myDesc = contested ? describeHand([...v.holeCards, ...board]) : '';
@@ -1109,9 +1104,6 @@ buildRankings();
 renderHistory();
 renderActions({});
 setStatus('Choose an opponent and the stakes to start.');
-bundleReady.catch(() => {
-  setStatus('The game files failed to load. Check your connection and reload.');
-});
 openSetup();
 
 if ('serviceWorker' in navigator) {

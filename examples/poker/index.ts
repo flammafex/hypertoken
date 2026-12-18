@@ -17,34 +17,37 @@
 /**
  * HyperToken Poker Module
  *
- * Heads-up No-Limit Texas Hold'em for reinforcement learning.
+ * Heads-up Hold'em for human play, simulation, replay and training.
  */
 
-export { Card, HandRank, tokenToCard, getRankValue, evaluateHand, compareHands, getHandName, formatCard, formatCards } from "./HandEvaluator.js";
-export { PokerGame, PokerGameState, PlayerState, PokerPhase, PokerConfig, BASIC_ACTIONS, EXTENDED_ACTIONS, BASIC_ACTION_NAMES, EXTENDED_ACTION_NAMES } from "./PokerGame.js";
-export type { PokerGameSnapshot } from "./PokerGame.js";
-export { buildPlayerView, createPokerBot, POKER_ACTIONS } from "./PokerBot.js";
+export { type Card, type HandRank, tokenToCard, getRankValue, evaluateHand, compareHands, getHandName, formatCard, formatCards } from "./HandEvaluator.js";
+export {
+  poker, nextPokerHand, pokerConfig, pokerMove, pokerActionId, pokerActionMask, pokerActionOptions,
+  raiseIncrement, POKER_ACTIONS, BASIC_ACTIONS, EXTENDED_ACTIONS,
+} from "./PokerGame.js";
 export type {
-  PokerActionDescription, PokerActionKind, PokerActionMode, PokerActionOption,
-  PokerBot, PokerBotStyle, PokerPlayerView, PokerSeatView,
-} from "./PokerBot.js";
-export { PokerAEC, PokerAECConfig, ACTION_FOLD, ACTION_CHECK, ACTION_CALL, ACTION_RAISE_HALF, ACTION_RAISE_POT, ACTION_ALL_IN } from "./PokerAEC.js";
-export { extractFeatures, getFeatureNames, RichObservation } from "./HandFeatures.js";
+  PokerActionDescription, PokerActionKind, PokerActionMode, PokerActionOption, PokerConfig,
+  PokerHandState, PokerMatch, PokerMove, PokerMoves, PokerPhase, PokerPlayerView,
+  PokerSeatView, PlayerState, PotFraction,
+} from "./PokerGame.js";
+export { choosePokerAction, createPokerBot, type PokerBot, type PokerBotStyle } from "./PokerBot.js";
+export { PokerAEC, pokerRL, type PokerAECConfig } from "./PokerAEC.js";
+export { extractFeatures, getFeatureNames, type RichObservation } from "./HandFeatures.js";
 export {
   RewardShaper,
-  RewardShapingConfig,
-  RewardContext,
-  ShapedReward,
+  type RewardShapingConfig,
+  type RewardContext,
+  type ShapedReward,
   createRewardShaper,
   normalizeReward,
 } from "./RewardShaping.js";
 export {
   SelfPlayManager,
-  SelfPlayConfig,
-  SelfPlayStats,
-  MatchResult,
-  PolicyFunction,
-  PolicyInfo,
+  type SelfPlayConfig,
+  type SelfPlayStats,
+  type MatchResult,
+  type PolicyFunction,
+  type PolicyInfo,
   randomPolicy,
   callStationPolicy,
   aggressivePolicy,
@@ -54,10 +57,10 @@ export {
 } from "./SelfPlay.js";
 export {
   VectorizedPoker,
-  VectorizedPokerConfig,
-  BatchStepResult,
-  DualBatchStepResult,
-  EnvStepResult,
+  type VectorizedPokerConfig,
+  type BatchStepResult,
+  type DualBatchStepResult,
+  type EnvStepResult,
   makeVectorizedPoker,
   flattenObservations,
   reshapeObservations,

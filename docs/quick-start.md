@@ -122,7 +122,7 @@ npm run cuttle
 npm run poker
 ```
 
-For browser play, follow the [Blackjack](examples/blackjack.md) or [Cuttle](examples/cuttle.md) instructions.
+For browser play, follow the [Blackjack](examples/blackjack.md), [Cuttle](examples/cuttle.md) or [Poker](examples/poker.md) instructions.
 
 ## Let an LLM play
 

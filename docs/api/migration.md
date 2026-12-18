@@ -72,22 +72,23 @@ recorded continuation](../testing-games.md) with the new build.
 ## Port one game at a time
 
 Use a decision that changes both public and private information as your
-first end-to-end check. The checkout has three worked examples:
+first end-to-end check. The checkout has four worked examples:
 [a Liar’s Dice challenge](../examples/liars-dice.md#what-a-seat-can-see),
-[a private exchange in Coup](../examples/coup.md#follow-a-private-exchange)
-and [a Hanabi hint through a draw](../examples/hanabi.md#follow-a-hint-through-a-draw).
+[a private exchange in Coup](../examples/coup.md#follow-a-private-exchange),
+[a Hanabi hint through a draw](../examples/hanabi.md#follow-a-hint-through-a-draw)
+and [a short all-in call in Poker](../examples/poker.md#follow-a-short-all-in-call).
 
 1. **Capture the old behavior first.** Save setup inputs, seeds, decisions,
    each seat's view and ordered choices, and any policy features, masks and
-   rewards. Include a terminal turn. The `liarsDice09.ts`, `coup09.ts` and
-   `hanabi09.ts` files under `test/fixtures/` come from the previous
+   rewards. Include a terminal turn. The `liarsDice09.ts`, `coup09.ts`,
+   `hanabi09.ts` and `poker09.ts` files under `test/fixtures/` come from the previous
    implementations, independently of the new replay code.
 2. **Move the rules into one definition.** Put setup and draws in callbacks
    that use `random`. Preserve the draw order and mapping if seeds must match.
    Liar’s Dice rolls with `1 + Math.floor(random.next() * 6)`. Coup's old
    shuffler took one seed per shuffle, so it uses
    `shuffleArray(cards, random.int(2 ** 32))` with `shuffleArray` from `/engine`.
-   Hanabi's old shuffle scaled one draw per swap, so it uses
+   Hanabi and Poker scale one draw per swap, so they use
    `Math.floor(random.next() * (i + 1))` instead of `random.shuffle`.
 3. **Reconnect one seat at a time.** Explicitly select fields in `view`.
    Generate `legalMoves` from that projection. Give each player a session,
@@ -98,10 +99,12 @@ and [a Hanabi hint through a draw](../examples/hanabi.md#follow-a-hint-through-a
    a random move. Submit it to each continuation and compare the resulting
    state and record. Verify the record, then corrupt a checkpoint and check
    that replay reports the right decision. See `test/testLiarsDice.ts`,
-   `test/testCoup.ts` and `test/testHanabi.ts`.
+   `test/testCoup.ts`, `test/testHanabi.ts` and `test/testPoker.ts`.
 5. **Run the real consumers.** Exercise the browser and bridge and compile
    the example against an installed package. Once the fixtures agree, remove
-   the old rules and keep those comparisons as regression tests.
+   the old rules and keep those comparisons as regression tests. If you
+   correct a bug, verify the corrected result separately. Poker checks
+   shaped rewards against the bet a player faced before folding.
 
 ### When several seats can respond
 
@@ -126,6 +129,19 @@ for example the change in a public score. Don't store a per-move delta in
 the position just for training: a seat that only observes on its own turn
 would miss what happened in between. [SessionAEC](../ai/rl-environments.md#host-a-defined-game)
 collects the reward from every seat after each accepted move.
+
+### When setup can end the game
+
+Check `status()` immediately after creation. In Poker a player can post
+their last chip as a blind, so the host can settle a hand with an empty
+decision log. `SessionAEC` reports the result at `reset()`. For a single
+seat, pass `{ fromStart: true }` as the third argument to `createRLAdapter`
+at creation. Omit it for a player joining a game in progress.
+
+Replace `info(observation)` with `info({ after })`. Both `reward` and
+`info` receive the same `RLTransition`. Its `before` is optional: use the
+game's opening baseline for a first frame with `fromStart`, for example
+`after.view.score - (before?.view.score ?? 0)`.
 
 ### Replace a training host's step hook
 

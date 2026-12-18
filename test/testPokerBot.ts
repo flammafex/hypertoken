@@ -14,31 +14,33 @@
  * limitations under the License.
  */
 
-import { mulberry32 } from "../core/random.js";
-import type { Card } from "../examples/poker/HandEvaluator.js";
-import { PokerAEC } from "../examples/poker/PokerAEC.js";
+import { deepStrictEqual, ok as assert, strictEqual, throws } from "node:assert/strict";
+import { mulberry32 } from "hypertoken-monorepo/engine";
 import {
-  buildPlayerView, createPokerBot, POKER_ACTIONS, type PokerPlayerView,
-} from "../examples/poker/PokerBot.js";
-import { BASIC_ACTIONS as A, EXTENDED_ACTIONS as E, PokerGame } from "../examples/poker/PokerGame.js";
-import { SelfPlayManager, type PolicyFunction } from "../examples/poker/SelfPlay.js";
+  BASIC_ACTIONS as A, EXTENDED_ACTIONS as E, POKER_ACTIONS, PokerAEC, SelfPlayManager,
+  choosePokerAction, createPokerBot, nextPokerHand, poker, pokerActionId, pokerActionMask, pokerActionOptions, pokerMove,
+  type Card, type PokerConfig, type PokerMatch, type PolicyFunction,
+} from "../examples/poker/index.js";
+import { pokerDuel09, pokerMatches09 } from "./fixtures/poker09.js";
+import { finish, frameHash, test } from "./referenceGame.js";
 
-let passed = 0;
-let failed = 0;
+type Seat = ReturnType<PokerMatch["observe"]>;
+type Policy = (view: Seat["view"], mask: boolean[]) => number;
 
-async function test(name: string, fn: () => void | Promise<void>): Promise<void> {
+async function hand(seed: number, options: PokerConfig, run: (game: PokerMatch) => Promise<void> | void) {
+  const game = await poker.create(options, { seed });
   try {
-    await fn();
-    passed++;
-    console.log(`✓ ${name}`);
-  } catch (error) {
-    failed++;
-    console.error(`✗ ${name}:`, error);
+    await run(game);
+    if (game.status().phase === "finished") return nextPokerHand(game.state);
+  } finally {
+    await game.close();
   }
 }
 
-function assert(condition: unknown, message: string): asserts condition {
-  if (!condition) throw new Error(message);
+function actor(game: PokerMatch) {
+  const status = game.status();
+  assert(status.phase === "playing", "expected a betting decision");
+  return status.activePlayers[0];
 }
 
 function cardId({ rank, suit }: Card): string {
@@ -57,9 +59,10 @@ function serializedCardIds(value: unknown, ids: Set<string>): void {
   for (const entry of Object.values(record)) serializedCardIds(entry, ids);
 }
 
-function checkedView(game: PokerGame, playerName: string): PokerPlayerView {
-  const state = game.getState();
-  const view = buildPlayerView(game, playerName);
+function checkedView(game: PokerMatch, playerName: string) {
+  const state = game.state;
+  const observation = game.observe(playerName);
+  const { view } = observation;
   const opponent = state.players.find(player => player.name !== playerName)!;
   const shown = state.phase === "complete" && state.players.every(player => !player.folded);
   const serialized = JSON.stringify(view);
@@ -67,23 +70,25 @@ function checkedView(game: PokerGame, playerName: string): PokerPlayerView {
   serializedCardIds(JSON.parse(serialized), ids);
   assert(!/"(?:deck|rng|random|seed)"\s*:/.test(serialized), "deck or RNG data in view");
   assert(view.holeCards.length === 2, "own hole cards missing");
-  assert(view.holeCards.map(cardId).join(",") === game.getPlayer(playerName)!.holeCards.map(cardId).join(","),
+  assert(view.holeCards.map(cardId).join(",") === state.players.find(p => p.name === playerName)!.holeCards.map(cardId).join(","),
     "incorrect own hole cards");
   for (const card of opponent.holeCards) {
     assert(ids.has(cardId(card)) === shown, `incorrect visibility of ${cardId(card)} for ${state.phase}`);
   }
   assert(shown ? view.opponentHoleCards?.length === 2 : view.opponentHoleCards === null,
     "incorrect opponentHoleCards");
-  if (view.currentPlayer !== playerName) assert(!view.validMask.some(Boolean), "out-of-turn actions enabled");
-  return view;
+  const validMask = pokerActionMask(observation);
+  if (view.currentPlayer !== playerName) assert(!validMask.some(Boolean), "out-of-turn actions enabled");
+  deepStrictEqual(validMask.flatMap((yes, i) => yes ? [pokerMove(view.actionMode, i)] : []), observation.legalMoves);
+  return { ...view, validMask, actions: pokerActionOptions(view) };
 }
 
-function checkChips(game: PokerGame, total: number): void {
-  const state = game.getState();
+function checkChips(game: PokerMatch, total: number): void {
+  const state = game.state;
   const stacks = state.players.reduce((sum, player) => sum + player.chips, 0);
   const committed = state.players.reduce((sum, player) => sum + player.totalBetThisRound, 0);
   assert(committed === state.pot, "pot does not match player contributions");
-  if (game.isComplete()) {
+  if (game.status().phase === "finished") {
     const payouts = Object.values(state.payouts).reduce((sum, amount) => sum + amount, 0);
     assert(payouts === state.pot, "awards don't match displayed pot");
     assert(stacks === total, `terminal stacks ${stacks}, expected ${total}`);
@@ -92,152 +97,139 @@ function checkChips(game: PokerGame, total: number): void {
   }
 }
 
-function take(game: PokerGame, action: number): void {
-  const view = checkedView(game, game.getCurrentPlayer().name);
-  assert(game.getValidActions()[action] && view.validMask[action],
-    `invalid action ${action} with mask ${view.validMask} on ${view.phase}`);
-  game.action(action);
+async function take(game: PokerMatch, ...actions: number[]) {
+  for (const action of actions) {
+    const player = actor(game);
+    const view = checkedView(game, player);
+    assert(view.validMask[action], `invalid action ${action} with mask ${view.validMask} on ${view.phase}`);
+    await game.play(player, pokerMove(view.actionMode, action));
+  }
 }
 
-await test("view is detached JSON, covers both mask layouts, and hides a river fold", () => {
-  const game = new PokerGame();
-  const initial = buildPlayerView(game, "player_0");
-  assert(initial.handNumber === 0 && initial.currentPlayer === null && !initial.validMask.some(Boolean),
-    "view should start idle");
-  game.reset(17);
-  const view = checkedView(game, "player_1");
-  assert(view.handNumber === 1 && view.dealer === "player_1" && view.smallBlindPlayer === view.dealer
-    && view.bigBlindPlayer === "player_0" && view.smallBlind === 1 && view.bigBlind === 2,
-  "incorrect hand number, button, or blinds");
-  assert(view.toCall === 1 && view.minRaise === 2 && view.pot === 3, "incorrect betting context");
-  assert(view.actions.map(action => action.kind).join() === "fold,check,call,raise,raise,allIn",
-    "incorrect basic action layout");
-  view.holeCards[0].rank = "edited";
-  view.player.chips = 0;
-  view.validMask.fill(false);
-  assert(game.getCurrentPlayer().holeCards[0].rank !== "edited" && game.getCurrentPlayer().chips === 99,
-    "editing a view changed the game");
-  for (const action of [A.CALL, A.CHECK, A.CHECK, A.CHECK, A.CHECK, A.CHECK, A.FOLD]) take(game, action);
-  const folded = checkedView(game, "player_1");
-  assert(folded.communityCards.length === 5 && folded.winningHand === "fold", "expected fold on the river");
-  assert(folded.opponentHoleCards === null && folded.currentPlayer === null, "river fold must not reveal");
-  checkChips(game, 200);
-  // The counter counts deals even if a consumer doesn't ask for a view each time.
-  game.reset(18);
-  assert(game.getValidActions()[A.FOLD], "fold should be legal on the unobserved deal");
-  game.action(A.FOLD);
-  checkChips(game, 200);
-  game.reset(19);
-  assert(buildPlayerView(game, "player_0").handNumber === 3, "did not count an unobserved deal");
+await test("view is frozen JSON, covers both mask layouts, and hides a river fold", async () => {
+  const second = await hand(17, {}, async game => {
+    const view = checkedView(game, "player_1");
+    assert(view.handNumber === 1 && view.dealer === "player_1" && view.smallBlindPlayer === view.dealer
+      && view.bigBlindPlayer === "player_0" && view.smallBlind === 1 && view.bigBlind === 2,
+    "incorrect hand number, button, or blinds");
+    assert(view.toCall === 1 && view.minRaise === 2 && view.pot === 3, "incorrect betting context");
+    assert(view.actions.map(action => action.kind).join() === "fold,check,call,raise,raise,allIn",
+      "incorrect basic action layout");
+    assert(Object.isFrozen(view.holeCards[0]) && Object.isFrozen(view.player));
+    view.validMask.fill(false);
+    assert(game.state.players[1].chips === 99 && pokerActionMask(game.observe("player_1"))[A.CALL]);
+    await take(game, A.CALL, A.CHECK, A.CHECK, A.CHECK, A.CHECK, A.CHECK, A.FOLD);
+    const folded = checkedView(game, "player_1");
+    assert(folded.communityCards.length === 5 && folded.winningHand === "fold", "expected fold on the river");
+    assert(folded.opponentHoleCards === null && folded.currentPlayer === null, "river fold must not reveal");
+    checkChips(game, 200);
+  });
+  assert(second);
+  const third = await hand(18, second, async game => {
+    await game.play("player_0", { type: "fold" });
+    checkChips(game, 200);
+  });
+  assert(third);
+  await hand(19, third, game => strictEqual(game.observe("player_0").view.handNumber, 3));
 
   for (let index = E.RAISE_THIRD_POT; index <= E.RAISE_2X_POT; index++) {
-    const extended = new PokerGame({ extendedActions: true });
-    extended.reset(21);
-    take(extended, E.RAISE_POT);
-    take(extended, E.CALL);
-    const option = checkedView(extended, extended.getCurrentPlayer().name);
-    assert(option.actionMode === "extended" && option.actions.length === POKER_ACTIONS.extended.length,
-      "incorrect extended action layout");
-    const previousPot = option.pot;
-    take(extended, index);
-    assert(extended.getState().pot === previousPot + option.actions[index].amount,
-      `incorrect payment for extended action ${index}`);
+    await hand(21, { extendedActions: true }, async extended => {
+      await take(extended, E.RAISE_POT, E.CALL);
+      const option = checkedView(extended, actor(extended));
+      assert(option.actionMode === "extended" && option.actions.length === POKER_ACTIONS.extended.length,
+        "incorrect extended action layout");
+      await take(extended, index);
+      strictEqual(extended.state.pot, option.pot + option.actions[index].amount, `extended action ${index}`);
+    });
   }
 });
 
-await test("a shove waits for a fold or call; a short raise leaves the full-raise increment intact", () => {
-  const game = new PokerGame();
-  game.reset(31);
-  take(game, A.ALL_IN);
+async function testHand(label: string, seed: number, options: PokerConfig, run: (game: PokerMatch) => Promise<void> | void) {
+  await test(label, async () => { await hand(seed, options, run); });
+}
+
+await testHand("a shove waits for a fold or call", 31, {}, async game => {
+  await take(game, A.ALL_IN);
   const response = checkedView(game, "player_0");
-  assert(!game.isComplete() && response.phase === "preflop" && response.toCall === 98,
+  assert(game.status().phase === "playing" && response.phase === "preflop" && response.toCall === 98,
     "shove didn't give opponent a turn");
   assert(response.validMask.join() === "true,false,true,false,false,true", "incorrect shove response mask");
-  take(game, A.FOLD);
+  await take(game, A.FOLD);
   const result = checkedView(game, "player_0");
   assert(result.winner === "player_1" && result.payouts.player_1 === 4 && result.refunds.player_1 === 98,
     "fold to shove should award matched pot and refund uncalled bet");
   assert(result.communityCards.length === 0, "fold should not run out the board");
   checkChips(game, 200);
+});
 
-  const short = new PokerGame();
-  short.getPlayer("player_1")!.chips = 3;
-  short.reset(31);
-  take(short, A.ALL_IN);
+await testHand("a short raise leaves the full-raise increment intact", 31, { stacks: [100, 3] }, async short => {
+  await take(short, A.ALL_IN);
   const shortResponse = checkedView(short, "player_0");
   assert(shortResponse.toCall === 1 && shortResponse.minRaise === 2 && shortResponse.validMask[A.CALL],
     "partial raise should allow a call but not shrink the minimum raise");
   assert(!shortResponse.validMask.slice(3).some(Boolean), "cannot raise over an all-in opponent");
-  take(short, A.CALL);
-  assert(short.isComplete() && short.getState().communityCards.length === 5, "call should run out board");
+  await take(short, A.CALL);
+  assert(short.status().phase === "finished" && short.state.communityCards.length === 5, "call should run out board");
   checkChips(short, 103);
 });
 
-await test("one-chip button posts all-in and automatically runs out the hand", () => {
-  const game = new PokerGame({ startingChips: 3 });
-  game.reset(42);
-  take(game, A.CALL);
-  take(game, A.CHECK);
-  take(game, A.FOLD);
-  assert(game.getPlayer("player_0")!.chips === 1, "expected one chip on next button");
-  checkChips(game, 6);
-  game.reset(43);
-  const result = checkedView(game, "player_0");
-  assert(result.phase === "complete" && result.dealer === "player_0" && result.handNumber === 2,
-    "short blind should finish without waiting for an action");
-  assert(result.player.allIn && result.communityCards.length === 5 && result.refunds.player_1 === 1,
-    "short blind did not post, run out, and refund excess");
-  checkChips(game, 6);
+await test("one-chip button posts all-in and automatically runs out the hand", async () => {
+  const next = await hand(42, { startingChips: 3 }, async game => {
+    await take(game, A.CALL, A.CHECK, A.FOLD);
+    strictEqual(game.state.players[0].chips, 1, "expected one chip on next button");
+    checkChips(game, 6);
+  });
+  assert(next);
+  await hand(43, next, game => {
+    const result = checkedView(game, "player_0");
+    assert(result.phase === "complete" && result.dealer === "player_0" && result.handNumber === 2,
+      "short blind should finish without waiting for an action");
+    assert(result.player.allIn && result.communityCards.length === 5 && result.refunds.player_1 === 1,
+      "short blind did not post, run out, and refund excess");
+    checkChips(game, 6);
+  });
+});
 
-  const shortBigBlind = new PokerGame({ smallBlind: 5, bigBlind: 10 });
-  shortBigBlind.getPlayer("player_0")!.chips = 7;
-  shortBigBlind.reset(9);
+await testHand("partial big blind", 9, { smallBlind: 5, bigBlind: 10, stacks: [7, 100] }, async shortBigBlind => {
   const response = checkedView(shortBigBlind, "player_1");
   assert(response.toCall === 2 && response.validMask[A.CALL], "call should match the actual partial blind");
-  take(shortBigBlind, A.CALL);
-  assert(shortBigBlind.isComplete() && shortBigBlind.getState().pot === 14, "incorrect short big blind payout");
+  await take(shortBigBlind, A.CALL);
+  assert(shortBigBlind.status().phase === "finished" && shortBigBlind.state.pot === 14, "incorrect short big blind payout");
   checkChips(shortBigBlind, 107);
 });
 
-await test("seed 59 showdown splits evenly; an odd chip goes left of the button", () => {
-  const game = new PokerGame({ playerNames: ["You", "Bot"] });
-  game.reset(59);
-  take(game, A.ALL_IN);
-  take(game, A.ALL_IN);
+await testHand("seed 59 showdown splits evenly", 59, { playerNames: ["You", "Bot"] }, async game => {
+  await take(game, A.ALL_IN, A.ALL_IN);
   const result = checkedView(game, "You");
   assert(result.isSplit && result.winners.join() === "You,Bot" && result.winner === null,
     "tie should expose both winners and no sole winner");
+  deepStrictEqual(game.status(), { phase: "finished", winners: [] }, "a split is a draw in simulation");
   assert(result.winningHand === "One Pair" && result.payouts.You === 100 && result.payouts.Bot === 100,
     "seed 59 should split the 200-chip pot by matching pairs");
   checkChips(game, 200);
-  result.payouts.You = 0;
-  result.winners.pop();
-  assert(game.getState().payouts.You === 100 && game.getState().winners.length === 2,
-    "editing result view changed game payouts");
+  assert(Object.isFrozen(result.payouts) && Object.isFrozen(result.winners));
+  assert(game.state.payouts.You === 100 && game.state.winners.length === 2);
+});
 
+await testHand("an odd chip goes left of the button", 59, { smallBlind: 0.5, bigBlind: 0.5 }, async odd => {
   // Matched integer contributions in heads-up are even, so use a half-chip
   // blind fixture to put one odd chip in the pot without editing game internals.
-  const odd = new PokerGame({ smallBlind: 0.5, bigBlind: 0.5 });
-  odd.reset(59);
-  for (let i = 0; i < 8; i++) take(odd, A.CHECK);
+  for (let i = 0; i < 8; i++) await take(odd, A.CHECK);
   const oddResult = checkedView(odd, "player_0");
   assert(oddResult.isSplit && oddResult.pot === 1 && oddResult.payouts[oddResult.bigBlindPlayer] === 1
     && oddResult.payouts[oddResult.smallBlindPlayer] === 0, "odd chip did not go to the big blind");
   checkChips(odd, 200);
 });
 
-await test("seed 0 short all-in call awards only the matched pot and refunds the excess", () => {
-  const game = new PokerGame({ playerNames: ["You", "Bot"] });
-  game.getPlayer("You")!.chips = 190;
-  game.getPlayer("Bot")!.chips = 40;
-  game.reset(0);
-  take(game, A.CALL);
-  take(game, A.ALL_IN);
+await testHand("seed 0 short all-in call awards only the matched pot and refunds the excess", 0, {
+  playerNames: ["You", "Bot"], stacks: [190, 40],
+}, async game => {
+  await take(game, A.CALL, A.ALL_IN);
   checkChips(game, 230);
   const response = checkedView(game, "Bot");
   assert(response.toCall === 188 && !response.validMask[A.CALL] && response.validMask[A.ALL_IN],
     "short caller should use the all-in action");
-  take(game, A.ALL_IN);
+  await take(game, A.ALL_IN);
   const result = checkedView(game, "You");
   assert(result.winner === "Bot" && result.pot === 80 && result.payouts.Bot === 80
     && result.payouts.You === 0 && result.refunds.You === 150 && result.refunds.Bot === 0,
@@ -246,18 +238,20 @@ await test("seed 0 short all-in call awards only the matched pot and refunds the
   checkChips(game, 230);
 });
 
-await test("bot uses starting cards, draws, price, and reproducible style-specific bluffs", () => {
-  const game = new PokerGame();
-  game.reset(12);
-  const view = buildPlayerView(game, game.getCurrentPlayer().name);
-  const balanced = createPokerBot({ seed: 57 });
-  assert(balanced.style === "balanced", "incorrect default style");
+await testHand("bot uses starting cards, draws, price, and reproducible style-specific bluffs", 12, {}, game => {
+  const seat = game.observe(actor(game));
+  const { view } = seat;
+  const stream = mulberry32(57);
+  const balanced: Policy = (v, mask) => choosePokerAction("balanced", v, mask, stream);
+  const chosen = createPokerBot()(seat, { next: mulberry32(57) });
+  strictEqual(pokerActionId(view.actionMode, seat.legalMoves[chosen]),
+    choosePokerAction("balanced", view, pokerActionMask(seat), mulberry32(57)));
   const premium = [{ rank: "A", suit: "spades" }, { rank: "A", suit: "hearts" }];
-  assert(balanced.chooseAction({ ...view, holeCards: premium }, view.validMask) === A.RAISE_POT,
+  assert(balanced({ ...view, holeCards: premium }, pokerActionMask(seat)) === A.RAISE_POT,
     "pocket aces should raise for value");
 
   const callMask = [true, false, true, false, false, true];
-  const turn: PokerPlayerView = {
+  const turn: Seat["view"] = {
     ...view, phase: "turn", toCall: 4, pot: 12,
     communityCards: [
       { rank: "K", suit: "hearts" }, { rank: "5", suit: "clubs" },
@@ -265,85 +259,93 @@ await test("bot uses starting cards, draws, price, and reproducible style-specif
     ],
     holeCards: [{ rank: "A", suit: "hearts" }, { rank: "8", suit: "hearts" }],
   };
-  assert(balanced.chooseAction(turn, callMask) === A.CALL, "should call a cheap bet with a flush draw");
-  assert(balanced.chooseAction({ ...turn, toCall: 10 }, callMask) === A.FOLD, "should fold an expensive draw");
+  assert(balanced(turn, callMask) === A.CALL, "should call a cheap bet with a flush draw");
+  assert(balanced({ ...turn, toCall: 10 }, callMask) === A.FOLD, "should fold an expensive draw");
   const noDraw = { ...turn, holeCards: [turn.holeCards[0], { rank: "8", suit: "clubs" }] };
-  assert(balanced.chooseAction(noDraw, callMask) === A.FOLD, "air should not call the same bet");
+  assert(balanced(noDraw, callMask) === A.FOLD, "air should not call the same bet");
 
   const checkMask = [true, true, false, true, true, true];
   const bluffing = { ...noDraw, toCall: 0 };
   const bluffCounts = (["tight", "balanced", "loose"] as const).map(style => {
-    const bot = createPokerBot({ style, seed: 3 });
-    const replay = createPokerBot({ style, seed: 3 });
+    const bot = mulberry32(3);
+    const replay = mulberry32(3);
     let bluffs = 0;
     for (let i = 0; i < 150; i++) {
-      const action = bot.chooseAction(bluffing, checkMask);
-      assert(action === replay.chooseAction(bluffing, checkMask), "seeded bot sequence changed");
+      const action = choosePokerAction(style, bluffing, checkMask, bot);
+      strictEqual(action, choosePokerAction(style, bluffing, checkMask, replay), "seeded bot sequence changed");
       if (action !== A.CHECK) bluffs++;
     }
     return bluffs;
   });
   assert(bluffCounts[0] > 0 && bluffCounts[0] < bluffCounts[1] && bluffCounts[1] < bluffCounts[2],
     `styles should bluff at visibly different rates: ${bluffCounts.join()}`);
-  try {
-    balanced.chooseAction(view, [false, false, false, false, false, false]);
-    throw new Error("empty mask should throw");
-  } catch (error) {
-    assert(error instanceof RangeError, "expected a RangeError for an empty mask");
-  }
+  throws(() => balanced(view, new Array(6).fill(false)), RangeError);
 });
 
-type Policy = (view: PokerPlayerView, mask: boolean[]) => number;
-
-function playSeededHand(game: PokerGame, seed: number, policies: Record<string, Policy>): PokerPlayerView {
-  const initial = game.getState().players.map(player => ({ name: player.name, chips: player.chips }));
-  const total = initial[0].chips + initial[1].chips;
-  assert(initial.every(player => player.chips > 0), "do not rebuy in a conservation match");
-  game.reset(seed);
-  let actions = 0;
-  while (!game.isComplete()) {
-    assert(++actions <= 100, `seed ${seed} did not finish within 100 actions`);
-    const actor = game.getCurrentPlayer();
-    const view = checkedView(game, actor.name);
-    checkedView(game, view.opponent.name);
-    checkChips(game, total);
-    const mask = game.getValidActions();
-    assert(view.validMask.join() === mask.join(), "view action mask drifted from engine");
-    const action = policies[actor.name](view, mask);
-    assert(Number.isInteger(action) && mask[action], `seed ${seed} produced invalid action ${action}`);
-    game.action(action);
-  }
-  checkChips(game, total);
-  for (const start of initial) {
-    const final = checkedView(game, start.name);
-    assert(start.chips - final.player.committed + final.payouts[start.name] === final.player.chips,
-      "settled stack does not agree with contributions and awards");
-  }
-  return buildPlayerView(game, initial[0].name);
+// Project just the fields captured by the independent 0.9 recorder.
+function legacyView(view: ReturnType<typeof checkedView>) {
+  const { startingChips, lastAction, actionsThisRound, validMask, actions, ...table } = view;
+  return { ...table, mask: validMask, amounts: actions.map(action => action.amount) };
 }
 
-await test("360 seeded bot-versus-bot hands finish legally with private cards and conserved chips", () => {
+async function playSeededHand(options: PokerConfig, seed: number, policies: Record<string, Policy>, expected?: string) {
+  const initial = options.stacks ?? [100, 100];
+  const total = initial[0] + initial[1];
+  assert(initial.every(chips => chips > 0), "do not rebuy in a conservation match");
+  const game = await poker.create(options, { seed, record: true });
+  try {
+    const names = game.state.players.map(p => p.name);
+    const steps = [];
+    while (game.status().phase === "playing") {
+      assert(steps.length < 100, `seed ${seed} did not finish within 100 actions`);
+      const player = actor(game);
+      const views = names.map(name => checkedView(game, name));
+      checkChips(game, total);
+      const view = views[names.indexOf(player)];
+      const action = policies[player](view, view.validMask);
+      assert(Number.isInteger(action) && view.validMask[action], `seed ${seed} produced invalid action ${action}`);
+      steps.push([player, views.map(legacyView), action]);
+      await game.play(player, pokerMove(view.actionMode, action));
+    }
+    checkChips(game, total);
+    const final = names.map((name, i) => {
+      const view = checkedView(game, name);
+      strictEqual(initial[i] - view.player.committed + view.payouts[name], view.player.chips,
+        "settled stack does not agree with contributions and awards");
+      return legacyView(view);
+    });
+    if (expected) strictEqual(frameHash({ steps, final }), expected, `0.9 views, masks and decisions at seed ${seed}`);
+    const replay = await poker.replay(JSON.parse(JSON.stringify(game.exportRecord())));
+    try {
+      deepStrictEqual(replay.state, game.state);
+    } finally {
+      await replay.close();
+    }
+    return nextPokerHand(game.state);
+  } finally {
+    await game.close();
+  }
+}
+
+await test("360 recorded 0.9 bot hands match both seats' views and bets, conserve chips and replay", async () => {
   const deckSeed = mulberry32(201);
   const styles = ["tight", "balanced", "loose"] as const;
-  let hands = 0;
-  let matches = 0;
-  for (const extendedActions of [false, true]) {
-    const limit = hands + 180;
-    while (hands < limit) {
-      const game = new PokerGame({ extendedActions });
-      const first = createPokerBot({ style: styles[matches % 3], seed: 23 + matches });
-      const second = createPokerBot({ style: styles[(matches + 1) % 3], seed: 77 + matches });
-      const policies = { player_0: first.chooseAction, player_1: second.chooseAction };
-      let matchHands = 0;
-      while (hands < limit && matchHands < 20 && game.getState().players.every(player => player.chips > 0)) {
-        const result = playSeededHand(game, deckSeed() * 2 ** 32 >>> 0, policies);
-        assert(result.handNumber === ++matchHands, "incorrect successive hand count");
-        hands++;
-      }
-      matches++;
+  const counts = { basic: 0, extended: 0 };
+  for (const [index, { extendedActions, hands }] of pokerMatches09.entries()) {
+    const streams = [mulberry32(23 + index), mulberry32(77 + index)];
+    const policies: Record<string, Policy> = {
+      player_0: (view, mask) => choosePokerAction(styles[index % 3], view, mask, streams[0]),
+      player_1: (view, mask) => choosePokerAction(styles[(index + 1) % 3], view, mask, streams[1]),
+    };
+    let options: PokerConfig = { extendedActions };
+    for (const [i, [seed, hash]] of hands.entries()) {
+      strictEqual(seed, deckSeed() * 2 ** 32 >>> 0);
+      options = await playSeededHand(options, seed, policies, hash);
+      strictEqual(options.handNumber, i + 2, "incorrect successive hand count");
+      counts[extendedActions ? "extended" : "basic"]++;
     }
   }
-  assert(hands === 360 && matches > 1, "self-play sample incomplete");
+  deepStrictEqual(counts, { basic: 180, extended: 180 });
 });
 
 /** Seeded equivalent of the original card-blind basic-mode policy in play.ts. */
@@ -364,24 +366,28 @@ function oldPolicy(random: () => number): Policy {
   };
 }
 
-await test("balanced bot beats the old policy in net chips over 600 seat-swapped hands", () => {
+await test("balanced bot beats the old policy in net chips over 600 seat-swapped hands", async () => {
   const deckSeed = mulberry32(808);
+  const results = [];
   let net = 0;
   let wins = 0;
   let losses = 0;
   for (let i = 0; i < 300; i++) {
     const seed = deckSeed() * 2 ** 32 >>> 0;
     for (const playerNames of [["balanced", "old"], ["old", "balanced"]]) {
-      const game = new PokerGame({ playerNames });
-      const balanced = createPokerBot({ seed: 501 + i });
-      playSeededHand(game, seed, { balanced: balanced.chooseAction, old: oldPolicy(mulberry32(401 + i)) });
-      const delta = game.getPlayer("balanced")!.chips - 100;
+      const random = mulberry32(501 + i);
+      const next = await playSeededHand({ playerNames }, seed, {
+        balanced: (view, mask) => choosePokerAction("balanced", view, mask, random),
+        old: oldPolicy(mulberry32(401 + i)),
+      });
+      const delta = next.stacks![playerNames.indexOf("balanced")] - 100;
+      results.push(delta);
       net += delta;
       if (delta > 0) wins++;
       if (delta < 0) losses++;
     }
   }
-  assert(net > 0, `expected positive chip edge, got ${net} chips`);
+  deepStrictEqual({ net, hash: frameHash(results) }, pokerDuel09);
   console.log(`  Balanced bot: +${net} chips, ${wins} wins, ${losses} losses, ${600 - wins - losses} ties`);
 });
 
@@ -393,21 +399,31 @@ await test("split pot remains a tie in SelfPlay and yields zero base reward with
     "split pot should be a zero-reward SelfPlay tie");
 
   const env = new PokerAEC({ rewardShaping: true });
-  await env.reset(59);
-  for (let i = 0; i < 2; i++) {
-    assert(env.actionMask(env.agentSelection())[A.ALL_IN], "expected a legal shove or all-in call in AEC");
-    await env.step(A.ALL_IN);
-  }
-  for (const playerName of env.possibleAgents) {
-    assert(env.terminations()[playerName], "split hand did not terminate AEC episode");
-    const reward = env.getShapedReward(playerName);
-    assert(reward?.baseReward === 0 && Number.isFinite(reward.shapedReward), "unexpected split-pot reward");
+  try {
+    await env.reset(59);
+    for (let i = 0; i < 2; i++) {
+      assert(env.actionMask(env.agentSelection())[A.ALL_IN], "expected a legal shove or all-in call in AEC");
+      await env.step(A.ALL_IN);
+    }
+    for (const playerName of env.possibleAgents) {
+      assert(env.terminations()[playerName], "split hand did not terminate AEC episode");
+      const reward = env.getShapedReward(playerName);
+      assert(reward?.baseReward === 0 && Number.isFinite(reward.shapedReward), "unexpected split-pot reward");
+    }
+  } finally {
+    await env.close();
   }
 });
 
 await test("AEC reports forced showdowns at reset without a step or duplicate reward", async () => {
   const env = new PokerAEC({ startingChips: 1, rewardShaping: true });
-  for (const seed of [0, 59]) {
+  try {
+    for (const seed of [0, 59]) await checkForcedShowdown(seed);
+  } finally {
+    await env.close();
+  }
+
+  async function checkForcedShowdown(seed: number) {
     await env.reset(seed);
     const rewards = env.rewards();
     assert(env.getPhase() === "complete" && env.getPotSize() === 2, "expected auto-showdown");
@@ -432,5 +448,4 @@ await test("AEC reports forced showdowns at reset without a step or duplicate re
   }
 });
 
-console.log(`\n${passed} passed, ${failed} failed`);
-if (failed > 0) process.exit(1);
+finish();

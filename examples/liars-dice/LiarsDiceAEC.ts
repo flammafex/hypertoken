@@ -43,7 +43,7 @@ export function liarsDiceRL(config: LiarsDiceConfig): RLPlayerOptions<LiarsDiceP
     actionId: liarsDiceActionId,
     // Own dice, counts (self first), bid, last bidder, actor flag, total, round.
     observationSize: startingDice * MAX_FACE + numPlayers + 1 + BID_FACES + numPlayers + 3,
-    info: ({ view, status }) => ({
+    info: ({ after: { view, status } }) => ({
       lastAction: view.lastAction, roundNumber: view.roundNumber,
       phase: status.phase === "finished" ? "complete" : "bid",
     }),

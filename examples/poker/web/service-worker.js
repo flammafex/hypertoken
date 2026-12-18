@@ -4,7 +4,7 @@
 // fonts are cache-first. The game runs entirely in the page, so there's no
 // server traffic to leave alone beyond this folder.
 const CACHE_PREFIX = 'heads-up-';
-const CACHE_NAME = 'heads-up-v1';
+const CACHE_NAME = 'heads-up-v2';
 // Exactly what index.html, styles.css and poker-web.js load.
 const ASSETS_TO_CACHE = [
   './',
@@ -12,6 +12,7 @@ const ASSETS_TO_CACHE = [
   './styles.css',
   './poker-web.js',
   './poker.bundle.min.js',
+  './automerge.wasm',
   './manifest.json',
   './fonts/fraunces-var.woff2',
   './fonts/fraunces-600-italic.woff2',
@@ -89,7 +90,7 @@ self.addEventListener('fetch', (event) => {
 
   if (request.mode === 'navigate' ||
       ['document', 'script', 'style', 'manifest'].includes(request.destination) ||
-      /\.(?:html?|m?js|css|json|webmanifest)$/i.test(url.pathname)) {
+      /\.(?:html?|m?js|css|json|webmanifest|wasm)$/i.test(url.pathname)) {
     event.respondWith(networkFirst(request));
   } else if (['image', 'font'].includes(request.destination) ||
              /\.(?:avif|gif|ico|jpe?g|png|svg|webp|woff2?)$/i.test(url.pathname)) {

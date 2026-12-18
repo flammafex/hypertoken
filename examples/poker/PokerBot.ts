@@ -14,185 +14,20 @@
  * limitations under the License.
  */
 
-import { mulberry32 } from "../../core/random.js";
+import type { DeepReadonly, GameRandom, PlayerObservation } from "hypertoken-monorepo";
 import { compareHands, evaluateHand, getRankValue, type Card } from "./HandEvaluator.js";
-import type { PlayerState, PokerGame, PokerPhase } from "./PokerGame.js";
-
-export type PokerActionMode = "basic" | "extended";
-export type PokerActionKind = "fold" | "check" | "call" | "raise" | "allIn";
-export type PokerActionDescription =
-  | { readonly kind: Exclude<PokerActionKind, "raise">; readonly label: string }
-  | { readonly kind: "raise"; readonly label: string; readonly potFraction: readonly [number, number] };
-
-const FOLD = { kind: "fold", label: "Fold" } as const;
-const CHECK = { kind: "check", label: "Check" } as const;
-const CALL = { kind: "call", label: "Call" } as const;
-const HALF_POT = { kind: "raise", label: "Raise ½", potFraction: [1, 2] } as const;
-const POT = { kind: "raise", label: "Raise Pot", potFraction: [1, 1] } as const;
-const ALL_IN = { kind: "allIn", label: "All-In" } as const;
-
-/** Indexed exactly like PokerGame.getValidActions(). Raises add the rounded-down
- * fraction of the current pot on top of the call, subject to the minimum raise. */
-export const POKER_ACTIONS = {
-  basic: [FOLD, CHECK, CALL, HALF_POT, POT, ALL_IN],
-  extended: [
-    FOLD, CHECK, CALL,
-    { kind: "raise", label: "Raise ⅓", potFraction: [1, 3] },
-    HALF_POT,
-    { kind: "raise", label: "Raise ⅔", potFraction: [2, 3] },
-    POT,
-    { kind: "raise", label: "Raise 1.5x", potFraction: [3, 2] },
-    { kind: "raise", label: "Raise 2x", potFraction: [2, 1] },
-    ALL_IN,
-  ],
-} as const satisfies Record<PokerActionMode, readonly PokerActionDescription[]>;
-
-export interface PokerActionOption {
-  index: number;
-  kind: PokerActionKind;
-  label: string;
-  /** Chips this action would add to the pot, including any call. */
-  amount: number;
-}
-
-export interface PokerSeatView {
-  name: string;
-  chips: number;
-  currentBet: number;
-  /** Total contribution over the hand, net of any uncalled-bet refund. */
-  committed: number;
-  folded: boolean;
-  allIn: boolean;
-}
-
-export interface PokerPlayerView {
-  player: PokerSeatView;
-  opponent: PokerSeatView;
-  holeCards: Card[];
-  opponentHoleCards: Card[] | null;
-  communityCards: Card[];
-  /** PokerGame retains the final pot amount for display after awarding it. */
-  pot: number;
-  currentBet: number;
-  toCall: number;
-  /** Minimum raise increment above the call (not a raise-to amount). */
-  minRaise: number;
-  phase: PokerPhase;
-  dealer: string;
-  smallBlindPlayer: string;
-  bigBlindPlayer: string;
-  smallBlind: number;
-  bigBlind: number;
-  currentPlayer: string | null;
-  /** One-based hand number, or 0 before the first deal. */
-  handNumber: number;
-  actionMode: PokerActionMode;
-  validMask: boolean[];
-  actions: PokerActionOption[];
-  winner: string | null;
-  winners: string[];
-  isSplit: boolean;
-  /** Pot awards by player name; uncalled bets are recorded in refunds. */
-  payouts: Record<string, number>;
-  refunds: Record<string, number>;
-  winningHand: string | null;
-}
-
-function publicSeat(player: PlayerState): PokerSeatView {
-  return {
-    name: player.name,
-    chips: player.chips,
-    currentBet: player.currentBet,
-    committed: player.totalBetThisRound,
-    folded: player.folded,
-    allIn: player.allIn,
-  };
-}
-
-function copyCards(cards: Card[]): Card[] {
-  return cards.map(({ rank, suit }) => ({ rank, suit }));
-}
-
-function raiseIncrement(pot: number, [numerator, denominator]: readonly [number, number]): number {
-  return Math.floor(pot * numerator / denominator);
-}
-
-/** Returns a detached display snapshot for one seat. The game itself remains
- * private; this is not a security boundary for clients given the raw game. */
-export function buildPlayerView(game: PokerGame, playerName: string): PokerPlayerView {
-  const state = game.getState();
-  const playerIndex = state.players.findIndex(({ name }) => name === playerName);
-  if (state.players.length !== 2 || playerIndex < 0) {
-    throw new RangeError(`No heads-up poker seat for ${playerName}`);
-  }
-
-  const player = state.players[playerIndex];
-  const opponent = state.players[1 - playerIndex];
-  const dealt = player.holeCards.length === 2;
-
-  // Showdown resolves synchronously to "complete"; neither seat mucks in
-  // PokerGame, but a fold (even on a full board) never exposes either hand.
-  const showdown = (state.phase === "showdown" || (
-    state.phase === "complete" && state.winners.length > 0
-    && state.winningHand !== "fold" && state.winningHand !== "last player"
-  )) && state.communityCards.length === 5 && !player.folded && !opponent.folded;
-
-  const betting = dealt && state.phase !== "showdown" && state.phase !== "complete";
-  const acting = state.players[state.currentPlayerIndex];
-  const currentPlayer = betting && !acting.folded && !acting.allIn ? acting.name : null;
-  const toCall = betting ? Math.max(0, state.currentBet - player.currentBet) : 0;
-  const actionMode = game.getNumActions() === POKER_ACTIONS.extended.length ? "extended" : "basic";
-  const descriptions = POKER_ACTIONS[actionMode];
-  const validMask = currentPlayer === playerName
-    ? game.getValidActions()
-    : descriptions.map(() => false);
-
-  return {
-    player: publicSeat(player),
-    opponent: publicSeat(opponent),
-    holeCards: copyCards(player.holeCards),
-    opponentHoleCards: showdown ? copyCards(opponent.holeCards) : null,
-    communityCards: copyCards(state.communityCards),
-    pot: state.pot,
-    currentBet: state.currentBet,
-    toCall,
-    minRaise: state.lastRaiseAmount,
-    phase: state.phase,
-    dealer: state.players[state.dealerIndex].name,
-    smallBlindPlayer: state.players[state.dealerIndex].name,
-    bigBlindPlayer: state.players[1 - state.dealerIndex].name,
-    smallBlind: state.smallBlind,
-    bigBlind: state.bigBlind,
-    currentPlayer,
-    handNumber: state.handNumber,
-    actionMode,
-    validMask,
-    actions: descriptions.map((action, index) => ({
-      index,
-      kind: action.kind,
-      label: action.label,
-      amount: !betting ? 0
-        : action.kind === "call" ? Math.min(toCall, player.chips)
-        : action.kind === "allIn" ? player.chips
-        : action.kind === "raise" ? toCall + raiseIncrement(state.pot, action.potFraction)
-        : 0,
-    })),
-    winner: state.winner,
-    winners: [...state.winners],
-    isSplit: state.winners.length > 1,
-    payouts: { ...state.payouts },
-    refunds: { ...state.refunds },
-    winningHand: state.winningHand,
-  };
-}
+import {
+  POKER_ACTIONS, pokerActionId, pokerActionMask, raiseIncrement,
+  type PokerActionDescription, type PokerMoves, type PokerPlayerView,
+} from "./PokerGame.js";
 
 export type PokerBotStyle = "tight" | "balanced" | "loose";
 
-export interface PokerBot {
-  readonly style: PokerBotStyle;
-  /** Throws when no index is legal (e.g. a completed hand). */
-  chooseAction(view: PokerPlayerView, validMask: boolean[]): number;
-}
+/** A simulation agent: returns an index in the seat's legal moves. */
+export type PokerBot = (
+  observation: PlayerObservation<PokerPlayerView, PokerMoves>,
+  random: Pick<GameRandom, "next">,
+) => number;
 
 const STYLES = {
   tight: { valueThreshold: 0.68, callMargin: 0.065, bluffRate: 0.04 },
@@ -200,7 +35,7 @@ const STYLES = {
   loose: { valueThreshold: 0.56, callMargin: -0.015, bluffRate: 0.19 },
 } as const;
 
-function startingStrength(hole: Card[]): number {
+function startingStrength(hole: readonly Card[]): number {
   if (hole.length !== 2) return 0;
   const [a, b] = hole.map(({ rank }) => getRankValue(rank));
   const high = Math.max(a, b);
@@ -212,7 +47,7 @@ function startingStrength(hole: Card[]): number {
     + (gap === 1 ? 0.034 : gap === 2 ? 0.018 : 0);
 }
 
-function madeStrength(hole: Card[], board: Card[]): number {
+function madeStrength(hole: readonly Card[], board: readonly Card[]): number {
   const hand = evaluateHand([...hole, ...board]);
   const holeRanks = hole.map(({ rank }) => getRankValue(rank));
   const boardRanks = board.map(({ rank }) => getRankValue(rank));
@@ -220,7 +55,7 @@ function madeStrength(hole: Card[], board: Card[]): number {
   const highCard = 0.08 + 0.14 * (highestHole / 14) ** 2
     + (highestHole > Math.max(...boardRanks) ? 0.04 : 0);
   // Don't value-bet a straight, flush or full house that everyone already has.
-  if (board.length === 5 && compareHands(hand, evaluateHand(board)) === 0) {
+  if (board.length === 5 && compareHands(hand, evaluateHand([...board])) === 0) {
     return hand.rank >= 4 ? 0.42 : highCard;
   }
 
@@ -248,7 +83,7 @@ function madeStrength(hole: Card[], board: Card[]): number {
 
 /** Estimate straight/flush outs from public cards. Merge combo draw outs and
  * ignore board-only draws. An ace can play low in a wheel draw. */
-function drawOuts(hole: Card[], board: Card[]): number {
+function drawOuts(hole: readonly Card[], board: readonly Card[]): number {
   const suits = ["hearts", "diamonds", "clubs", "spades"];
   const cards = [...hole, ...board];
   const ranks = new Set(cards.map(({ rank }) => getRankValue(rank)));
@@ -279,91 +114,102 @@ function drawOuts(hole: Card[], board: Card[]): number {
   return outs;
 }
 
-export function createPokerBot(options?: { style?: PokerBotStyle; seed?: number }): PokerBot {
-  const style = options?.style ?? "balanced";
+/**
+ * The previous bot's decision as an index in the policy layout. `random`
+ * is drawn at most twice: for a value raise's size and for a bluff.
+ */
+export function choosePokerAction(
+  style: PokerBotStyle, view: DeepReadonly<PokerPlayerView>, validMask: readonly boolean[], random: () => number,
+): number {
   const profile = STYLES[style];
-  const random = mulberry32((options?.seed ?? Math.random() * 0x100000000) >>> 0);
+  const fallback = validMask.findIndex(Boolean);
+  if (fallback < 0) throw new RangeError("Cannot choose a poker action without a legal index");
 
-  return {
-    style,
-    chooseAction(view, validMask) {
-      const fallback = validMask.findIndex(Boolean);
-      if (fallback < 0) throw new RangeError("Cannot choose a poker action without a legal index");
+  const descriptions: readonly PokerActionDescription[] = POKER_ACTIONS[view.actionMode];
+  const check = descriptions.findIndex(action => action.kind === "check");
+  const call = descriptions.findIndex(action => action.kind === "call");
+  const fold = descriptions.findIndex(action => action.kind === "fold");
+  const allIn = descriptions.findIndex(action => action.kind === "allIn");
+  const { holeCards, communityCards, player, opponent, toCall, pot, bigBlind } = view;
+  const preflop = communityCards.length === 0;
+  const strength = preflop ? startingStrength(holeCards) : madeStrength(holeCards, communityCards);
+  const callCost = Math.min(toCall, player.chips);
+  const shortCall = validMask[allIn] && player.chips <= toCall;
+  const effectivePot = Math.max(0, pot - (toCall - callCost));
+  const potOdds = callCost > 0 ? callCost / (effectivePot + callCost) : 0;
+  const pressure = callCost / Math.max(1, player.chips);
 
-      const descriptions: readonly PokerActionDescription[] = POKER_ACTIONS[view.actionMode];
-      const check = descriptions.findIndex(action => action.kind === "check");
-      const call = descriptions.findIndex(action => action.kind === "call");
-      const fold = descriptions.findIndex(action => action.kind === "fold");
-      const allIn = descriptions.findIndex(action => action.kind === "allIn");
-      const { holeCards, communityCards, player, opponent, toCall, pot, bigBlind } = view;
-      const preflop = communityCards.length === 0;
-      const strength = preflop ? startingStrength(holeCards) : madeStrength(holeCards, communityCards);
-      const callCost = Math.min(toCall, player.chips);
-      const shortCall = validMask[allIn] && player.chips <= toCall;
-      const effectivePot = Math.max(0, pot - (toCall - callCost));
-      const potOdds = callCost > 0 ? callCost / (effectivePot + callCost) : 0;
-      const pressure = callCost / Math.max(1, player.chips);
+  const outs = communityCards.length === 3 || communityCards.length === 4
+    ? drawOuts(holeCards, communityCards) : 0;
+  const unseen = 52 - communityCards.length - holeCards.length;
+  const nextCard = outs / unseen;
+  // Discount a second card when another bet could make it costly to see.
+  const runout = shortCall || opponent.allIn || callCost === player.chips ? 1 : 0.35;
+  const drawChance = communityCards.length === 3
+    ? nextCard + runout * (1 - nextCard) * outs / (unseen - 1)
+    : nextCard;
+  const equity = strength + (1 - strength) * drawChance * 0.8;
 
-      const outs = communityCards.length === 3 || communityCards.length === 4
-        ? drawOuts(holeCards, communityCards) : 0;
-      const unseen = 52 - communityCards.length - holeCards.length;
-      const nextCard = outs / unseen;
-      // Discount a second card when another bet could make it costly to see.
-      const runout = shortCall || opponent.allIn || callCost === player.chips ? 1 : 0.35;
-      const drawChance = communityCards.length === 3
-        ? nextCard + runout * (1 - nextCard) * outs / (unseen - 1)
-        : nextCard;
-      const equity = strength + (1 - strength) * drawChance * 0.8;
-
-      function sizedRaise(targetFraction: number): number | undefined {
-        const cover = Math.max(0, opponent.chips - (view.currentBet - opponent.currentBet));
-        let best: number | undefined;
-        let closest = Infinity;
-        descriptions.forEach((action, index) => {
-          if (action.kind !== "raise" || !validMask[index]) return;
-          const increment = raiseIncrement(pot, action.potFraction);
-          if (increment > cover) return;
-          const distance = Math.abs(increment - targetFraction * pot);
-          if (distance < closest) {
-            closest = distance;
-            best = index;
-          }
-        });
-        return best;
+  function sizedRaise(targetFraction: number): number | undefined {
+    const cover = Math.max(0, opponent.chips - (view.currentBet - opponent.currentBet));
+    let best: number | undefined;
+    let closest = Infinity;
+    descriptions.forEach((action, index) => {
+      if (action.kind !== "raise" || !validMask[index]) return;
+      // The heuristic compares whole-chip sizes even with fractional blinds.
+      const increment = Math.floor(raiseIncrement(pot, action.potFraction));
+      if (increment > cover) return;
+      const distance = Math.abs(increment - targetFraction * pot);
+      if (distance < closest) {
+        closest = distance;
+        best = index;
       }
+    });
+    return best;
+  }
 
-      const raiseThreshold = profile.valueThreshold + (toCall > bigBlind ? 0.10 : 0);
-      if (!opponent.allIn && !shortCall && strength >= raiseThreshold) {
-        const bigValue = strength >= (preflop ? 0.74 : 0.78);
-        const target = bigValue ? 0.85 + random() * 0.25 : 0.45 + random() * 0.15;
-        const raise = sizedRaise(target);
-        if (raise !== undefined) return raise;
+  const raiseThreshold = profile.valueThreshold + (toCall > bigBlind ? 0.10 : 0);
+  if (!opponent.allIn && !shortCall && strength >= raiseThreshold) {
+    const bigValue = strength >= (preflop ? 0.74 : 0.78);
+    const target = bigValue ? 0.85 + random() * 0.25 : 0.45 + random() * 0.15;
+    const raise = sizedRaise(target);
+    if (raise !== undefined) return raise;
 
-        // Only use a shove for value when the stack is short relative to the
-        // pot and the opponent can cover the raise.
-        const shove = player.chips - toCall;
-        if (validMask[allIn] && bigValue && shove <= Math.max(bigBlind, pot)
-          && shove <= opponent.chips - (view.currentBet - opponent.currentBet)) return allIn;
-      }
+    // Only use a shove for value when the stack is short relative to the
+    // pot and the opponent can cover the raise.
+    const shove = player.chips - toCall;
+    if (validMask[allIn] && bigValue && shove <= Math.max(bigBlind, pot)
+      && shove <= opponent.chips - (view.currentBet - opponent.currentBet)) return allIn;
+  }
 
-      if (validMask[check]) {
-        const bluffRate = profile.bluffRate * (view.dealer === player.name ? 1.25 : 1)
-          * (outs >= 8 ? 1.5 : 1);
-        if (!opponent.allIn && strength < raiseThreshold && random() < bluffRate) {
-          const bluff = sizedRaise(0.5);
-          if (bluff !== undefined) return bluff;
-        }
-        return check;
-      }
+  if (validMask[check]) {
+    const bluffRate = profile.bluffRate * (view.dealer === player.name ? 1.25 : 1)
+      * (outs >= 8 ? 1.5 : 1);
+    if (!opponent.allIn && strength < raiseThreshold && random() < bluffRate) {
+      const bluff = sizedRaise(0.5);
+      if (bluff !== undefined) return bluff;
+    }
+    return check;
+  }
 
-      // Extra caution when risking a large portion of the stack or facing a
-      // re-raise; equity and outs are estimates, not a solved opponent range.
-      const margin = profile.callMargin + 0.12 * pressure + (toCall > bigBlind ? 0.05 : 0);
-      if (equity >= potOdds + margin) {
-        if (validMask[call]) return call;
-        if (shortCall) return allIn;
-      }
-      return validMask[fold] ? fold : fallback;
-    },
+  // Extra caution when risking a large portion of the stack or facing a
+  // re-raise; equity and outs are estimates, not a solved opponent range.
+  const margin = profile.callMargin + 0.12 * pressure + (toCall > bigBlind ? 0.05 : 0);
+  if (equity >= potOdds + margin) {
+    if (validMask[call]) return call;
+    if (shortCall) return allIn;
+  }
+  return validMask[fold] ? fold : fallback;
+}
+
+/**
+ * A simulation agent that uses only this seat's view. The browser and tests
+ * can keep one random stream per bot across a session's hands.
+ */
+export function createPokerBot(style: PokerBotStyle = "balanced"): PokerBot {
+  return (observation, { next }) => {
+    const { actionMode } = observation.view;
+    const index = choosePokerAction(style, observation.view, pokerActionMask(observation), next);
+    return observation.legalMoves.findIndex(move => pokerActionId(actionMode, move) === index);
   };
 }

@@ -19,9 +19,74 @@
 // tsconfig.build.json includes examples/**/*.ts, so a .ts entry would end up
 // in dist/.
 //
-// poker-web.js renders the human's screen only from buildPlayerView(game, you)
-// and gives the bot only buildPlayerView(game, bot) plus the action mask.
-// evaluateHand/compareHands describe cards that view already shows.
-export { PokerGame } from "../PokerGame.js";
+import { initializeWasm, isWasmInitialized } from "@automerge/automerge";
+import { mulberry32 } from "hypertoken-monorepo/engine";
+import { createPokerBot } from "../PokerBot.js";
+import { nextPokerHand, poker, pokerActionId, pokerActionMask, pokerActionOptions, pokerMove } from "../PokerGame.js";
+
 export { evaluateHand, compareHands } from "../HandEvaluator.js";
-export { buildPlayerView, createPokerBot } from "../PokerBot.js";
+
+// Own the hand and both sessions here. Only the human's view and announced
+// bets cross into the renderer, including when a blind ends a hand on setup.
+export function openSession(config, human, style, botSeed) {
+  const opponent = config.playerNames.find(name => name !== human);
+  const bot = createPokerBot(style);
+  const random = { next: mulberry32(botSeed) };
+  let hand;
+  let closed = false;
+
+  async function frame() {
+    const { match, you } = hand;
+    const observation = you.observe();
+    const { view, status } = observation;
+    if (status.phase === "finished") {
+      config = nextPokerHand(match.state);
+      hand = null;
+      await match.close();
+    }
+    return { ...view, validMask: pokerActionMask(observation), actions: pokerActionOptions(view) };
+  }
+
+  return {
+    async deal(seed) {
+      const match = await poker.create(config, { seed });
+      if (closed) return match.close();
+      hand = { match, you: match.forPlayer(human), computer: match.forPlayer(opponent) };
+      return frame();
+    },
+
+    async play(actor, index) {
+      const session = actor === human ? hand.you : hand.computer;
+      const observation = session.observe();
+      const { view, legalMoves } = observation;
+      const move = actor === human
+        ? pokerMove(view.actionMode, index)
+        : legalMoves[bot(observation, random)];
+      const option = pokerActionOptions(view)[pokerActionId(view.actionMode, move)];
+      const result = await session.play(move);
+      if (closed) return;
+      if (result.status !== "accepted") throw new Error(`Poker move ${result.status}`);
+      return { option, view: await frame() };
+    },
+
+    async close() {
+      closed = true;
+      const match = hand?.match;
+      hand = null;
+      if (match) {
+        await match.whenIdle();
+        await match.close();
+      }
+    },
+  };
+}
+
+/**
+ * @param {Response | Promise<Response> | Uint8Array | ArrayBuffer} source
+ *   the fetched automerge.wasm (a Response streams-compiles when the server
+ *   sends application/wasm).
+ */
+export async function initAutomerge(source) {
+  if (isWasmInitialized()) return;
+  await initializeWasm(source);
+}

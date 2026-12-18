@@ -1,226 +1,78 @@
-# HyperToken Poker Environment
+# Heads-up Texas Hold’em
 
-Heads-up No-Limit Texas Hold'em for human play and reinforcement learning, with a PettingZoo-style AEC interface.
-
-## Quick Start
-
-### Play Locally (Human vs Bot)
+Run these commands from the repository root. The default table starts with
+100 chips per seat and blinds of 1 and 2.
 
 ```bash
 npm run poker
-```
 
-### Play in the Browser ("Heads Up")
-
-```bash
-node examples/poker/web/build.js       # writes poker.bundle.min.js (gitignored)
+# Heads Up in the browser
+node examples/poker/web/build.js
 python3 -m http.server 8080 -d examples/poker/web
 ```
 
-Only `examples/poker/web/` needs to be deployed once built. The UI renders from `buildPlayerView()` and plays against `createPokerBot()` (`tight`, `balanced` or `loose`) from `PokerBot.ts`; the view never contains the opponent's hole cards before a contested showdown. Run `npm run test:poker` for engine regressions (split pots, uncalled-bet refunds, all-in responses) and seeded bot games.
+Open [Heads Up](http://localhost:8080/?seed=59), choose Sal at the default
+stakes, then press **C** to check or call through the river. The hand ends
+in a split pot. Press **N** to deal again. The browser needs the built
+`poker.bundle.min.js` and `automerge.wasm` alongside the static assets in
+`web/`. Once cached, the game works offline.
 
-### Start Bridge Server
+## One match per hand
 
-```bash
-# Basic
-hypertoken bridge poker
+The [Poker guide](../../docs/examples/poker.md) plays and replays a short
+all-in call. Both the terminal and browser use the same definition:
 
-# Full RL features
-hypertoken bridge poker --rich --extended --shaped
+- `PokerGame.ts` exports `poker`. The host creates a hand with
+  `await poker.create(options, { seed, record: true })`. Only the host
+  gets the position, record and remaining board cards.
+- `hand.forPlayer(name)` gives a seat its own cards, the public table and
+  legal moves. The other hand stays hidden until a contested showdown,
+  including when someone folds on the river.
+- `PokerBot.ts` exports `createPokerBot(style)` for `tight`, `balanced`
+  and `loose` play. It consumes a seat observation and a separate random
+  stream and returns a legal-menu index for [simulation](../../docs/examples/custom-game.md#simulate-a-match).
+- `nextPokerHand(hand.state)` produces the next setup options after
+  settlement. It carries the stacks, advances the hand number and rotates
+  the button. Stop at a bust to avoid a rebuy. Await `hand.close()` when
+  finished with each hand.
 
-# With authentication
-hypertoken bridge poker --rich --extended --shaped --token YOUR_SECRET_KEY
-```
-
-### Connect from Python
-
-```python
-import websocket
-import json
-import random
-
-# Connect (add ?token=KEY if auth enabled)
-ws = websocket.create_connection("ws://localhost:9999")
-
-# Get environment info
-ws.send(json.dumps({"cmd": "env_info"}))
-info = json.loads(ws.recv())
-print(f"Agents: {info['possible_agents']}")
-print(f"Obs shape: {info['observation_spaces']['player_0']['shape']}")
-
-# Reset and play
-ws.send(json.dumps({"cmd": "reset"}))
-ws.recv()
-
-while True:
-    # Get current state
-    ws.send(json.dumps({"cmd": "agent_selection"}))
-    agent = json.loads(ws.recv())["agent"]
-
-    ws.send(json.dumps({"cmd": "action_mask", "agent": agent}))
-    mask = json.loads(ws.recv())["mask"]
-
-    ws.send(json.dumps({"cmd": "observe", "agent": agent}))
-    obs = json.loads(ws.recv())["observation"]
-
-    # Choose action (random valid)
-    valid_actions = [i for i, v in enumerate(mask) if v]
-    action = random.choice(valid_actions)
-
-    # Take action
-    ws.send(json.dumps({"cmd": "step", "action": action}))
-    ws.recv()
-
-    # Check if done
-    ws.send(json.dumps({"cmd": "terminations"}))
-    terms = json.loads(ws.recv())["terminations"]
-    if terms[agent]:
-        break
-ws.close()
-```
-
-## Environment Features
-
-### Observation Space
-
-| Mode | Features | Flag |
-|------|----------|------|
-| Basic | 20 | (default) |
-| Rich | 73 | `--rich` |
-
-**Rich observation features (73 total):**
-- Hole cards (14): rank, suit, high card, pair, suited, connected, gap
-- Community cards (10): count per street, board pairs, flush draws
-- Hand strength (12): current hand rank, kickers, made hand flags
-- Drawing potential (8): flush draws, straight draws, outs
-- Board texture (8): wetness, high cards, connectedness
-- Betting context (16): pot odds, SPR, position, street, bet sizes
-- Position & stack (6): button, stack-to-pot ratio, effective stacks
-
-### Action Space
-
-| Mode | Actions | Flag |
-|------|---------|------|
-| Basic | 6 | (default) |
-| Extended | 10 | `--extended` |
-
-**Basic actions:** Fold, Check, Call, Raise ½ Pot, Raise Pot, All-In
-
-**Extended actions:** Fold, Check, Call, Raise ⅓, Raise ½, Raise ⅔, Raise Pot, Raise 1.5x, Raise 2x, All-In
-
-### Reward Shaping
-
-Enable with `--shaped` for intermediate training signals:
-
-- **Fold savings**: Reward for folding when equity < pot odds
-- **Pot equity**: Potential-based shaping using hand equity
-- **Action quality**: Bonus for +EV decisions
-
-```python
-# Access shaped reward breakdown
-ws.send(json.dumps({"cmd": "infos"}))
-infos = json.loads(ws.recv())["infos"]
-shaped = infos["player_0"].get("shapedReward")
-# {baseReward: -5, shapedReward: -4.8, components: {foldSavings: 0, potEquity: 0.15, ...}}
-```
-
-## Bridge Protocol
-
-All commands use JSON over WebSocket:
-
-| Command | Parameters | Response |
-|---------|------------|----------|
-| `reset` | `seed?` | `{ok: true}` |
-| `step` | `action` | `{ok: true}` |
-| `observe` | `agent` | `{observation: [...]}` |
-| `agent_selection` | - | `{agent: "player_0"}` |
-| `action_mask` | `agent` | `{mask: [true, false, ...]}` |
-| `rewards` | - | `{rewards: {player_0: 5, player_1: -5}}` |
-| `terminations` | - | `{terminations: {player_0: true, ...}}` |
-| `env_info` | - | Full env metadata |
-| `ping` | - | `{pong: timestamp}` |
-
-## Deployment
-
-### From a checkout
-
-```bash
-npm install
-npm run bridge -- --env poker --rich --extended --shaped --port 9999
-```
-
-### Behind nginx (TLS)
-
-```nginx
-location / {
-    proxy_pass http://127.0.0.1:9999;
-    proxy_http_version 1.1;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_read_timeout 86400s;
-}
-```
-
-Connect via: `wss://your-domain.com?token=YOUR_KEY`
-
-## Security Options
-
-```bash
-# Require API token
-hypertoken bridge poker --token SECRET_KEY
-# Or: export HYPERTOKEN_API_KEY=SECRET_KEY
-
-# Limit concurrent connections
-hypertoken bridge poker --max-connections 20
-```
-
-Built-in protections:
-- Rate limiting: 100 messages/second per connection
-- Connection limits: Default 10 concurrent
-- API token authentication (optional)
-
-## Training Example
-
-See `train-example.ts` for a complete demonstration:
+## Train and evaluate
 
 ```bash
 npx tsx examples/poker/train-example.ts
+npm run bridge -- --env poker --rich --extended --shaped
 ```
 
-This shows:
-- Single environment with reward shaping
-- Vectorized batch training (16 parallel envs)
-- Self-play policy evaluation
+`PokerAEC` hosts one fresh hand per `reset(seed)`. Use `pokerRL()` with
+`createRLAdapter` for a single seat. The [Python bridge](../../docs/ai/python-bridge.md)
+exposes the whole episode over WebSocket. Its Poker flags are independent:
 
-## Module Exports
+| Flag | Default | With the flag |
+| --- | --- | --- |
+| `--rich` | 20 values | 73 features including draws, board texture and pot odds |
+| `--extended` | 6 action slots | 10 slots with more raise sizes |
+| `--shaped` | Net chips including blinds | Adds signals based on the seat's pre- and post-move views |
 
-```typescript
-import {
-  // Core game
-  PokerGame, PokerAEC, PokerAECConfig,
+Select only actions allowed by `actionMask(agent)`. A policy slot is
+fixed; the same move's index in a legal menu can change. `env.last(agent)`
+reads and clears that seat's accrued reward. Read it even if the blinds
+ended the hand at reset. `info.shapedReward` describes the final step
+when shaping is enabled.
 
-  // Hand evaluation
-  evaluateHand, compareHands, Card, HandRank,
+`SelfPlayManager` passes each policy its own seeded random function as the
+fourth argument. `runMatch()` closes its environment. Callers of `runHand()`
+own the returned environment. `VectorizedPoker.stepDual()` returns both
+seats' rewards before any auto-reset and the next observations afterward.
+Await `close()` on environments you own.
 
-  // RL features
-  extractFeatures, getFeatureNames,
-  RewardShaper, RewardShapingConfig,
+## Verify
 
-  // Vectorized training
-  VectorizedPoker, makeVectorizedPoker,
-
-  // Self-play
-  SelfPlayManager, randomPolicy, callStationPolicy,
-} from "./examples/poker/index.js";
+```bash
+node test/run-all.js --filter Poker
+npm run test:rl
+npm run test:rl:bridge
 ```
 
-## Design Note
-
-`PokerGame` keeps its rules and state in process. `PokerAEC` adds the shared turn-based RL interface, including seeded one-hand resets with fresh stacks, action masks, and per-agent rewards. The human CLI can carry chip stacks across hands.
-
-## Game Rules
-
-- Heads-up (2 players) No-Limit Texas Hold'em
-- Blinds: Small blind (default 1), Big blind (default 2)
-- Starting stacks: 100 chips (configurable)
-- Hand ends on fold, all-in showdown, or river betting complete
+The [reference tests](../../docs/TESTING.md#reference-games) compare the
+previous game's seeded deals, masks, betting decisions and chip results.
+They also check privacy, replay, stack carryover and corrected reward shaping.

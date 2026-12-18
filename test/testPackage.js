@@ -87,6 +87,10 @@ const requiredFiles = [
   "package/dist/examples/hanabi/HanabiAEC.js",
   "package/dist/examples/liars-dice/LiarsDiceGame.js",
   "package/dist/examples/liars-dice/LiarsDiceAEC.js",
+  "package/dist/examples/poker/PokerGame.js",
+  "package/dist/examples/poker/PokerBot.js",
+  "package/dist/examples/poker/PokerAEC.js",
+  "package/dist/examples/poker/index.d.ts",
   "package/LICENSE",
   "package/NOTICE",
   "package/README.md",
@@ -198,7 +202,7 @@ import {
   createHumanAdapter, createMcpAdapter, createRLAdapter,
   simulateMatch, type SimulationAgent, type SimulationOptions, type SimulationResult,
   simulateBatch, type SimulationBatchOptions, type SimulationBatchResult, type SimulationBatchSummary, type SimulationCase,
-  type PlayerAdapter, type PlayerMenu, type RLPlayerFrame, type McpAdapter, type McpObserveResult, type McpPlayResult,
+  type PlayerAdapter, type PlayerMenu, type RLBinding, type RLPlayerFrame, type McpAdapter, type McpObserveResult, type McpPlayResult,
   type GameDefinition, type GameMove, type GameRule, type GameSnapshot, type MoveOutcome, type MoveRejectionCode,
   type GameCreateOptions, type GameRandom, type GameSetupContext, type MoveValidationContext,
   type GameRecord, type GameDecision, type GameRecordValue, type GameReplayCheckpoint, type GameReplayDebugger,
@@ -480,6 +484,7 @@ async function play() {
     }
   }
   const server = createPlayerMcpServer(session);
+  const binding: RLBinding = { fromStart: true };
   const policy: PlayerAdapter<RLPlayerFrame> = createRLAdapter(session, {
     observationSize: 1, actionCount: 2,
     encode(source) {
@@ -491,10 +496,10 @@ async function play() {
     reward(transition: RLTransition<View, Moves>) {
       // @ts-expect-error rewards compare seat observations, never host state
       transition.after.state;
-      return transition.after.view.score - transition.before.view.score + terminalReward(transition);
+      return transition.after.view.score - (transition.before?.view.score ?? 0) + terminalReward(transition);
     },
-    info: ({ view }) => ({ score: view.score }),
-  });
+    info: ({ after: { view } }) => ({ score: view.score }),
+  }, binding);
   const frame = policy.observe();
   const reported: unknown = frame.info.score;
   const step: DeepReadonly<StepResult> = frame;

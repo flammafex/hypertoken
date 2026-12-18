@@ -21,12 +21,24 @@ import type { PlayerObservation } from "../../engine/PlayerObservation.js";
 import type { PlayerSession } from "../../engine/PlayerSession.js";
 import type { ActionID, StepResult } from "./Gym.js";
 
-/** Two observations of the same seat. Neither includes host state. */
+/** A seat's current observation and, when available, its previous one. */
 export interface RLTransition<View, Moves> {
-  /** The seat's observation in its previous frame, or when the adapter was created. */
-  readonly before: PlayerObservation<View, Moves>;
+  /**
+   * The seat's observation in its previous frame, or when the adapter was
+   * created. Absent in the first frame of an adapter bound with `fromStart`:
+   * that frame covers everything since setup.
+   */
+  readonly before?: PlayerObservation<View, Moves>;
   /** The observation in the new frame. */
   readonly after: PlayerObservation<View, Moves>;
+}
+
+export interface RLBinding {
+  /**
+   * The host binds this adapter as its match is created. The first frame then
+   * includes setup, such as a hand settled while posting the blinds.
+   */
+  readonly fromStart?: boolean;
 }
 
 export interface RLPlayerOptions<View, Moves> {
@@ -37,8 +49,8 @@ export interface RLPlayerOptions<View, Moves> {
   readonly actionId?: (move: GameMove<Moves>, source: PlayerObservation<View, Moves>) => ActionID;
   /** Reward earned since the previous frame. Defaults to terminalReward. */
   readonly reward?: (transition: RLTransition<View, Moves>) => number;
-  /** JSON details for the frame's info. Defaults to an empty object. */
-  readonly info?: (source: PlayerObservation<View, Moves>) => Readonly<Record<string, unknown>>;
+  /** JSON details for the frame's info, from the same transition. Defaults to an empty object. */
+  readonly info?: (transition: RLTransition<View, Moves>) => Readonly<Record<string, unknown>>;
 }
 
 export interface RLPlayerFrame extends PlayerFrame, DeepReadonly<StepResult> {
@@ -48,7 +60,7 @@ export interface RLPlayerFrame extends PlayerFrame, DeepReadonly<StepResult> {
 
 /** +1 for a win, -1 for a loss or 0 for a draw, once, in the first frame after the match ends. */
 export function terminalReward<View, Moves>({ before, after: { status, player } }: RLTransition<View, Moves>): number {
-  if (before.status.phase === "finished" || status.phase === "playing" || !status.winners.length) return 0;
+  if (before?.status.phase === "finished" || status.phase === "playing" || !status.winners.length) return 0;
   return status.winners.includes(player) ? 1 : -1;
 }
 
@@ -58,6 +70,7 @@ const noInfo = Object.freeze({});
 export function createRLAdapter<View, Moves>(
   session: PlayerSession<View, Moves>,
   options: RLPlayerOptions<View, Moves>,
+  { fromStart = false }: RLBinding = {},
 ): PlayerAdapter<RLPlayerFrame> {
   const { observationSize, actionCount, encode, actionId, reward = terminalReward, info } = options;
   if (!Number.isSafeInteger(observationSize) || observationSize < 1 ||
@@ -66,7 +79,7 @@ export function createRLAdapter<View, Moves>(
   }
   // Rewards accrue from the seat's position when the policy joins. A seat
   // that only looks on its own turn still collects what happened between.
-  let before = session.observe();
+  let before = fromStart ? undefined : session.observe();
 
   return indexedAdapter(session, (source, menuId) => {
     const { player, status, legalMoves } = source;
@@ -84,10 +97,11 @@ export function createRLAdapter<View, Moves>(
       }
       actions[id] = move;
     });
-    const signal = adapterValue("RL reward", () => reward(Object.freeze({ before, after: source })));
+    const transition = Object.freeze(before ? { before, after: source } : { after: source });
+    const signal = adapterValue("RL reward", () => reward(transition));
     if (!Number.isFinite(signal)) throw new TypeError("RL reward must be a finite number.");
     const details = info ? adapterValue("RL info", () => {
-      const value = info(source);
+      const value = info(transition);
       if (!isPlainObject(value)) throw new TypeError("RL info must be a plain object.");
       return snapshot(value, { label: "RL info" });
     }) : noInfo;

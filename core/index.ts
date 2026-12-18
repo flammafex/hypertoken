@@ -59,5 +59,5 @@ export {
 } from "../engine/PlayerAdapter.js";
 export { createMcpAdapter, type McpAdapter, type McpObserveResult, type McpPlayResult } from "../mcp/PlayerTools.js";
 export {
-  createRLAdapter, type RLPlayerFrame, type RLPlayerOptions, type RLTransition,
+  createRLAdapter, type RLBinding, type RLPlayerFrame, type RLPlayerOptions, type RLTransition,
 } from "../ai/interface/RLPlayer.js";

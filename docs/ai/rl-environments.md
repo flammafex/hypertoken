@@ -18,13 +18,17 @@ move or when another seat acts.
 - The frame is deeply read-only, including the numeric `observation` and
   `actionMask` arrays. It includes the `StepResult` fields. `terminated` means the game
   finished and `truncated` is false. `info` is `{}` unless you supply
-  `info(observation)`, which must return a plain JSON object.
+  `info({ before, after })`, which must return a plain JSON object.
 - `reward` is what the seat earned since its **previous frame**, or since
   the adapter was created. The adapter reads the seat's observation when you
   create it, then passes `reward({ before, after })` two of that seat's
   observations. A policy that only looks on its own turn still collects
   teammates' points scored in between. Rereading the same frame returns the
   same reward; add each new frame's reward once.
+- A host that creates the match can pass `createRLAdapter(session, options, { fromStart: true })`.
+  The first frame then has no `before` and covers setup, too, for example a
+  poker hand settled while posting the blinds. Both callbacks receive the
+  same frozen `RLTransition`. Handle a missing `before` in both.
 - The default, `terminalReward` from `/rl`, gives `+1` to a winner, `-1` to a
   loser and `0` for a draw, in the first frame after the game ends.
   Otherwise it is `0`. Call it from your own `reward` to add the result to
@@ -36,7 +40,7 @@ import { terminalReward, type RLTransition } from "hypertoken-monorepo/rl";
 // Points scored by any seat since the previous frame, plus the final result.
 function reward<Moves>(transition: RLTransition<{ score: number }, Moves>): number {
   const { before, after } = transition;
-  return after.view.score - before.view.score + terminalReward(transition);
+  return after.view.score - (before?.view.score ?? 0) + terminalReward(transition);
 }
 ```
 
@@ -62,7 +66,7 @@ Import the environment classes and their types from `hypertoken-monorepo/rl`:
 | [Hanabi](../examples/hanabi.md) (`HanabiAEC`) | AEC | Cooperative hints; every seat receives each score change, 171–274 features. |
 | [Coup](../examples/coup.md) (`CoupAEC`) | AEC | First eligible responder, private exchanges, 120 features and 40 fixed action slots. |
 | [Liar's Dice](../examples/liars-dice.md) (`LiarsDiceAEC`) | AEC | Escalating bids about hidden dice; last player with dice wins. |
-| [Poker](../examples/poker.md) (`PokerAEC`) | AEC | One fresh heads-up Hold'em hand; net chip reward by default, optional shaping. |
+| [Poker](../examples/poker.md#train-a-policy) (`PokerAEC`) | AEC | One fresh heads-up hand; 20 or 73 features, 6 or 10 action slots, net chip reward with optional shaping. |
 | [Prisoner's Dilemma](../examples/prisoners-dilemma.md) (`PrisonersDilemmaParallel`) | Parallel | A fixed number of simultaneous cooperate/defect rounds in TypeScript. |
 
 Call `await env.reset(seed)` before play. For a controlled run, keep policy randomness separate from game randomness and record the environment configuration, reset seed, and sequence of actions. For a turn-based policy, inspect `actionMask(agent)` on every turn; Cuttle's target action IDs, for example, depend on the current legal choices. AEC `last()` consumes only that agent's accrued reward, and `last(agent)` allows terminal reads after `agents` becomes empty.
@@ -73,8 +77,8 @@ Use `await env.close()` when finished so the environment can release its match.
 ## Host a defined game
 
 Extend `SessionAEC<View, Moves>` when a fixed roster of players uses the
-same encoding and action space. See `CoupAEC.ts`, `HanabiAEC.ts` and
-`LiarsDiceAEC.ts` under `examples/` in the checkout.
+same encoding and action space. See `CoupAEC.ts`, `HanabiAEC.ts`,
+`LiarsDiceAEC.ts` and `PokerAEC.ts` under `examples/` in the checkout.
 
 - Pass `players`, `policy`, `createMatch` and an optional default `seed`
   to `super()`. `policy` is the same `RLPlayerOptions` used for a single
@@ -83,19 +87,25 @@ same encoding and action space. See `CoupAEC.ts`, `HanabiAEC.ts` and
   if your features use different bounds.
 - `await env.reset(seed)` closes the previous match, calls `createMatch(seed)`
   and binds a new session per player. The host passes the low 32 bits of an
-  integer seed to the factory. Without a seed the game chooses one.
+  integer seed to the factory. Without a seed the game chooses one. Bindings
+  use `fromStart`. If setup ends the match, `agents` is empty immediately:
+  call `last(name)` for each seat's reward and info without a step.
 - `agentSelection()` follows the first ID in `status.activePlayers`.
   Only this seat has a nonempty mask, even if several players could
   [answer a claim](../examples/coup.md#response-windows) in the live match.
 - Implement `render()`. Rewards and infos come from `policy`, so a single
   seat and the full episode report the same values.
 - Without `policy.reward`, the host adds each seat's result once at the
-  end. With it, the host reads every seat after **each** accepted step,
-  including seats that are waiting. In `HanabiAEC` a successful play gives
+  end. If you supply `policy.reward` or `policy.info`, the host reads every
+  seat after **each** accepted step, including seats that are waiting.
+  Calling `infos()` between steps doesn't change the next transition.
+  In `HanabiAEC` a successful play gives
   every player `+1`; in `CoupAEC` a seat that loses its last card while
-  play continues gets `-0.5`. All seats end together.
-- `infos()` and `last(agent).info` are empty until the first step, then
-  report each seat's `policy.info` for the current position.
+  play continues gets `-0.5`. A private move that leaves a waiting seat's
+  frame unchanged never pays its previous reward again. All seats end together.
+- When setup leaves the game in play, the opening frames establish a
+  baseline. Rewards start at zero and `infos()` and `last(agent).info`
+  stay empty until the first step.
 - `observe()` and `actionMask()` return copies. Each seat's frame is read
   at most once per position. Only `step()` advances the match.
 

@@ -19,7 +19,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
   createHumanAdapter, createMcpAdapter, createRLAdapter, defineGame,
-  type MoveLabel, type RLPlayerOptions,
+  type MoveLabel, type RLPlayerOptions, type RLTransition,
 } from "../core/index.js";
 import { createPlayerMcpServer } from "../mcp/PlayerServer.js";
 import { sealedBids, setupSealedBids, type Moves, type View } from "./fixtures/sealedBids.js";
@@ -275,6 +275,37 @@ await test("RL encoding enforces fixed shapes, finite values and one command per
   assert(Object.isFrozen(frame.observation) && Object.isFrozen(frame.actionMask), "mutable policy inputs");
   deepStrictEqual(await rl.play(frame.menuId, 1), accepted);
   strictEqual(match.state.bids.Alice, 7);
+});
+
+await test("fromStart includes setup once; reward and info share a frozen seat transition", async () => {
+  const match = await game.create({ opponent: 9 });
+  try {
+    const alice = match.forPlayer("Alice");
+    let scored: RLTransition<View, Moves> | undefined;
+    const rl = createRLAdapter(alice, {
+      ...policy,
+      reward(transition) {
+        scored = transition;
+        return transition.before ? 0 : 2;
+      },
+      info(transition) {
+        strictEqual(transition, scored);
+        assert(Object.isFrozen(transition), "transition is mutable");
+        return { opening: !transition.before };
+      },
+    }, { fromStart: true });
+    const first = rl.observe();
+    strictEqual(first.reward, 2);
+    deepStrictEqual(first.info, { opening: true });
+    deepStrictEqual(await rl.play(first.menuId, 3), accepted);
+    strictEqual(rl.observe().reward, 0);
+    deepStrictEqual(rl.observe().info, { opening: false });
+    await match.play("Bob", match.observe("Bob").legalMoves[0]);
+    strictEqual(createRLAdapter(alice, policy).observe().reward, 0);
+    strictEqual(createRLAdapter(alice, policy, { fromStart: true }).observe().reward, -1);
+  } finally {
+    await match.close();
+  }
 });
 
 await test("a waiting policy sees a later loss or draw when another seat finishes", async () => {

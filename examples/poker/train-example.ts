@@ -30,17 +30,13 @@
  *   npx ts-node examples/poker/train-example.ts
  */
 
+import { mulberry32 } from "hypertoken-monorepo/engine";
+import { type VectorizedPoker, makeVectorizedPoker, sampleRandomActions } from "./VectorizedPoker.js";
 import {
-  VectorizedPoker,
-  makeVectorizedPoker,
-  sampleRandomActions,
-} from "./VectorizedPoker.js";
-import {
-  SelfPlayManager,
   randomPolicy,
   aggressivePolicy,
   callStationPolicy,
-  PolicyFunction,
+  type PolicyFunction,
   evaluatePolicies,
 } from "./SelfPlay.js";
 import { PokerAEC } from "./PokerAEC.js";
@@ -50,18 +46,19 @@ import { PokerAEC } from "./PokerAEC.js";
 // ============================================================================
 
 const CONFIG = {
+  seed: 42,
   // Vectorized environment settings
   numEnvs: 16,              // Number of parallel environments
   richObservations: true,   // Use 73-feature observations
-  extendedActions: true,    // Use 10 bet sizes
+  extendedActions: true,    // Use 10 policy slots
   rewardShaping: true,      // Enable reward shaping
 
   // Training settings
-  numEpisodes: 100,         // Training episodes
-  stepsPerEpisode: 1000,    // Steps per episode
+  numEpisodes: 10,          // Training episodes
+  stepsPerEpisode: 10,      // Steps per episode
 
   // Evaluation settings
-  evalMatches: 10,          // Matches for evaluation
+  evalMatches: 2,           // Matches for evaluation
 };
 
 // ============================================================================
@@ -110,7 +107,8 @@ function simulateNetworkPolicy(observations: number[][]): number[][] {
  */
 function selectActions(
   policyOutputs: number[][],
-  actionMasks: boolean[][]
+  actionMasks: boolean[][],
+  random: () => number,
 ): number[] {
   return policyOutputs.map((probs, envIdx) => {
     const mask = actionMasks[envIdx];
@@ -126,13 +124,13 @@ function selectActions(
 
     // Sample from distribution
     const normalized = maskedProbs.map(p => p / sum);
-    const roll = Math.random();
+    const roll = random();
     let cumsum = 0;
     for (let i = 0; i < normalized.length; i++) {
       cumsum += normalized[i];
       if (roll < cumsum) return i;
     }
-    return normalized.length - 1;
+    return mask.findIndex(Boolean);
   });
 }
 
@@ -150,12 +148,21 @@ async function trainVectorized(): Promise<void> {
 
   // Create vectorized environment
   const vecEnv = makeVectorizedPoker(CONFIG.numEnvs, {
+    seed: CONFIG.seed,
     richObservations: CONFIG.richObservations,
     extendedActions: CONFIG.extendedActions,
     rewardShaping: CONFIG.rewardShaping,
     autoReset: true,
   });
+  try {
+    await trainBatch(vecEnv);
+  } finally {
+    await vecEnv.close();
+  }
+}
 
+async function trainBatch(vecEnv: VectorizedPoker): Promise<void> {
+  const random = mulberry32(CONFIG.seed + 1);
   console.log(`Observation size: ${vecEnv.observationSize}`);
   console.log(`Action size: ${vecEnv.actionSize}`);
   console.log(`Actions: ${vecEnv.getActionNames().join(", ")}`);
@@ -181,7 +188,7 @@ async function trainVectorized(): Promise<void> {
       const policyOutputs = simulateNetworkPolicy(observations);
 
       // Select actions
-      const actions = selectActions(policyOutputs, actionMasks);
+      const actions = selectActions(policyOutputs, actionMasks, random);
 
       // Take step
       const result = await vecEnv.step(actions);
@@ -213,8 +220,6 @@ async function trainVectorized(): Promise<void> {
       );
     }
   }
-
-  vecEnv.close();
 
   console.log("\n=== Training Complete ===");
   console.log(`Total steps: ${totalSteps}`);
@@ -249,6 +254,7 @@ async function evaluateSelfPlay(): Promise<void> {
         p2.fn,
         CONFIG.evalMatches,
         {
+          seed: CONFIG.seed,
           envConfig: {
             richObservations: true,
             rewardShaping: true,
@@ -276,11 +282,20 @@ async function demoSingleEnv(): Promise<void> {
   console.log("\n=== Single Environment Demo ===\n");
 
   const env = new PokerAEC({
+    seed: CONFIG.seed,
     richObservations: true,
     extendedActions: true,
     rewardShaping: true,
   });
+  try {
+    await playSample(env);
+  } finally {
+    await env.close();
+  }
+}
 
+async function playSample(env: PokerAEC): Promise<void> {
+  const random = mulberry32(CONFIG.seed + 1);
   console.log("Environment features:");
   console.log(`  Observation features: ${env.getFeatureNames().length}`);
   console.log(`  Actions: ${env.getActionNames().join(", ")}`);
@@ -292,14 +307,11 @@ async function demoSingleEnv(): Promise<void> {
   console.log("Playing one hand...");
 
   let stepCount = 0;
-  while (!env.terminations()[env.possibleAgents[0]]) {
-    const agent = env.agentSelection();
-    const obs = env.observe(agent);
+  for (const agent of env.agentIteration()) {
     const mask = env.actionMask(agent);
 
     // Random valid action
-    const validActions = mask.map((v, i) => v ? i : -1).filter(i => i >= 0);
-    const action = validActions[Math.floor(Math.random() * validActions.length)];
+    const [action] = sampleRandomActions([mask], random);
 
     console.log(`  Step ${++stepCount}: ${agent} takes action ${env.getActionNames()[action]}`);
 
@@ -307,23 +319,19 @@ async function demoSingleEnv(): Promise<void> {
   }
 
   console.log("\nHand complete!");
-  const rewards = env.rewards();
-  const infos = env.infos();
-
   for (const agent of env.possibleAgents) {
-    console.log(`  ${agent}: reward=${rewards[agent].toFixed(2)}, winner=${infos[agent].winner}`);
+    const { reward, info } = env.last(agent);
+    console.log(`  ${agent}: reward=${reward.toFixed(2)}, winner=${info.winner}`);
 
     const shaped = env.getShapedReward(agent);
     if (shaped) {
       console.log(`    Base reward: ${shaped.baseReward.toFixed(2)}`);
-      console.log(`    Shaped reward: ${shaped.shapedReward.toFixed(2)}`);
+      console.log(`    Final step with shaping: ${shaped.shapedReward.toFixed(2)}`);
       console.log(`    Components: fold=${shaped.components.foldSavings.toFixed(3)}, ` +
                   `equity=${shaped.components.potEquity.toFixed(3)}, ` +
                   `action=${shaped.components.actionQuality.toFixed(3)}`);
     }
   }
-
-  env.close();
 }
 
 // ============================================================================

@@ -20,20 +20,21 @@
  *
  *   node examples/poker/web/build.js
  *
- * Bundles PokerGame, the hand evaluator and PokerBot from poker-entry.js into:
+ * Bundles the poker definition, hand evaluator and bot from poker-entry.js into:
  *   poker.bundle.min.js  - what the page loads (minified, no sourcemap)
  *   poker.bundle.js      - readable dev build with a sourcemap (not loaded)
- *
- * PokerGame doesn't use the Engine or Automerge, so no Node shims or WASM
- * are needed and the bundle stays small.
+ *   automerge.wasm      - loaded by the browser before the first hand
  */
 import * as esbuild from 'esbuild';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
-import { statSync, readFileSync } from 'fs';
+import { statSync, readFileSync, copyFileSync } from 'fs';
 import { gzipSync } from 'zlib';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+const root = join(__dirname, '../../..');
+const shims = join(root, 'core/browser/shims.js');
+const automerge = join(root, 'node_modules/@automerge/automerge/dist');
 
 const shared = {
   entryPoints: [join(__dirname, 'poker-entry.js')],
@@ -42,6 +43,17 @@ const shared = {
   target: 'es2020',
   platform: 'browser',
   resolveExtensions: ['.ts', '.js', '.mjs'],
+  alias: {
+    '@automerge/automerge': join(automerge, 'mjs/entrypoints/slim.js'),
+    'node:buffer': 'buffer',
+    'node:events': 'events',
+    'node:crypto': shims,
+    'node:worker_threads': shims,
+    'node:url': shims,
+    'node:path': shims,
+    'ws': shims,
+  },
+  define: { 'process.env.NODE_ENV': '"production"', 'global': 'globalThis' },
   legalComments: 'none',
   logLevel: 'warning',
 };
@@ -60,6 +72,7 @@ async function build() {
 
     const min = join(__dirname, 'poker.bundle.min.js');
     await esbuild.build({ ...shared, outfile: min, minify: true });
+    copyFileSync(join(automerge, 'automerge.wasm'), join(__dirname, 'automerge.wasm'));
     console.log(`✓ Built poker.bundle.min.js (${size(min)})`);
     console.log('\nServe examples/poker/web and open index.html to play.');
   } catch (error) {

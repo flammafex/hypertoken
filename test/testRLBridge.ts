@@ -218,5 +218,43 @@ await test("Hanabi: hints update only the right slots and waiting seats share th
   }
 });
 
+await test("Poker: extended policy slots, all-in response and a new hand after settlement", async () => {
+  const server = new EnvServer({
+    port: 0, envType: "poker", apiToken: "smoke-test",
+    envOptions: { richObservations: true, extendedActions: true },
+  });
+  await server.start();
+  const socket = new WebSocket(`ws://127.0.0.1:${server.port}?token=smoke-test`);
+  try {
+    await once(socket, "open");
+    const meta = await request(socket, { cmd: "env_info" });
+    assert("observation_spaces" in meta, "spaces available before reset");
+    const [button, blind] = meta.possible_agents;
+    strictEqual(meta.action_spaces[button].n, 10);
+    deepStrictEqual(meta.observation_spaces[blind].shape, [73]);
+    const reset = async () => deepStrictEqual(await request(socket, { cmd: "reset", seed: 0 }), { ok: true });
+    await reset();
+    deepStrictEqual(await request(socket, { cmd: "agent_selection" }), { agent: button });
+    const opening = await request(socket, { cmd: "observe", agent: button });
+    assert("observation" in opening && opening.observation.length === 73, "rich observation");
+    deepStrictEqual(await request(socket, { cmd: "step", action: 1 }), { error: "Illegal action" });
+    deepStrictEqual(await request(socket, { cmd: "step", action: 9 }), { ok: true });
+    const reply = await request(socket, { cmd: "action_mask", agent: blind });
+    assert("mask" in reply && reply.mask, "big blind gets a response");
+    deepStrictEqual(reply.mask.flatMap((yes, i) => yes ? [i] : []), [0, 2, 9]);
+    deepStrictEqual(await request(socket, { cmd: "step", action: 0 }), { ok: true });
+    deepStrictEqual(await request(socket, { cmd: "agents" }), { agents: [] });
+    deepStrictEqual(await request(socket, { cmd: "rewards" }), { rewards: { [button]: 2, [blind]: -2 } });
+    const last = await request(socket, { cmd: "last", agent: blind });
+    assert("terminated" in last && last.terminated && last.info.folded && last.info.chips === 98, "folded seat's result");
+    await reset();
+    deepStrictEqual(await request(socket, { cmd: "observe", agent: button }), opening);
+    deepStrictEqual(await request(socket, { cmd: "close" }), { ok: true });
+  } finally {
+    socket.terminate();
+    server.stop();
+  }
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

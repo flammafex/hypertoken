@@ -26,16 +26,17 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
 // Append to the guide's HTML so Chrome exercises the documented import map
-// and the same quick start and compiled Hanabi guide as the Node consumer.
+// and the same quick start and compiled game guides as the Node consumer.
 const checks = `<script type="module">
 try {
   await import("./first-game.mjs");
   const { outcome: hanabi } = await import("./play-hanabi.js");
+  const { outcome: poker } = await import("./play-poker.js");
   const api = await import("/browser.js");
   const { runConformance, historical, IndexedDBAdapter } = await import("/suite.mjs");
   const result = await runConformance(api, new IndexedDBAdapter(), historical);
   const outcome = document.querySelector("#result")?.textContent;
-  await fetch("/result", { method: "POST", body: JSON.stringify({ result, outcome, hanabi }) });
+  await fetch("/result", { method: "POST", body: JSON.stringify({ result, outcome, hanabi, poker }) });
 } catch (error) {
   await fetch("/result", { method: "POST", body: JSON.stringify({ error: error.stack || String(error) }) });
 }
@@ -81,10 +82,11 @@ async function inChrome(binary, directory, browserPath, suitePath, quickStart) {
         timer = setTimeout(() => reject(new Error(`Chrome conformance timeout: ${diagnostics}`)), 180_000);
       }),
     ]);
-    const { result, outcome, hanabi, error } = JSON.parse(body);
+    const { result, outcome, hanabi, poker, error } = JSON.parse(body);
     if (error) throw new Error(error);
     deepStrictEqual(outcome, quickStart.outcome, "Browser quick start disagrees with Node");
     deepStrictEqual(hanabi, quickStart.hanabi, "Browser Hanabi replay disagrees with Node");
+    deepStrictEqual(poker, quickStart.poker, "Browser Poker replay disagrees with Node");
     return result;
   } finally {
     clearTimeout(timer);

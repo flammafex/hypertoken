@@ -18,7 +18,8 @@
 /**
  * Interactive Texas Hold'em Poker CLI
  *
- * Play heads-up poker against a simple bot opponent.
+ * Play heads-up poker against a heuristic bot opponent. Each hand is one
+ * match; chips carry from hand to hand until one seat is out of chips.
  *
  * Usage:
  *   npx tsx examples/poker/play.ts
@@ -26,176 +27,168 @@
  */
 
 import * as readline from "readline";
-import { PokerGame } from "./PokerGame.js";
+import { mulberry32 } from "hypertoken-monorepo/engine";
+import { createHumanAdapter, type DeepReadonly, type PlayerAdapter, type PlayerMenu, type PlayerObservation, type PlayerSession } from "hypertoken-monorepo";
 import { formatCards } from "./HandEvaluator.js";
+import { createPokerBot, type PokerBot } from "./PokerBot.js";
+import {
+  poker, nextPokerHand, pokerActionId, pokerActionOptions, POKER_ACTIONS,
+  type PokerActionDescription, type PokerConfig, type PokerMatch, type PokerMove, type PokerMoves, type PokerPlayerView,
+} from "./PokerGame.js";
 
-const ACTIONS = ["Fold", "Check", "Call", "Raise ½ Pot", "Raise Pot", "All-In"];
+const YOU = "You";
+const BOT = "Bot";
 
-const rl = readline.createInterface({
+/** Thrown when stdin ends while the game is waiting for input. */
+class InputClosed extends Error {}
+
+const input = readline.createInterface({
   input: process.stdin,
   output: process.stdout,
 });
+// Buffer lines so scripted (piped) input is not lost while the bot "thinks".
+const lines = input[Symbol.asyncIterator]();
 
-function prompt(question: string): Promise<string> {
-  return new Promise((resolve) => {
-    rl.question(question, resolve);
-  });
+async function prompt(question: string): Promise<string> {
+  process.stdout.write(question);
+  const next = await lines.next();
+  if (next.done) throw new InputClosed();
+  return next.value;
+}
+
+function delay(ms: number): Promise<void> {
+  return new Promise(resolve => setTimeout(resolve, ms));
 }
 
 function clearScreen(): void {
   console.clear();
 }
 
-function renderGame(game: PokerGame, showOpponentCards: boolean = false): void {
-  const state = game.getState();
+type Observation = PlayerObservation<PokerPlayerView, PokerMoves>;
+
+/** The choice label, with the chips the action adds to the pot. */
+function moveLabel(move: PokerMove, observation: Observation): string {
+  const { view } = observation;
+  const id = pokerActionId(view.actionMode, move);
+  const option = pokerActionOptions(view)[id];
+  if (!option) return move.type;
+  return option.amount > 0 ? `${option.label} ($${option.amount})` : option.label;
+}
+
+/** The plain label of a move that has already been made. */
+function pastMoveLabel(view: DeepReadonly<PokerPlayerView>, move: DeepReadonly<PokerMove>): string {
+  const description: PokerActionDescription | undefined = POKER_ACTIONS[view.actionMode][pokerActionId(view.actionMode, move)];
+  return description?.label ?? move.type;
+}
+
+/** Render the table from the human's observation only. */
+function renderTable(observation: Observation): void {
+  const { view, status } = observation;
+  const active = status.phase === "playing" ? status.activePlayers : [];
 
   console.log("\n╔════════════════════════════════════════════════════════╗");
   console.log("║              TEXAS HOLD'EM POKER                       ║");
   console.log("╚════════════════════════════════════════════════════════╝\n");
+  console.log(`  Hand #${view.handNumber}   Blinds: $${view.smallBlind} / $${view.bigBlind}\n`);
 
   // Community cards
   console.log("  ┌─────────────────────────────────────────┐");
-  if (state.communityCards.length > 0) {
-    console.log(`  │  Board: ${formatCards(state.communityCards).padEnd(30)}│`);
+  if (view.communityCards.length > 0) {
+    console.log(`  │  Board: ${formatCards([...view.communityCards]).padEnd(30)}│`);
   } else {
     console.log("  │  Board: [Preflop - no cards yet]       │");
   }
-  console.log(`  │  Pot: $${state.pot.toString().padEnd(32)}│`);
+  console.log(`  │  Pot: $${view.pot.toString().padEnd(32)}│`);
   console.log("  └─────────────────────────────────────────┘\n");
 
-  // Players
-  for (const player of state.players) {
-    const isYou = player.name === "You";
-    const isDealer = player.isDealer ? " (BTN)" : " (BB)";
-    const status = player.folded ? " [FOLDED]" : player.allIn ? " [ALL-IN]" : "";
-    const isCurrent = state.players[state.currentPlayerIndex].name === player.name;
-    const arrow = isCurrent ? " ◄──" : "";
-
-    // Show cards
-    let cards: string;
-    if (isYou) {
-      cards = formatCards(player.holeCards);
-    } else if (showOpponentCards || state.phase === "showdown" || state.phase === "complete") {
-      cards = formatCards(player.holeCards);
-    } else {
-      cards = "[?] [?]";
-    }
-
-    console.log(`  ${player.name}${isDealer}${status}${arrow}`);
-    console.log(`    Cards: ${cards}`);
-    console.log(`    Chips: $${player.chips}  |  Bet: $${player.currentBet}`);
+  // Players: the human first, then the opponent.
+  const seats = [
+    { seat: view.player, cards: `Cards: ${formatCards([...view.holeCards])}` },
+    {
+      seat: view.opponent,
+      cards: `Cards: ${view.opponentHoleCards ? formatCards([...view.opponentHoleCards]) : "[?] [?]"}`,
+    },
+  ];
+  for (const { seat, cards } of seats) {
+    const position = view.dealer === seat.name ? " (BTN)" : " (BB)";
+    const state = seat.folded ? " [FOLDED]" : seat.allIn ? " [ALL-IN]" : "";
+    const arrow = active.includes(seat.name) ? " ◄──" : "";
+    console.log(`  ${seat.name}${position}${state}${arrow}`);
+    console.log(`    ${cards}`);
+    console.log(`    Chips: $${seat.chips}  |  Bet: $${seat.currentBet}`);
     console.log("");
   }
 
-  // Phase
-  console.log(`  Phase: ${state.phase.toUpperCase()}`);
-
-  if (state.winner) {
-    console.log(`\n  ★ Winner: ${state.winner} (${state.winningHand}) ★`);
+  console.log(`  Phase: ${view.phase.toUpperCase()}`);
+  if (view.lastAction) {
+    console.log(`  Last action: ${view.lastAction.player} ${pastMoveLabel(view, view.lastAction.move)}`);
   }
-}
 
-function getValidActionsDisplay(game: PokerGame): string[] {
-  const validMask = game.getValidActions();
-  const display: string[] = [];
-
-  for (let i = 0; i < ACTIONS.length; i++) {
-    if (validMask[i]) {
-      display.push(`${i + 1}) ${ACTIONS[i]}`);
+  if (status.phase === "finished") {
+    if (view.isSplit) {
+      console.log(`\n  ★ Split pot: ${view.winners.join(" & ")} (${view.winningHand}) ★`);
+    } else if (view.winner) {
+      console.log(`\n  ★ Winner: ${view.winner} (${view.winningHand}) ★`);
     }
   }
-
-  return display;
 }
 
-// Simple bot that plays somewhat reasonably
-function botAction(game: PokerGame): number {
-  const validMask = game.getValidActions();
-  const state = game.getState();
+/** Ask the human for one action from a numbered menu until it is accepted. */
+async function humanTurn(adapter: PlayerAdapter<PlayerMenu<PokerPlayerView, PokerMoves>>): Promise<void> {
+  const menu = adapter.observe();
+  console.log("\n  Your turn! Choose an action:");
+  console.log(`  ${menu.choices.map((choice, i) => `${i + 1}) ${choice.label}`).join("  ")}`);
 
-  // Get valid action indices
-  const validActions = validMask
-    .map((valid, idx) => valid ? idx : -1)
-    .filter(idx => idx >= 0);
+  while (true) {
+    const answer = await prompt("\n  Enter action number: ");
+    const number = parseInt(answer, 10);
+    if (!Number.isInteger(number) || number < 1 || number > menu.choices.length) {
+      console.log(`  Invalid input. Enter a number 1-${menu.choices.length}.`);
+      continue;
+    }
 
-  if (validActions.length === 0) return 0;
-
-  // Simple strategy:
-  // - If can check, usually check (70%)
-  // - If must call, call most of the time (60%), fold sometimes (30%), raise rarely (10%)
-  // - Occasionally raise (20% when can check)
-
-  const random = Math.random();
-
-  // Can check?
-  if (validMask[1]) {
-    if (random < 0.7) return 1; // Check
-    if (random < 0.9 && validMask[3]) return 3; // Raise half
-    if (validMask[4]) return 4; // Raise pot
-    return 1; // Default check
+    const outcome = await adapter.play(menu.menuId, menu.choices[number - 1].index);
+    if (outcome.status === "accepted") return;
+    // A stale menu means the position changed; re-render from a fresh observation.
+    if (outcome.status === "rejected" && outcome.code === "STALE_POSITION") return;
+    if (outcome.status === "failed") throw new Error("The move could not be applied.");
+    console.log("  That action is not available. Try again.");
   }
-
-  // Must call or fold
-  if (validMask[2]) {
-    if (random < 0.6) return 2; // Call
-    if (random < 0.7 && validMask[3]) return 3; // Raise
-    if (random < 0.9) return 2; // Call
-    return 0; // Fold
-  }
-
-  // All-in situations
-  if (validMask[5] && random < 0.3) return 5;
-
-  // Default: first valid action
-  return validActions[0];
 }
 
-async function playHand(game: PokerGame): Promise<void> {
-  game.reset();
+/** Play one hand to completion. Returns the human's final observation. */
+async function playHand(
+  you: PlayerSession<PokerPlayerView, PokerMoves>,
+  botSession: PlayerSession<PokerPlayerView, PokerMoves>,
+  bot: PokerBot,
+  random: { next: () => number },
+): Promise<Observation> {
+  const adapter = createHumanAdapter(you, moveLabel);
 
-  while (!game.isComplete()) {
+  while (true) {
+    const observation = you.observe();
     clearScreen();
-    renderGame(game);
+    renderTable(observation);
 
-    const currentPlayer = game.getCurrentPlayer();
+    if (observation.status.phase === "finished") return observation;
 
-    if (currentPlayer.name === "You") {
-      // Human turn
-      const validActions = getValidActionsDisplay(game);
-      console.log("\n  Your turn! Choose an action:");
-      console.log(`  ${validActions.join("  ")}`);
-
-      let action = -1;
-      while (action < 0 || action > 5 || !game.getValidActions()[action]) {
-        const input = await prompt("\n  Enter action number: ");
-        action = parseInt(input, 10) - 1;
-
-        if (isNaN(action) || action < 0 || action > 5) {
-          console.log("  Invalid input. Enter a number 1-6.");
-          action = -1;
-        } else if (!game.getValidActions()[action]) {
-          console.log("  That action is not available. Try again.");
-          action = -1;
-        }
-      }
-
-      game.action(action);
+    if (observation.status.activePlayers.includes(YOU)) {
+      await humanTurn(adapter);
     } else {
-      // Bot turn
       console.log("\n  Bot is thinking...");
-      await new Promise(resolve => setTimeout(resolve, 800));
+      await delay(800);
 
-      const action = botAction(game);
-      console.log(`  Bot chose: ${ACTIONS[action]}`);
-      await new Promise(resolve => setTimeout(resolve, 500));
+      const botObservation = botSession.observe();
+      const index = bot(botObservation, random);
+      const move = botObservation.legalMoves[index];
+      if (!move) throw new Error("The bot chose an illegal move.");
+      const outcome = await botSession.play(move);
+      if (outcome.status !== "accepted") throw new Error(`The bot's move was ${outcome.status}.`);
 
-      game.action(action);
+      console.log(`  Bot chose: ${moveLabel(move, botObservation)}`);
+      await delay(500);
     }
   }
-
-  // Show final result
-  clearScreen();
-  renderGame(game, true);
 }
 
 async function main(): Promise<void> {
@@ -208,38 +201,57 @@ async function main(): Promise<void> {
 
   await prompt("  Press Enter to start...");
 
-  const game = new PokerGame({
-    playerNames: ["You", "Bot"],
+  const bot = createPokerBot("balanced");
+  const random = { next: mulberry32(Date.now()) };
+
+  let config: PokerConfig = {
+    playerNames: [YOU, BOT],
     startingChips: 100,
     smallBlind: 1,
     bigBlind: 2,
-  });
-
+  };
   let playAgain = true;
 
   while (playAgain) {
-    await playHand(game);
+    const match: PokerMatch = await poker.create(config);
+    let final: Observation;
+    let following: PokerConfig;
+    try {
+      final = await playHand(match.forPlayer(YOU), match.forPlayer(BOT), bot, random);
+      following = nextPokerHand(match.state);
+    } finally {
+      await match.whenIdle();
+      await match.close();
+    }
 
     // Check if anyone is busted
-    const state = game.getState();
-    const you = state.players.find(p => p.name === "You")!;
-    const bot = state.players.find(p => p.name === "Bot")!;
+    const you = final.view.player;
+    const opponent = final.view.opponent;
 
     if (you.chips <= 0) {
       console.log("\n  You're out of chips! Game over.");
       playAgain = false;
-    } else if (bot.chips <= 0) {
+    } else if (opponent.chips <= 0) {
       console.log("\n  You busted the bot! Congratulations!");
       playAgain = false;
     } else {
-      console.log(`\n  Your chips: $${you.chips}  |  Bot chips: $${bot.chips}`);
+      console.log(`\n  Your chips: $${you.chips}  |  Bot chips: $${opponent.chips}`);
       const answer = await prompt("\n  Play another hand? (y/n): ");
       playAgain = answer.toLowerCase().startsWith("y");
+      config = following;
     }
   }
 
   console.log("\n  Thanks for playing!\n");
-  rl.close();
+  input.close();
 }
 
-main().catch(console.error);
+main().catch((error: unknown) => {
+  input.close();
+  if (error instanceof InputClosed) {
+    console.log("\n\n  Input closed. Thanks for playing!\n");
+    return;
+  }
+  console.error(error);
+  process.exitCode = 1;
+});
