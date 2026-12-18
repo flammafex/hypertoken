@@ -74,17 +74,15 @@ Claude will use the HyperToken tools to play games with you.
 
 ### Blackjack
 
-Blackjack is backed by the real HyperToken engine — `examples/blackjack/game.js`
-uses `Engine`, `Stack`, `Space`, and `Agent` under the hood. The MCP wrapper
-(`mcp/games/blackjack-mcp.ts`) is a thin adapter that creates a
-`BlackjackGame`, calls its methods, and formats the resulting state for the
-LLM. The wrapper creates its own `BlackjackGame` (which creates its own
-`Engine`); the `Engine` field on the MCP `GameSession` is kept for interface
-symmetry but is not used by the blackjack wrapper.
+The wrapper creates a round of the same [Blackjack](../docs/examples/blackjack.md)
+definition as the other clients. It formats the `Player` seat's menu and
+submits the displayed choice through `createMcpAdapter`. Starting a new
+game or evicting the session closes the previous match.
 
 | Tool | Description |
 |------|-------------|
 | `blackjack_new_game` | Start a new hand |
+| `blackjack_play` | Pass an `action` from the current menu: `hit`, `stand`, `split`, `double`, `surrender`, `insurance` or `decline` |
 | `blackjack_hit` | Take another card |
 | `blackjack_stand` | Keep your hand, dealer plays |
 | `blackjack_state` | See current game state |
@@ -161,19 +159,14 @@ Pre-built conversation starters:
 ```
 mcp/
 ├── games/
-│   ├── blackjack-mcp.ts    # Blackjack adapter (wraps examples/blackjack/game.js)
+│   ├── blackjack-mcp.ts    # Blackjack adapter (examples/blackjack/BlackjackGame.ts)
 │   └── cuttle-mcp.ts        # Cuttle adapter (wraps examples/cuttle/CuttleGame.ts)
 └── README.md                # This file
 ```
 
 The server entrypoint lives at `cli/commands/mcp.ts`, launched via `npm run mcp`.
 
-Each game wrapper accepts an optional `Engine` argument (for interface
-compatibility with the MCP server's `GameSession`) but the underlying game
-implementations create their own engines/state as needed:
-
-- `BlackjackMCPGame` delegates to `examples/blackjack/game.js`'s `BlackjackGame`,
-  which constructs a real HyperToken `Engine` with `Stack`/`Space`/`Agent`.
+- `BlackjackMCPGame` owns a `blackjack` match and exposes only its seat menu.
 - `CuttleMCPGame` delegates to `examples/cuttle/CuttleGame.ts`'s `CuttleGame`,
   a standalone implementation (documented; does not use the Engine internally).
 

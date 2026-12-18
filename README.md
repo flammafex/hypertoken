@@ -73,7 +73,7 @@ Use [player adapters](docs/examples/custom-game.md#player-adapters) to mix a hum
 
 | Example | What you can try |
 | --- | --- |
-| [Blackjack](docs/examples/blackjack.md) | `npm run blackjack`, browser, MCP, Gym, or AEC |
+| [Blackjack](docs/examples/blackjack.md) | Play in a terminal, browser or MCP client, carry the shoe and bankroll across rounds, or train with `SessionGym` or `SessionAEC` |
 | [Cuttle](docs/examples/cuttle.md) | `npm run cuttle`, browser, authoritative multiplayer, MCP, or AEC |
 | [Poker](docs/examples/poker.md) | Play heads-up Hold’em in the terminal or browser, replay a short all-in call, or train on net chip rewards |
 | [Hanabi](docs/examples/hanabi.md) | Follow a hint through a draw, train a cooperative AEC policy, or simulate and replay a team game |

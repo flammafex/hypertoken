@@ -101,6 +101,8 @@ const CATEGORIES = {
   integration: [
     { file: 'testIntegration.js', integration: true },
     { file: 'testBlackjackIntegration.ts' },
+    { file: 'testBlackjackChipStack.js' },
+    { file: 'testBlackjackServer.ts' },
   ],
   loaders: [
     { file: 'testTokenSetLoader.ts' },

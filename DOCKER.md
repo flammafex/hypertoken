@@ -126,7 +126,7 @@ Containers on the `hypertoken-network` bridge can communicate using service name
 ```javascript
 // From within a container:
 const relayUrl = 'ws://relay:3000';
-const blackjackUrl = 'http://blackjack-server:9090';
+const blackjackUrl = 'ws://blackjack-server:9090/Alice';
 ```
 
 ### Host-to-Container Communication
@@ -135,7 +135,7 @@ From your host machine:
 
 ```javascript
 const relayUrl = 'ws://localhost:3000';
-const blackjackUrl = 'http://localhost:9090';
+const blackjackUrl = 'ws://localhost:9090/Alice';
 ```
 
 ## Troubleshooting

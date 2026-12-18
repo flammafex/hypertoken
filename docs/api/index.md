@@ -41,7 +41,7 @@ import { MemoryAdapter, type StorageAdapter } from "hypertoken-monorepo/storage"
 | [`/storage/indexeddb`](../persistence/indexeddb.md) | `IndexedDBAdapter` and options for browsers |
 | [`/network`](network-api.md) | `ConsensusCore`, sync types, peer transports, codecs, relay and authoritative servers |
 | [`/mcp`](../ai/mcp.md) | `createPlayerMcpServer` and `createMcpAdapter` |
-| [`/rl`](../ai/rl-environments.md) | Gym, AEC and parallel environments, `SessionAEC`, `SessionParallel`, `ONNXAgent`, `createRLAdapter` |
+| [`/rl`](../ai/rl-environments.md) | Gym, AEC and parallel environments, `SessionGym`, `SessionAEC`, `SessionParallel`, `ONNXAgent`, `createRLAdapter` |
 | [`/browser`](../browser/index.md) | The seven root exports and their types, with browser dependencies bundled |
 
 When migrating, move low-level root imports to `/engine` or `/network`.

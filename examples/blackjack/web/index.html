@@ -235,7 +235,7 @@
           </button>
         </div>
 
-        <!-- Early surrender (multiplayer) -->
+        <!-- Early surrender -->
         <div id="early-surrender-controls" class="action-controls prompt-controls hidden">
           <span class="surrender-prompt">Surrender early? <small>Get half your bet back before the dealer checks for blackjack.</small></span>
           <div class="prompt-buttons">
@@ -406,7 +406,7 @@
                   </div>
                   <div class="option-row">
                     <label for="seed-input">Shuffle number <small>(optional)</small></label>
-                    <input type="number" id="seed-input" placeholder="Random" min="0" max="999999999" inputmode="numeric">
+                    <input type="number" id="seed-input" placeholder="Random" min="0" max="4294967295" inputmode="numeric">
                   </div>
                 </div>
                 <div class="option-checks">
@@ -454,7 +454,7 @@
               <li><strong>Hit:</strong> take another card.</li>
               <li><strong>Stand:</strong> keep your hand and end your turn.</li>
               <li><strong>Double:</strong> double your bet, take exactly one more card, then stand.</li>
-              <li><strong>Split:</strong> split a pair into two hands. The second hand needs a matching bet.</li>
+              <li><strong>Split:</strong> split a pair with a matching bet. Split aces get one card each, with a possible re-split. A split 21 pays 1 to 1.</li>
               <li><strong>Surrender:</strong> give up the hand and get half your bet back (only if the table allows it).</li>
               <li><strong>Insurance:</strong> offered when the dealer shows an ace. It costs half your bet and pays 2 to 1 if the dealer has blackjack.</li>
             </ul>
@@ -575,7 +575,7 @@
     </div>
   </div>
 
-  <script type="module" src="blackjack-web.js?v=5"></script>
+  <script type="module" src="blackjack-web.js?v=7"></script>
   <script>
     // Register service worker for PWA
     if ('serviceWorker' in navigator) {

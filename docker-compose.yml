@@ -35,6 +35,7 @@ services:
       - "9090:9090"
     environment:
       - PORT=9090
+      - BLACKJACK_HOST=0.0.0.0
     restart: unless-stopped
     networks:
       - hypertoken-network
@@ -49,6 +50,8 @@ services:
     image: hypertoken:latest
     container_name: hypertoken-blackjack-alice
     command: ["node", "dist/examples/blackjack/client.js", "Alice"]
+    environment:
+      - BLACKJACK_URL=ws://blackjack-server:9090
     depends_on:
       - blackjack-server
     stdin_open: true
@@ -66,6 +69,8 @@ services:
     image: hypertoken:latest
     container_name: hypertoken-blackjack-bob
     command: ["node", "dist/examples/blackjack/client.js", "Bob"]
+    environment:
+      - BLACKJACK_URL=ws://blackjack-server:9090
     depends_on:
       - blackjack-server
     stdin_open: true

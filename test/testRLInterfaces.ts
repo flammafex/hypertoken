@@ -17,7 +17,7 @@
 import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert";
 import { defineGame } from "hypertoken-monorepo";
 import { mulberry32, RuleEngine } from "hypertoken-monorepo/engine";
-import { SessionAEC, SessionParallel } from "hypertoken-monorepo/rl";
+import { SessionAEC, SessionGym, SessionParallel } from "hypertoken-monorepo/rl";
 import type { Observation, Space } from "../ai/interface/Gym.js";
 import type { AECEnvironment } from "../ai/interface/PettingZoo.js";
 import { BlackjackAEC } from "../examples/blackjack/BlackjackAEC.js";
@@ -309,6 +309,84 @@ async function main(): Promise<void> {
     deepStrictEqual(await run(), await run());
   });
 
+  await test("SessionGym binds one decision maker, keeps masked steps inert and closes every episode", async () => {
+    type Moves = { take: void };
+    type View = { remaining: number };
+    const game = defineGame<View, Moves, { remaining: number }, View>({
+      id: "gym-counter",
+      setup: ({ remaining }) => ({ remaining }),
+      observations: {
+        players: () => ["Ada", "Bo"],
+        status: ({ remaining }) => remaining === 0
+          ? { phase: "finished", winners: ["Ada"] }
+          : { phase: "playing", activePlayers: remaining === 3 ? ["Ada", "Bo"] : remaining === 4 ? ["Bo"] : ["Ada"] },
+        view: ({ state }) => state,
+        legalMoves: () => [{ type: "take" }],
+      },
+      moves: { take: { apply: ({ state }) => ({ remaining: state.remaining - 1 }) } },
+    });
+    const matches: Awaited<ReturnType<typeof game.create>>[] = [];
+    class Counter extends SessionGym<View, Moves> {
+      constructor(invalidReward = -0.25) {
+        super({
+          player: "Ada", seed: 2, invalidReward,
+          createMatch: async seed => {
+            const match = await game.create({ remaining: seed! }, { seed });
+            matches.push(match);
+            return match;
+          },
+          policy: {
+            observationSize: 1, actionCount: 2, actionId: () => 1,
+            encode: ({ view }) => [view.remaining / 5],
+            info: ({ before, after }) => ({ from: before?.view.remaining ?? null, to: after.view.remaining }),
+          },
+        });
+      }
+      render() { return this.current().view.remaining; }
+    }
+    throws(() => new Counter(NaN), /finite/);
+    const env = new Counter();
+    try {
+      deepStrictEqual(env.getActionMask(), [false, false]);
+      await rejects(env.step(1), /Reset/);
+      const initial = await env.reset();
+      deepStrictEqual(initial, [0.4]);
+      initial[0] = 0;
+      env.getActionMask().fill(false);
+      await rejects(env.reset(1.5), /integer/);
+      for (const action of [-1, 0, 0.5, 2]) {
+        const result = await env.step(action);
+        deepStrictEqual(result.observation, [0.4]);
+        deepStrictEqual(result.info, { from: null, to: 2, invalidAction: true, actionAttempted: action });
+        strictEqual(result.reward, -0.25);
+        strictEqual(env.render(), 2);
+      }
+      deepStrictEqual(env.getActionMask(), [false, true]);
+      deepStrictEqual((await env.step(1)).info, { from: 2, to: 1 });
+      deepStrictEqual(await env.step(1), {
+        observation: [0], terminated: true, truncated: false, reward: 1, info: { from: 1, to: 0 },
+      });
+      strictEqual((await env.step(1)).reward, 0);
+      const settled = await env.resetResult(0);
+      strictEqual(matches[0].engine.isClosed, true);
+      strictEqual(settled.reward, 1);
+      strictEqual(settled.terminated, true);
+      deepStrictEqual(settled.info, { from: null, to: 0 });
+      deepStrictEqual(env.getActionMask(), [false, false]);
+      strictEqual((await env.step(0)).reward, 0);
+      for (const seed of [3, 4]) await rejects(env.reset(seed), /only active player/);
+      await env.reset(5);
+      await rejects(env.step(1), /only active player/);
+      throws(() => env.render(), /Reset/);
+      await env.reset(1);
+    } finally {
+      await env.close();
+      await env.close();
+    }
+    assert(matches.every(match => match.engine.isClosed), "reset, errors and close must release every Gym match");
+    await rejects(env.step(1), /Reset/);
+  });
+
   await test("Blackjack Gym: seeded rounds and bankroll rewards", async () => {
     const env = new BlackjackEnv({ numDecks: 1 });
     async function episode(seed: number) {
@@ -335,7 +413,14 @@ async function main(): Promise<void> {
       }
       throw new Error("Gym episode did not terminate");
     }
-    for (const seed of [7, 42, 123]) deepStrictEqual(await episode(seed), await episode(seed));
+    try {
+      await env.reset(0);
+      strictEqual((await env.step(5)).reward, -0.1);
+      strictEqual((await env.step(1)).reward, -10);
+      for (const seed of [7, 42, 123]) deepStrictEqual(await episode(seed), await episode(seed));
+    } finally {
+      await env.close();
+    }
   });
 
   await test("SessionParallel captures every legal slot before playing and publishes only complete rounds", async () => {

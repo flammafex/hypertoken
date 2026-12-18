@@ -71,6 +71,7 @@ const requiredFiles = [
   "package/dist/engine/PlayerAdapter.d.ts",
   "package/dist/ai/interface/RLPlayer.d.ts",
   "package/dist/ai/interface/SessionAEC.d.ts",
+  "package/dist/ai/interface/SessionGym.d.ts",
   "package/dist/ai/interface/SessionParallel.d.ts",
   "package/dist/mcp/PlayerTools.d.ts",
   "package/dist/mcp/PlayerServer.d.ts",
@@ -79,7 +80,13 @@ const requiredFiles = [
   "package/dist/cli/index.js",
   "package/dist/mcp/games/blackjack-mcp.js",
   "package/dist/mcp/games/cuttle-mcp.js",
-  "package/dist/examples/blackjack/game.js",
+  "package/dist/examples/blackjack/BlackjackGame.js",
+  "package/dist/examples/blackjack/BlackjackCards.js",
+  "package/dist/examples/blackjack/BlackjackMenu.js",
+  "package/dist/examples/blackjack/BlackjackBot.js",
+  "package/dist/examples/blackjack/BlackjackEnv.js",
+  "package/dist/examples/blackjack/BlackjackAEC.js",
+  "package/dist/examples/blackjack/index.d.ts",
   "package/dist/examples/blackjack/token-sets/standard-deck.json",
   "package/dist/examples/cuttle/CuttleGame.js",
   "package/dist/examples/coup/CoupGame.js",
@@ -223,6 +230,7 @@ import { PeerConnection, type SyncTransport } from "${packageJson.name}/network"
 import { createPlayerMcpServer } from "${packageJson.name}/mcp";
 import {
   terminalReward, type RLTransition, type StepResult, SessionParallel, type SessionParallelOptions, type ParallelStepResult,
+  SessionGym, type SessionGymOptions,
 } from "${packageJson.name}/rl";
 import { defineGame as webGame } from "${packageJson.name}/browser";
 // @ts-expect-error Engine is an advanced import
@@ -315,6 +323,17 @@ async function play() {
     players: ["Ada"], createMatch: seed => game.create({ start: 1 }, { seed }),
     policy: { actionCount: 2, observationSize: 1, encode: source => [source.view.score / 10] },
   };
+  const solo: SessionGymOptions<View, Moves> = {
+    player: "Ada", policy: simultaneous.policy, createMatch: simultaneous.createMatch, invalidReward: -0.1,
+  };
+  class Single extends SessionGym<View, Moves> {
+    constructor() { super(solo); }
+    render() { const score: number = this.current().view.score; }
+  }
+  const single = new Single();
+  const gymSetup: StepResult = await single.resetResult(8);
+  const mask: boolean[] = single.getActionMask();
+  await single.close();
   class Parallel extends SessionParallel<View, Moves> {
     constructor() { super(simultaneous); }
     render() { const score: number = this.current("Ada").view.score; }
@@ -725,6 +744,7 @@ strictEqual(typeof network.ConsensusCore, "function");
 strictEqual(typeof network.AuthoritativeServer, "function");
 strictEqual(typeof rl.AECEnvironment, "function");
 strictEqual(typeof rl.SessionAEC, "function");
+strictEqual(typeof rl.SessionGym, "function");
 strictEqual(typeof rl.SessionParallel, "function");
 strictEqual(rl.createRLAdapter, pkg.createRLAdapter);
 strictEqual(advanced.listActions().length, 81);

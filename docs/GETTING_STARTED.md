@@ -39,16 +39,8 @@ This compiles TypeScript, builds the browser module and prepares the examples.
 npm run blackjack
 ```
 
-You should see:
-```
-╔═══════════════════════════════════════╗
-║         🃏 BLACKJACK 🃏              ║
-╠═══════════════════════════════════════╣
-║  Balance: $1000                       ║
-╚═══════════════════════════════════════╝
-
-Place your bet (1-1000, or 'q' to quit):
-```
+The terminal shows your starting bankroll of 1,000. Enter a bet from 5 to
+500, or press Enter for 10. Choose from the displayed menu or type `q` to quit.
 
 ### 4. Explore More Games
 
@@ -134,12 +126,12 @@ npm run blackjack:server
 
 Terminal 2:
 ```bash
-npm run blackjack:client
+npm run blackjack:client -- Alice
 ```
 
 Terminal 3:
 ```bash
-npm run blackjack:client
+npm run blackjack:client -- Bob
 ```
 
 ## Troubleshooting

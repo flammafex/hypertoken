@@ -31,9 +31,12 @@ framework work; they are independent of the [versions inside saved data](api/mig
    before the first decision.
 5. [Prisoner’s Dilemma](examples/prisoners-dilemma.md) checks simultaneous
    choices, replay from a sealed decision and seeded strategy tournaments.
+6. [Blackjack](examples/blackjack.md) checks single-policy training, betting,
+   private seat menus and carrying a bankroll and shoe between rounds.
 
-The first four use [SessionAEC](ai/rl-environments.md#host-a-defined-game)
-for training. Prisoner’s Dilemma uses [SessionParallel](ai/rl-environments.md#host-simultaneous-rounds):
+The first four and Blackjack use [SessionAEC](ai/rl-environments.md#host-a-defined-game)
+for turn-based training. Blackjack also uses [SessionGym](ai/rl-environments.md#host-one-policy)
+when one policy makes every decision. Prisoner’s Dilemma uses [SessionParallel](ai/rl-environments.md#host-simultaneous-rounds):
 the host captures all choices before playing any, then reports one transition
 per seat for the completed round.
 
@@ -54,12 +57,14 @@ once, even when a private move leaves a waiting seat's frame unchanged.
 Training throughput remains an open issue. In a local comparison over 400
 seeded hands, basic Poker took 0.89 ms per hand with `SessionAEC`, versus
 0.03 ms in the standalone game. Prisoner’s Dilemma took 0.166 ms per
-two-decision round versus 0.00175 ms for the old in-memory wrapper. See
+two-decision round versus 0.00175 ms for the old in-memory wrapper.
+Blackjack went from 47.94 ms per Gym round to 0.84 ms as it moved from
+many document mutations per deal to one position per decision. See
 `docs/TESTING.md` in the checkout for the workloads and payoff totals.
 
-Blackjack and Cuttle follow. The game definition,
-sessions and adapters are not yet stable: Cuttle's authoritative server will
-be the first network path to use them.
+Cuttle is next. Its authoritative multiplayer rooms will test the
+definition, session and adapter contracts before they stabilize. Then
+profile the shared execution path across all seven games before 1.0.
 
 ## Longer-term work
 

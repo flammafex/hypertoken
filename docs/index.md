@@ -13,6 +13,7 @@ You can run the same file in [a browser](browser/index.md#run-the-quick-start-in
 | Define legal moves and score a turn | [Write a TypeScript game](examples/custom-game.md#define-and-play) |
 | Give each seat a different view of the same match | [Private hands](examples/custom-game.md#player-observations) and [player adapters](examples/custom-game.md#player-adapters) |
 | Collect choices before revealing any of them | [Prisoner’s Dilemma](examples/prisoners-dilemma.md#follow-a-sealed-choice) and [parallel training](ai/rl-environments.md#host-simultaneous-rounds) |
+| Carry a bankroll across rounds or reset it for training | [Blackjack](examples/blackjack.md#carry-a-bankroll-across-rounds) and [single-policy training](ai/rl-environments.md#host-one-policy) |
 | Try a move without changing the live game | [Fork, save and resume](examples/custom-game.md#continue-a-match) |
 | Compare strategies | [Simulate one match](examples/custom-game.md#simulate-a-match) or [a seeded batch](examples/custom-game.md#simulate-a-batch) |
 | Investigate a failed run | [Rerun one case](testing-games.md#reproduce-an-interrupted-simulation) or [step through a record](concepts/deterministic-replay.md#step-through-a-record) |

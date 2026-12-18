@@ -18,6 +18,10 @@ docker build -t hypertoken:latest .
 docker compose up relay
 ```
 
-The optional example profile uses port 9090 for its Blackjack relay. Run `docker compose --profile examples up` to start the profile, or run `docker compose up blackjack-server` first, then `docker compose run blackjack-alice` and `docker compose run blackjack-bob` in separate shells.
+The [Blackjack demo](../examples/blackjack.md#what-a-seat-can-see) on port
+9090 keeps the match on the server and sends each client its own menu.
+Run `docker compose up blackjack-server` first, then
+`docker compose run blackjack-alice` and `docker compose run blackjack-bob`
+in separate shells.
 
 Authentication, TLS termination, persistence policy, resource limits, and monitoring must be supplied by the deployment environment.

@@ -85,7 +85,8 @@ window and the recovered game across runtimes.
 #### Reference games
 
 `test/testLiarsDice.ts`, `test/testCoup.ts`, `test/testHanabi.ts`,
-`test/testPoker.ts`, `test/testPokerBot.ts` and `test/testPrisonersDilemma.ts` run in the default suite
+`test/testPoker.ts`, `test/testPokerBot.ts`, `test/testPrisonersDilemma.ts`
+and `test/testBlackjackIntegration.ts` run in the default suite
 and again against an isolated package installation. Compare mismatches
 to the historical revision `f539ba7` rather than regenerating fixtures
 with the new rules.
@@ -121,12 +122,31 @@ rewards, infos and terminations, before each move and at game end.
   provided the expected standings and 9,100 ordered choices across 91 pairs
   of strategies. For reproducibility, the archived strategies' `Math.random`
   calls used the 0.9 simulator's per-name streams, agent seed `42 + matchIndex`.
+- `test/fixtures/blackjack09.ts` groups eight episode hashes per digest.
+  The original terminal game dealt seeds 0–63 with a bankroll of 1,000
+  and a bet of 15. Seeds 0–47 used one deck, the rest six. Compare both
+  hands in draw order, immediate settlement, outcome and closing balance
+  after standing. The new table declines an explicit insurance offer first.
+  One-deck Gym and two-seat AEC each ran seeds 0–79. Sample legal slots
+  with `mulberry32(seed + 100)` in ascending slot order. Gym compares
+  every observation, mask, action and step result. Sixteen more Gym traces
+  prioritize insurance, split, double, then stand. AEC switches to European
+  rules at seed 48. Compare actor, both observations and masks, action,
+  rewards and terminations each step, then both terminal `last()` frames.
+  Forced shoes separately check natural timing, split-ace limits, side
+  payouts, exhausted shoes and the privacy of the hole card and wallets.
+
+`node test/run-all.js --filter blackjack` also exercises chip commands and
+the two-terminal WebSocket host. The server test selects distinct chairs,
+submits stale choices and verifies each wallet after the first settlement.
 
 The suites compare the same challenge, private exchange, hint, bet or sealed choice after a
 fork, snapshot restore, storage resume and verified replay. `npm run test:rl`
 checks `SessionAEC` selection, per-step rewards, unchanged waiting seats,
 info transitions with and without intermediate reads, reset and cleanup.
-It also checks `SessionParallel` against a three-seat auction with sparse
+It checks `SessionGym` with an independent counter game: sparse slots,
+invalid moves, setup-terminal rewards, wrong actors and cleanup. It also
+checks `SessionParallel` against a three-seat auction with sparse
 action IDs, invalid joint actions, private bids and a broken settlement rule.
 `npm run test:rl:bridge` exercises discovery before reset, private
 features, action masks, shared rewards and terminal rewards over WebSocket. See the
@@ -168,11 +188,11 @@ and exchanges a replay and save with the Node.js entry point.
 `test/packageGuides.js` extracts the JavaScript and TypeScript blocks from
 the README, [quick start](quick-start.md), [TypeScript tutorial](examples/custom-game.md),
 [Liar’s Dice](examples/liars-dice.md), [Coup](examples/coup.md), [Hanabi](examples/hanabi.md), [Poker](examples/poker.md),
-[Prisoner’s Dilemma](examples/prisoners-dilemma.md),
+[Prisoner’s Dilemma](examples/prisoners-dilemma.md), [Blackjack](examples/blackjack.md),
 [replay](concepts/deterministic-replay.md), [testing](testing-games.md) and
 [MCP](ai/mcp.md) guides. It compiles the TypeScript in strict NodeNext mode
 and runs the programs against the offline installation. A real stdio client
-observes Bo's hand, submits a bid and checks the winner. All five reference games
+observes Bo's hand, submits a bid and checks the winner. All six reference games
 and their conformance tests are copied into the consumer as TypeScript, without
 the checkout's `tsconfig.json` paths, source loader or other examples.
 
@@ -194,8 +214,9 @@ This serves the installed module unchanged on a temporary loopback port and
 launches headless Chrome with a fresh profile. It checks the [browser quick
 start](browser/index.md#run-the-quick-start-in-a-browser) and the compiled
 [Hanabi](examples/hanabi.md#follow-a-hint-through-a-draw),
-[Poker](examples/poker.md#follow-a-short-all-in-call) and
-[Prisoner’s Dilemma](examples/prisoners-dilemma.md#follow-a-sealed-choice) guides against Node's
+[Poker](examples/poker.md#follow-a-short-all-in-call),
+[Prisoner’s Dilemma](examples/prisoners-dilemma.md#follow-a-sealed-choice) and
+[Blackjack](examples/blackjack.md#carry-a-bankroll-across-rounds) guides against Node's
 results and runs conformance with IndexedDB. An invalid executable, early exit,
 timeout or mismatch fails the check.
 
@@ -392,6 +413,23 @@ at the end of each run. Start `next = mulberry32(seed + 100)` at each reset.
 Choose `Math.floor(next() * 2)` once per seat in roster order and submit both
 actions together. In all runs, the 4,000 rounds paid `player_0` 9,049 points
 and `player_1` 8,919 points.
+
+### Blackjack Gym training comparison
+
+On macOS with Node.js 26.14.0, a paired run of the one-deck `BlackjackEnv`
+measured **47.94 ms per round** at `f539ba7` and **0.84 ms per round** with
+`SessionGym`. The original wrapper managed the deck and card placements
+with many document changes. The new definition keeps a compact shoe in the
+position and commits each decision with its draws and payouts.
+
+Use a fresh process per implementation, one environment and recording off.
+Warm up with eight rounds, then take the median of three runs of 40 rounds.
+For each run call `reset(seed)` for seeds 0–39. At each reset start
+`next = mulberry32(seed + 100)` and sample the ascending legal slots with
+`Math.floor(next() * slots.length)` until terminated. Time the whole loop,
+including reset and mask reads. Each timed run made 45 decisions and paid
+−135. These are local comparisons; the fixture checks use decisions and
+rewards rather than a timing threshold.
 
 ## Test File Locations
 

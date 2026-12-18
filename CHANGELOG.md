@@ -11,6 +11,9 @@ available via `git log`.
 ## [Unreleased]
 
 ### Added
+- `SessionGym` in `hypertoken-monorepo/rl` hosts one policy for an entire
+  episode. `resetResult()` returns setup rewards, terminal flags and info
+  even when no move is possible. `reset()` returns the observation alone.
 - `SessionParallel` in `hypertoken-monorepo/rl` hosts simultaneous rounds.
   It validates all policy choices against the opening menus before submitting
   them, and returns observations, rewards and infos only at round boundaries.
@@ -78,6 +81,13 @@ available via `git log`.
 - Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.
 
 ### Changed
+- Blackjack now uses one `blackjack` definition for the terminal, browser,
+  bots, MCP, simulation and both training hosts. Replace the separate
+  game classes with `await blackjack.create(options, { seed })` for one
+  round and `nextBlackjackRound(match.state, wagers)` for continuation.
+  The local two-seat server sends only private menus. `blackjack_play`
+  accepts any displayed move, including insurance and split. Gym and AEC
+  keep their respective policy layouts, timing and rewards.
 - Prisoner’s Dilemma now uses one `prisonersDilemma` definition for player
   sessions, strategy tournaments, parallel training and verified replay.
   `runTournament` accepts seeded simulation agents. `PrisonersDilemmaParallel`
@@ -113,7 +123,7 @@ available via `git log`.
   { seed })` and typed moves instead of `new CoupGame()` and action strings.
   `createCoupBot(style)` takes its evidence from a seat's view. Seeded deals,
   challenge outcomes and the 40 policy slots match the previous game.
-- `CoupAEC`, `HanabiAEC`, `LiarsDiceAEC` and `PokerAEC` share `SessionAEC`. All five
+- `BlackjackAEC`, `CoupAEC`, `HanabiAEC`, `LiarsDiceAEC` and `PokerAEC` share `SessionAEC`. All six
   reference games and their conformance tests run against an isolated
   package installation.
 - Liar’s Dice now uses one `liarsDice` definition for browser play, bots,

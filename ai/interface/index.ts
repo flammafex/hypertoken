@@ -27,6 +27,7 @@ export {
   type StepResult,
   type Space,
 } from "./Gym.js";
+export { SessionGym, type SessionGymOptions } from "./SessionGym.js";
 
 export {
   createRLAdapter, terminalReward, type RLBinding, type RLPlayerFrame, type RLPlayerOptions, type RLTransition,

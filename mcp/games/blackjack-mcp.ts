@@ -1,124 +1,79 @@
-/**
- * Blackjack game wrapper for MCP
+/*
+ * Copyright 2026 The Carpocratian Church of Commonality and Equality, Inc.
  *
- * Thin adapter around examples/blackjack/game.js (BlackjackGame), which uses
- * the real HyperToken Engine/Stack/Space/Agent internally. This wrapper just
- * creates a BlackjackGame, calls its methods, and formats the rich state
- * object returned by getGameState() into a readable string for the LLM.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
-import { BlackjackGame } from '../../examples/blackjack/game.js';
+import { createMcpAdapter, type McpAdapter } from "hypertoken-monorepo";
+import { blackjack, type BlackjackMatch, type BlackjackMoves, type BlackjackView } from "../../examples/blackjack/BlackjackGame.js";
+import { formatBlackjack, type BlackjackMenu } from "../../examples/blackjack/BlackjackMenu.js";
 
+/** Only seat menus reach the stdio tools or the game resource. */
 export class BlackjackMCPGame {
-  private game: BlackjackGame | null = null;
+  private match?: BlackjackMatch;
+  private tools?: McpAdapter<BlackjackView, BlackjackMoves>;
+  private menu?: BlackjackMenu;
+  private generation = 0;
+  private pending = false;
 
-  /**
-   * Accept an Engine for interface compatibility with the MCP server's
-   * GameSession — but BlackjackGame creates its own Engine internally,
-   * so this argument is intentionally ignored.
-   */
-  constructor(_engine?: any) {}
+  async deal(seed?: number): Promise<string> {
+    const closing = this.dispose();
+    const generation = this.generation;
+    await closing;
+    const match = await blackjack.create({ allowLateSurrender: true }, { seed });
+    if (generation !== this.generation) {
+      await match.close();
+      return "Game replaced.";
+    }
+    this.match = match;
+    this.tools = createMcpAdapter(match.forPlayer("Player"));
+    return this.refresh();
+  }
 
-  /**
-   * Start a new round. Deals two cards to player and dealer.
-   */
-  async deal(): Promise<string> {
-    // BlackjackGame creates its own Engine; seed with Date.now() for variety.
-    // Cast options as any: game.js is untyped JS and infers `seed: null` from
-    // its default value, which would reject a number.
-    this.game = new BlackjackGame({ numStacks: 6, seed: Date.now() } as any);
-    await this.game._ready;
-    await this.game.deal();
+  private async refresh() {
+    const tools = this.tools!;
+    const result = await tools.callTool("game_observe");
+    if (tools !== this.tools || result.isError) return "Unable to read this game.";
+    this.menu = result.structuredContent;
     return this.describe();
   }
 
-  /**
-   * Take another card.
-   */
-  async hit(): Promise<string> {
-    if (!this.game) {
-      return 'No game in progress. Call blackjack_new_game first.';
-    }
-    try {
-      await this.game.hit();
-    } catch (error) {
-      return `Cannot hit: ${error instanceof Error ? error.message : 'Unknown error'}`;
-    }
-    return this.describe();
-  }
-
-  /**
-   * Keep current hand; dealer plays out.
-   */
-  async stand(): Promise<string> {
-    if (!this.game) {
-      return 'No game in progress. Call blackjack_new_game first.';
-    }
-    try {
-      await this.game.stand();
-    } catch (error) {
-      return `Cannot stand: ${error instanceof Error ? error.message : 'Unknown error'}`;
-    }
-    return this.describe();
-  }
-
-  /**
-   * Format the rich game state into a readable string for the LLM.
-   */
   describe(): string {
-    if (!this.game) {
-      return 'No game in progress. Call blackjack_new_game to start.';
-    }
-
-    const state = this.game.getGameState();
-    const lines: string[] = [];
-
-    lines.push('+------------------------------+');
-    lines.push('|          BLACKJACK           |');
-    lines.push('+------------------------------+');
-
-    const dealerValue =
-      state.dealerHand.value !== null && state.dealerHand.value !== undefined
-        ? `Value: ${state.dealerHand.value}`
-        : `Showing: ${state.dealerHand.display}`;
-    lines.push(`| Dealer: ${String(state.dealerHand.display).padEnd(20)}|`);
-    lines.push(`| ${dealerValue.padEnd(28)}|`);
-
-    lines.push('+------------------------------+');
-    lines.push(`| Your Hand: ${String(state.agentHand.display).padEnd(17)}|`);
-    lines.push(`| Value: ${String(state.agentHand.value).padEnd(22)}|`);
-    lines.push('+------------------------------+');
-
-    if (state.gameOver) {
-      lines.push('');
-      lines.push(`Result: ${this.formatResult(state.result)}`);
-    } else {
-      const actions: string[] = [];
-      if (state.canHit) actions.push('HIT');
-      if (state.canStand) actions.push('STAND');
-      if (state.canDouble) actions.push('DOUBLE');
-      if (state.canSplit) actions.push('SPLIT');
-      lines.push('');
-      lines.push(`Your turn. Available actions: ${actions.join(', ') || 'none'}`);
-    }
-
-    return lines.join('\n');
+    return this.menu ? formatBlackjack(this.menu) : "No game in progress. Call blackjack_new_game first.";
   }
 
-  private formatResult(result: string | null): string {
-    switch (result) {
-      case 'agent-blackjack':
-        return 'BLACKJACK! You win 3:2!';
-      case 'agent':
-        return 'You win!';
-      case 'dealer':
-        return 'Dealer wins.';
-      case 'push':
-        return 'Push - tie game.';
-      case 'surrender':
-        return 'Surrendered - half bet returned.';
-      default:
-        return result ?? 'unknown';
+  async play(action: string): Promise<string> {
+    if (!this.menu || !this.tools) return this.describe();
+    const choice = this.menu.choices.find(c => c.move.type === action);
+    if (!choice || this.pending) return `Action unavailable.\n${this.describe()}`;
+    const tools = this.tools;
+    this.pending = true;
+    try {
+      const result = await tools.callTool("game_play", { menuId: this.menu.menuId, index: choice.index });
+      if (tools !== this.tools || result.isError) return "Action unavailable.";
+      return await this.refresh();
+    } finally {
+      this.pending = false;
+    }
+  }
+
+  async dispose() {
+    this.generation++;
+    const match = this.match;
+    this.match = this.tools = this.menu = undefined;
+    if (match) {
+      await match.whenIdle();
+      await match.close();
     }
   }
 }

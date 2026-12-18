@@ -104,9 +104,7 @@ export async function buildForBrowser(options = {}) {
 }
 
 // CLI entry point
-if (process.argv[1] && !process.argv[1].endsWith('build.js')) {
-  // Not running directly
-} else {
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   let entry = null;
   let outfile = null;

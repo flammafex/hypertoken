@@ -54,6 +54,7 @@ Import the environment classes and their types from `hypertoken-monorepo/rl`:
 | Interface | How play advances |
 |---|---|
 | `GymEnvironment` | One policy takes one action; `step()` returns observation, reward, and done flags. |
+| `SessionGym` | A Gym host for a `defineGame()` match with one decision maker. |
 | `AECEnvironment` | Agents take turns. `agentSelection()` identifies the actor and `observe(agent)` returns that seat's numeric features. |
 | `SessionAEC` | An AEC host for a `defineGame()` match with one RL adapter per seat. |
 | `ParallelEnvironment` | One action dictionary advances a simultaneous round; `step()` returns maps keyed by agent. |
@@ -61,8 +62,8 @@ Import the environment classes and their types from `hypertoken-monorepo/rl`:
 
 | Environment | Interface | Episode |
 |---|---|---|
-| Blackjack (`BlackjackAEC`) | AEC | One round against the dealer, bankroll-delta reward. |
-| Blackjack (`BlackjackEnv`) | Gym | One round with surrender and additional hand features. |
+| [Blackjack](../examples/blackjack.md#train-one-policy) (`BlackjackAEC`) | AEC | 7 features and 5 actions. Each seat receives its bankroll change at settlement. |
+| [Blackjack](../examples/blackjack.md#train-one-policy) (`BlackjackEnv`) | Gym | 19 features and 6 actions including surrender. Step rewards track wallet changes. |
 | [Cuttle](../examples/cuttle.md) (`CuttleAEC`) | AEC | Two-player card combat; per-state shaping and win/loss rewards. |
 | [Hanabi](../examples/hanabi.md) (`HanabiAEC`) | AEC | Cooperative hints; every seat receives each score change, 171–274 features. |
 | [Coup](../examples/coup.md) (`CoupAEC`) | AEC | First eligible responder, private exchanges, 120 features and 40 fixed action slots. |
@@ -75,11 +76,35 @@ Call `await env.reset(seed)` before play. For a controlled run, keep policy rand
 Await each `reset()` and `step()` before starting the next operation.
 Use `await env.close()` when finished so the environment can release its match.
 
+## Host one policy
+
+Extend `SessionGym<View, Moves>` from `hypertoken-monorepo/rl` when one
+seat makes every decision. Automatic play, such as drawing for the dealer,
+belongs in the game. Pass a `SessionGymOptions` object with `player`,
+`policy`, `createMatch`, and optional `seed` and `invalidReward` to
+`super()`. Implement `render()` using `this.current()` for that seat's
+observation. `actionSpace` and `observationSpace` are available before reset.
+
+- `await env.reset(seed)` releases the previous episode, creates a match
+  and returns the initial features. The binding uses `fromStart`. Use
+  `await env.resetResult(seed)` **instead** to receive the whole initial
+  `StepResult`, including any setup reward and termination.
+- `getActionMask()` returns a copy. `await env.step(slot)` submits one
+  legal policy slot. A masked or invalid slot leaves the decision in place
+  and returns `invalidReward` (default `0`) with `info.invalidAction` and
+  `info.actionAttempted`. A step after termination pays zero.
+- Each playing position must name this seat as the only active player
+  and offer a choice. A different actor or empty decision ends the
+  episode with an error. Use `await env.close()` in a `finally` block.
+
+See [Blackjack](../examples/blackjack.md#train-one-policy) for an executable
+loop with a six-slot policy.
+
 ## Host a defined game
 
 Extend `SessionAEC<View, Moves>` when a fixed roster of players uses the
 same encoding and action space. See `CoupAEC.ts`, `HanabiAEC.ts`,
-`LiarsDiceAEC.ts` and `PokerAEC.ts` under `examples/` in the checkout.
+`LiarsDiceAEC.ts`, `PokerAEC.ts` and `BlackjackAEC.ts` under `examples/` in the checkout.
 
 - Pass `players`, `policy`, `createMatch` and an optional default `seed`
   to `super()`. `policy` is the same `RLPlayerOptions` used for a single

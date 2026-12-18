@@ -17,7 +17,6 @@ import {
   GetPromptRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js';
 
-import { Engine } from '../../engine/Engine.js';
 import { BlackjackMCPGame } from '../../mcp/games/blackjack-mcp.js';
 import { CuttleMCPGame } from '../../mcp/games/cuttle-mcp.js';
 
@@ -25,7 +24,6 @@ import { CuttleMCPGame } from '../../mcp/games/cuttle-mcp.js';
 interface GameSession {
   type: string;
   game: BlackjackMCPGame | CuttleMCPGame;
-  engine: Engine;
   history: string[];
   lastUsedAt: number;
 }
@@ -45,8 +43,6 @@ export const MCP_SESSION_CONFIG = Object.freeze({
   idleTimeoutMs: 30 * 60 * 1000,
   evictionIntervalMs: 60 * 1000,
 });
-
-type SessionCleanup = () => void | Promise<void>;
 
 function createSessionId(): string {
   let sessionId: string;
@@ -73,27 +69,12 @@ function ensureSessionEvictionTimer(): void {
   sessionEvictionTimer.unref?.();
 }
 
-function disposeSession(session: GameSession): Promise<void> {
-  const pending: Promise<void>[] = [];
-  const gameWithCleanup = session.game as GameSession['game'] & { dispose?: SessionCleanup };
-
-  const cleanups: SessionCleanup[] = [];
-  if (typeof gameWithCleanup.dispose === 'function') {
-    cleanups.push(() => gameWithCleanup.dispose!());
+async function disposeSession({ game }: GameSession): Promise<void> {
+  try {
+    if ('dispose' in game) await game.dispose();
+  } catch {
+    // Eviction must not make an MCP request or timer callback fail.
   }
-  if (typeof session.engine.shutdown === 'function') {
-    cleanups.push(() => session.engine.shutdown());
-  }
-
-  for (const cleanup of cleanups) {
-    try {
-      pending.push(Promise.resolve(cleanup()).catch(() => undefined));
-    } catch {
-      // Eviction must not make an MCP request or timer callback fail.
-    }
-  }
-
-  return Promise.all(pending).then(() => undefined);
 }
 
 function evictSession(sessionId: string): void {
@@ -170,7 +151,7 @@ DESCRIPTION:
   by MCP-compatible clients like Claude Desktop.
 
 AVAILABLE GAMES:
-  - Blackjack (blackjack_new_game, blackjack_hit, blackjack_stand)
+  - Blackjack (blackjack_new_game, blackjack_state, blackjack_play)
   - Cuttle (cuttle_new_game, cuttle_list_actions, cuttle_pick_action)
 
 CLAUDE DESKTOP CONFIGURATION:
@@ -200,17 +181,13 @@ export function getOrCreateSession(gameType: string): GameSession {
     }
   }
 
-  // MCP games dispatch TS-only actions (game:setState, space ops); route them
-  // through the TS ActionRegistry path.
-  const engine = new Engine();
-
   let game: BlackjackMCPGame | CuttleMCPGame;
   switch (gameType) {
     case 'blackjack':
-      game = new BlackjackMCPGame(engine);
+      game = new BlackjackMCPGame();
       break;
     case 'cuttle':
-      game = new CuttleMCPGame(engine);
+      game = new CuttleMCPGame();
       break;
     default:
       throw new Error(`Unknown game type: ${gameType}`);
@@ -221,7 +198,6 @@ export function getOrCreateSession(gameType: string): GameSession {
   const session: GameSession = {
     type: gameType,
     game,
-    engine,
     history: [],
     lastUsedAt: Date.now(),
   };
@@ -284,6 +260,15 @@ export async function runMcp(args: string[]): Promise<void> {
           name: 'blackjack_stand',
           description: 'Keep your current hand in Blackjack.',
           inputSchema: { type: 'object' as const, properties: {}, required: [] },
+        },
+        {
+          name: 'blackjack_play',
+          description: 'Play one of the actions shown in blackjack_state.',
+          inputSchema: {
+            type: 'object' as const,
+            properties: { action: { type: 'string', enum: ['hit', 'stand', 'double', 'split', 'insurance', 'decline', 'surrender'] } },
+            required: ['action'],
+          },
         },
         {
           name: 'blackjack_state',
@@ -349,19 +334,15 @@ export async function runMcp(args: string[]): Promise<void> {
           return { content: [{ type: 'text', text: result }] };
         }
 
-        case 'blackjack_hit': {
-          const session = getOrCreateSession('blackjack');
-          const bjGame = session.game as BlackjackMCPGame;
-          const result = await bjGame.hit();
-          session.history.push('Player hit');
-          return { content: [{ type: 'text', text: result }] };
-        }
-
+        case 'blackjack_play':
+        case 'blackjack_hit':
         case 'blackjack_stand': {
           const session = getOrCreateSession('blackjack');
           const bjGame = session.game as BlackjackMCPGame;
-          const result = await bjGame.stand();
-          session.history.push('Player stood');
+          const action = name === 'blackjack_play' ? toolArgs?.action : name.slice('blackjack_'.length);
+          if (typeof action !== 'string') return { content: [{ type: 'text', text: 'Action required.' }], isError: true };
+          const result = await bjGame.play(action);
+          session.history.push(`Player: ${action}`);
           return { content: [{ type: 'text', text: result }] };
         }
 
@@ -410,7 +391,7 @@ export async function runMcp(args: string[]): Promise<void> {
                 text: `Available games:
 
 1. **Blackjack** - Classic casino card game (Engine-backed)
-   - Tools: blackjack_new_game, blackjack_hit, blackjack_stand, blackjack_state
+   - Tools: blackjack_new_game, blackjack_play, blackjack_hit, blackjack_stand, blackjack_state
 
 2. **Cuttle** - Combat card game, classic 2-player variant
    - Tools: cuttle_new_game, cuttle_list_actions, cuttle_pick_action, cuttle_state
@@ -509,8 +490,8 @@ First, start a new game using the blackjack_new_game tool.
 
 Then, for each hand:
 1. Look at my cards and the dealer's visible card
-2. Recommend whether to hit or stand based on basic strategy
-3. Execute my choice using blackjack_hit or blackjack_stand
+2. Recommend a choice from the current menu, including any insurance prompt
+3. Execute my choice using blackjack_play with the displayed action name
 4. Tell me the result
 
 Basic strategy reminders:

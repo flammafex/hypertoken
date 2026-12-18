@@ -1,4 +1,4 @@
-const CACHE_NAME = 'blackjack-v6';
+const CACHE_NAME = 'blackjack-v7';
 const APP_SCRIPT = './blackjack-web.js';
 const GOOGLE_FONTS_HOSTS = new Set(['fonts.googleapis.com', 'fonts.gstatic.com']);
 const ASSETS_TO_CACHE = [
@@ -14,9 +14,7 @@ const ASSETS_TO_CACHE = [
   './icons/icon-96.png',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './icons/icon-maskable-512.png',
-  './ai-agents-browser.js',
-  './multiplayer-blackjack-game.js'
+  './icons/icon-maskable-512.png'
 ];
 
 self.addEventListener('install', (event) => {

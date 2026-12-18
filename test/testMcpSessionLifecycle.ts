@@ -15,6 +15,7 @@
  */
 
 import { getOrCreateSession, MCP_SESSION_CONFIG, __mcpSessionTestHooks } from '../cli/commands/mcp.js';
+import { BlackjackMCPGame } from '../mcp/games/blackjack-mcp.js';
 
 let passed = 0;
 let failed = 0;
@@ -58,13 +59,26 @@ async function runTests(): Promise<void> {
     }
   });
 
-  await runTest('idle eviction cleans the active engine and session map', async () => {
+  await runTest('Blackjack MCP shows only the up card, checks actions and replaces a match', async () => {
+    const game = new BlackjackMCPGame();
+    try {
+      const opening = await game.deal(44);
+      assert(opening.includes('[hidden]') && opening.includes('insurance'), 'insurance must precede the peek');
+      await game.play('stand');
+      assert(game.describe() === opening, 'invalid actions leave the menu intact');
+      const result = await game.play('insurance');
+      assert(result.includes('Push') && result.includes('1010') && !result.includes('[hidden]'), 'insured push pays once');
+      assert((await game.deal(0)).includes('Bankroll: 990'), 'new deal starts with fresh funds');
+      assert((await game.play('stand')).includes('Bankroll: 1010'), 'standing uses table settlement');
+    } finally {
+      await game.dispose();
+    }
+  });
+
+  await runTest('idle eviction disposes the actual Blackjack match and clears the session map', async () => {
     const session = getOrCreateSession('blackjack');
-    let shutdownCalls = 0;
-    const originalShutdown = session.engine.shutdown;
-    session.engine.shutdown = async () => {
-      shutdownCalls++;
-    };
+    if (!(session.game instanceof BlackjackMCPGame)) throw new Error('Expected Blackjack');
+    await session.game.deal(0);
 
     try {
       const evicted = __mcpSessionTestHooks.evictIdleSessions(
@@ -72,9 +86,8 @@ async function runTests(): Promise<void> {
       );
       assert(evicted === 1, 'one expired session should be evicted');
       assert(__mcpSessionTestHooks.getSessionIds().length === 0, 'eviction should remove the session from the map');
-      assert(shutdownCalls === 1, 'eviction should invoke Engine.shutdown()');
+      assert(session.game.describe().includes('No game in progress'), 'eviction should release the seat');
     } finally {
-      session.engine.shutdown = originalShutdown;
       await __mcpSessionTestHooks.clearSessions();
     }
   });

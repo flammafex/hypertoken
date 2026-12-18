@@ -72,24 +72,25 @@ recorded continuation](../testing-games.md) with the new build.
 ## Port one game at a time
 
 Use a decision that changes both public and private information as your
-first end-to-end check. The checkout has five worked examples:
+first end-to-end check. The checkout has six worked examples:
 [a Liar’s Dice challenge](../examples/liars-dice.md#what-a-seat-can-see),
 [a private exchange in Coup](../examples/coup.md#follow-a-private-exchange),
 [a Hanabi hint through a draw](../examples/hanabi.md#follow-a-hint-through-a-draw),
-[a short all-in call in Poker](../examples/poker.md#follow-a-short-all-in-call)
-and [a sealed choice in Prisoner’s Dilemma](../examples/prisoners-dilemma.md#follow-a-sealed-choice).
+[a short all-in call in Poker](../examples/poker.md#follow-a-short-all-in-call),
+[a sealed choice in Prisoner’s Dilemma](../examples/prisoners-dilemma.md#follow-a-sealed-choice)
+and [the next round of Blackjack](../examples/blackjack.md#carry-a-bankroll-across-rounds).
 
 1. **Capture the old behavior first.** Save setup inputs, seeds, decisions,
    each seat's view and ordered choices, and any policy features, masks and
    rewards. Include a terminal turn. The `liarsDice09.ts`, `coup09.ts`,
-   `hanabi09.ts`, `poker09.ts` and `prisonersDilemma09.ts` files under `test/fixtures/` come from the previous
+   `hanabi09.ts`, `poker09.ts`, `prisonersDilemma09.ts` and `blackjack09.ts` files under `test/fixtures/` come from the previous
    implementations, independently of the new replay code.
 2. **Move the rules into one definition.** Put setup and draws in callbacks
    that use `random`. Preserve the draw order and mapping if seeds must match.
    Liar’s Dice rolls with `1 + Math.floor(random.next() * 6)`. Coup's old
    shuffler took one seed per shuffle, so it uses
    `shuffleArray(cards, random.int(2 ** 32))` with `shuffleArray` from `/engine`.
-   Hanabi and Poker scale one draw per swap, so they use
+   Hanabi, Poker and Blackjack scale one draw per swap, so they use
    `Math.floor(random.next() * (i + 1))` instead of `random.shuffle`.
 3. **Reconnect one seat at a time.** Explicitly select fields in `view`.
    Generate `legalMoves` from that projection. Give each player a session,
@@ -100,7 +101,8 @@ and [a sealed choice in Prisoner’s Dilemma](../examples/prisoners-dilemma.md#f
    a random move. Submit it to each continuation and compare the resulting
    state and record. Verify the record, then corrupt a checkpoint and check
    that replay reports the right decision. See `test/testLiarsDice.ts`,
-   `test/testCoup.ts`, `test/testHanabi.ts`, `test/testPoker.ts` and `test/testPrisonersDilemma.ts`.
+   `test/testCoup.ts`, `test/testHanabi.ts`, `test/testPoker.ts`,
+   `test/testPrisonersDilemma.ts` and `test/testBlackjackIntegration.ts`.
 5. **Run the real consumers.** Exercise the browser and bridge and compile
    the example against an installed package. Once the fixtures agree, remove
    the old rules and keep those comparisons as regression tests. If you
@@ -119,6 +121,21 @@ Choose a priority policy on the host. For a [Coup response window](../examples/c
 a single pass means *everyone declined*. Collect provisional answers before
 submitting that pass. For training, [SessionAEC](../ai/rl-environments.md#host-a-defined-game)
 and `simulateMatch` select the first active seat.
+
+### When the host starts a new round
+
+For Blackjack, replace `new BlackjackGame()` and `new MultiagentBlackjackGame()`
+with `await blackjack.create({ players }, { seed })`. Each player supplies
+`name`, `bankroll`, `bet` and optionally `sideBets`. Setup posts wagers and
+deals. Check `match.status()` before requesting an action: a natural can
+settle the round at setup. Use the player's menu for every decision, including
+declining insurance. Replace reads of `doc.blackjack` with a seat's `view`
+or the host's `match.state`. The old saves use a different position format.
+
+For another round call `nextBlackjackRound(match.state, wagers)` before
+closing the match. Only the host receives the remaining shoe. Training
+resets instead start fresh. [SessionGym](../ai/rl-environments.md#host-one-policy)
+handles every decision of a solo episode.
 
 ### When everyone must choose
 
