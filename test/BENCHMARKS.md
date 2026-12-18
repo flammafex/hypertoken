@@ -1,7 +1,77 @@
 # HyperToken Performance Benchmarks
 
-Use `benchmarkGames.ts` to compare game execution across revisions. The
-lower-level suites measure individual Engine operations, memory and Chronicle.
+Use `benchmarkReferenceGames.ts` to profile the seven games and `benchmarkGames.ts`
+to compare two revisions on small controlled fixtures. The lower-level suites
+measure individual Engine operations, memory and Chronicle.
+
+## Reference game baseline
+
+From the repository root with dependencies installed, on an idle machine:
+
+```bash
+mkdir -p .cache
+node --expose-gc --loader ./test/ts-esm-loader.js test/benchmarkReferenceGames.ts \
+  --profile > .cache/reference-games.json
+```
+
+Omit `--profile` for timing and memory only. Append one game ID to run just
+that game: `liars-dice`, `coup`, `hanabi`, `poker`, `prisoners-dilemma`,
+`blackjack` or `cuttle`. The default runs a fresh Node process per game,
+one at a time. Keep the JSON from each revision and compare the same game,
+mode and runtime. `baseline` identifies the tree that supplied the workload
+hashes, not the revision being timed. See the [Phase 7 measurements](../docs/TESTING.md#seven-game-baseline).
+
+### Matching the work
+
+`referenceWorkloads.ts` builds a script per seed, starting at zero. At each
+decision it orders the legal moves by the game's RL slot and samples uniformly
+with `mulberry32(seed + 100)`, initialized once per match. It keeps the player,
+menu index, policy slot and actual move. The timed agents follow this script;
+they do not run a model or resample decisions.
+
+Before measuring, the runner compares the acting policies' features and masks
+with the definition's seat projections. It checks the recorded decisions,
+checkpoints, rule names, outcome, script, training frames and rewards against
+hashes captured from Phase 7 using `referenceGame.ts`. A warm-up in each mode
+also checks final host states and outcomes where available, simulation choices,
+re-exported records and episode reward totals. A mismatch fails the run.
+
+| Mode | Work included per match |
+| --- | --- |
+| `checked` | Create, submit the script's typed moves with `match.play()`, close. This includes legality checks and commits. |
+| `simulate` | Create, `simulateMatch()` with one menu-index callback per seat, close. |
+| `record` | Same simulation with recording enabled and one `exportRecord()` before close. |
+| `replay` | `game.replay()` from a parsed record, with checkpoint and rule verification, then close. |
+| `train` | Reset the game's environment, read policy observations and masks, step to termination, collect rewards, close. |
+
+The JSON includes five batch times divided by match count (`samplesMs`),
+the median and decisions per second computed from that median. Mode order
+rotates so each mode runs in each position once. Lifecycle fields are separate
+medians of time **within** those batches. `resetMs` includes binding and the
+initial policy frames. Replay builds its match internally. Record text encoding,
+fixture comparisons, forced GC and CPU profiling are outside the timed batches.
+
+### Memory and CPU
+
+`memoryBytes` measures JS heap, resident set and external memory before,
+while holding 16 finished matches open, and after closing and releasing them.
+Each reading follows two forced GC passes with event-loop yields. The matches
+follow `checked`, with recording off and on, cycling seeds if fewer than 16
+are available. `heapPerMatch` is the median of three `(live − before) / 16`
+heap deltas. Expect noise from allocator reuse. The runner also measures
+mean binary document bytes (`session.save()`) and UTF-8 JSON record bytes
+on the full workload.
+
+`--profile` samples each mode separately with the Node inspector, requesting
+one sample every 250 µs over complete batches for at least 750 ms.
+`referenceProfile.ts` groups each sample by its nearest recognized synchronous
+caller (`stages`) and independently by the work being done (`operations`).
+Divide a count by `samples` for its share. For example, copying a legal menu
+counts once under `observations` and once under `snapshot`. The two partitions
+overlap; `snapshotsByStage` and `observationsByCaller` explain the overlap.
+`topSelf` gives the most frequent leaf frames. Inlining, native calls and async
+boundaries limit attribution. Review the frame names if the runtime or code
+layout changes. Keep these machine-specific measurements outside CI gates.
 
 ## Game API comparison
 

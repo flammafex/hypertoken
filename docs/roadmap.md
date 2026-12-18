@@ -71,10 +71,17 @@ Rooms can also create a match asynchronously and bind its Engine directly.
 Classic Cuttle took 18.58 ms per training game versus 3.71 ms in the former
 standalone wrapper, with the same decisions and rewards.
 
-All seven migrations are complete. Next, profile the shared execution path
-across the seven workloads before stabilizing the API. Optimize that path
-first. Consider a separate simulation backend only if the measurements
-justify it and it passes the same conformance checks.
+All seven migrations are complete. The cross-game benchmark now runs the
+same 4,536 decisions through checked play, simulation, recording, verified
+replay and training. In the Phase 7 baseline, the median game spent 41% of
+training CPU samples validating and copying snapshots. Reset alone took
+43% of Poker and 66% of Blackjack training time. See `test/BENCHMARKS.md`
+for reproduction and `docs/TESTING.md` for measurements.
+
+The proposed next experiment is to reduce repeated seat projections at the
+same position, then investigate setup costs in short matches. Consider a separate
+simulation backend only if shared-path improvements prove insufficient and
+the alternative passes the same conformance checks.
 
 ## Longer-term work
 

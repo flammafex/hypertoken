@@ -392,12 +392,102 @@ on an idle machine. They verify the workload before reporting timings and
 can compare against a second checkout. The functional suite has no speed budget.
 
 ```bash
+node --expose-gc --loader ./test/ts-esm-loader.js test/benchmarkReferenceGames.ts --profile
 node --loader ./test/ts-esm-loader.js test/benchmarkGames.ts
 npm run benchmark              # Performance benchmarks
 npm run benchmark:memory       # Memory usage
 npm run benchmark:chronicle    # CRDT operations
 npm run benchmark:all          # The three lower-level suites above
 ```
+
+### Seven-game baseline
+
+The [reference benchmark](../test/BENCHMARKS.md#reference-game-baseline) ran
+against an archive of Phase 7 tree `f723f7b17337a72a75f1af7889e48a7fc541bd73`
+with Automerge 3.5.0, Node.js 26.14.0, macOS arm64 and an Apple M2. Each mode
+followed the same **4,536 decisions in 684 matches** per round. These are local
+medians over five rounds. The earlier migration comparisons below used their
+own policies and run lengths, so use this baseline for future framework changes.
+
+#### Time and throughput
+
+Times are milliseconds per complete match, including creation and cleanup.
+The last two columns count individual decisions per second. A parallel step
+in Prisoner’s Dilemma submits **two** decisions.
+
+| Game | Matches | Decisions | Checked | Simulate | Record | Replay | Train | Sim/s | Train/s |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Liar’s Dice, 2 seats × 5 dice | 16 | 457 | 2.607 | 3.310 | 7.530 | 6.757 | 4.668 | 8,630 | 6,119 |
+| Coup, 3 seats | 24 | 690 | 3.180 | 3.722 | 9.179 | 8.584 | 5.571 | 7,724 | 5,160 |
+| Hanabi, 3 seats | 24 | 443 | 4.900 | 5.771 | 13.042 | 12.313 | 8.066 | 3,198 | 2,288 |
+| Poker, basic heads-up hand | 400 | 1,173 | 0.571 | 0.645 | 1.274 | 1.214 | 0.819 | 4,544 | 3,581 |
+| Prisoner’s Dilemma, 100 rounds | 4 | 800 | 14.264 | 16.561 | 37.584 | 36.089 | 17.457 | 12,077 | 11,457 |
+| Blackjack, one-deck Gym round | 200 | 237 | 0.379 | 0.413 | 0.742 | 0.684 | 0.470 | 2,869 | 2,520 |
+| Cuttle, classic | 16 | 736 | 12.297 | 13.978 | 28.820 | 27.526 | 18.343 | 3,291 | 2,508 |
+
+Simulation added 9–27% to checked play. Recording with export cost 1.80–2.47×
+as much as plain simulation; export itself was under 2% of recorded time in
+every game. Verified replay cost 1.81–2.70× as much as checked play. The CPU
+profiles attributed 19–29% of recorded samples and 20–33% of replay samples
+to canonical JSON encoding and fingerprinting combined.
+
+#### Lifecycle and memory
+
+Create and close are from checked play. Reset is from training (`SessionAEC`,
+`SessionParallel` or `SessionGym`). The paired columns show recording **off / on**.
+Heap is the estimated JS heap per live, finished match. It excludes native and
+Wasm allocations and does not measure peak process memory. Saves are binary
+Chronicle documents; records are portable JSON.
+
+| Game | Create ms | Close µs | Reset ms | Heap KiB | Save bytes | Record bytes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Liar’s Dice | 0.298 | 1.63 | 0.447 | 37.9 / 53.0 | 1,426 / 2,548 | 5,437 |
+| Coup | 0.337 | 1.67 | 0.458 | 46.1 / 57.7 | 1,832 / 3,007 | 5,083 |
+| Hanabi | 0.510 | 1.95 | 0.727 | 41.9 / 54.4 | 2,117 / 2,986 | 3,970 |
+| Poker | 0.283 | 0.71 | 0.349 | 19.6 / 23.8 | 1,076 / 1,370 | 740 |
+| Prisoner’s Dilemma | 0.443 | 2.99 | 0.527 | 194.0 / 268.5 | 2,716 / 7,854 | 31,966 |
+| Blackjack | 0.277 | 0.69 | 0.311 | 17.1 / 20.9 | 1,028 / 1,279 | 551 |
+| Cuttle | 0.632 | 3.57 | 0.749 | 70.5 / 85.5 | 3,678 / 5,394 | 7,943 |
+
+Reset took 66% of training time in Blackjack and 43% in Poker, compared with
+3–10% in the other five games. Those short episodes average only 1.19 and
+2.93 decisions respectively. Teardown was under 1% in all seven.
+
+#### Training CPU samples
+
+Each row gives percentages of that game's training samples. The first three
+columns describe **operations**. The last four describe **callers** and overlap
+with the operations. For example, the snapshots of seat views and legal moves
+are included in both Snapshots and Observations. Selected columns omit other
+work such as setup, position encoding/decoding, history saves and GC.
+
+| Game | Snapshots | Automerge/Wasm | Canonical JSON | Observations | Chronicle change | Moves/rules | Adapters |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Liar’s Dice | 51.7 | 25.0 | 2.3 | 46.4 | 21.6 | 1.4 | 9.1 |
+| Coup | 41.1 | 25.9 | 4.2 | 34.9 | 22.1 | 1.8 | 10.8 |
+| Hanabi | 54.0 | 17.2 | 6.2 | 34.6 | 14.4 | 1.6 | 9.8 |
+| Poker | 35.3 | 40.6 | 3.7 | 21.3 | 28.7 | 2.8 | 6.3 |
+| Prisoner’s Dilemma | 31.4 | 44.9 | 3.4 | 17.2 | 34.9 | 2.1 | 5.8 |
+| Blackjack | 24.7 | 53.9 | 2.4 | 16.5 | 34.1 | 2.6 | 4.4 |
+| Cuttle | 45.8 | 16.6 | 7.1 | 27.1 | 13.6 | 8.8 | 10.6 |
+
+The inspector collected 93,729 samples across 35 game/mode pairs. The median
+game spent 41% of training samples validating, copying and freezing JSON in
+`engine/gameData.ts`. Within that operation, 46–82% of samples came from
+observations. Named reward callbacks accounted for less than 1% of training
+samples in each game. In unrecorded simulation, snapshot work ranged from
+19–54% and Automerge/Wasm from 22–61%. Document costs varied substantially:
+periodic history saves alone took 6.6% of Prisoner’s Dilemma training samples.
+
+**Proposed first experiment:** measure reuse of a frozen observation for the
+same seat and committed revision. Adapters accounted for 56–83% of observation
+samples during training. `SessionAEC` reads frames, `indexedAdapter`
+rechecks the selected menu, and `game:play` projects the actor again for
+legality. Those checks have different purposes. Keep the checks, private
+eligibility and invalidation on state changes, and measure how much repeated
+projection can be avoided. The sample shares include necessary work and
+are not predicted speedups. Measure short-match setup separately before
+deciding whether a different execution backend is warranted.
 
 ### Poker training comparison
 
