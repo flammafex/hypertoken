@@ -16,7 +16,7 @@
 
 import { deepStrictEqual, notStrictEqual, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import { defineGame, simulateBatch, simulateMatch } from "hypertoken-monorepo";
-import { episodeEngines } from "../engine/EpisodeSession.js";
+import { simulationControl } from "../engine/GameRuntime.js";
 import { draw } from "./fixtures/conformanceDraw.js";
 import { observations, sealedBids } from "./fixtures/sealedBids.js";
 import { finish, test } from "./referenceGame.js";
@@ -125,27 +125,31 @@ await test("draws, state and journal roll back together on rule or checkpoint fa
   await match.close();
 });
 
-await test("memory dispatch guards the full async lifecycle and never retains undo history", async () => {
+await test("memory dispatch guards the full async lifecycle without a document or undo timeline", async () => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
   const game = defineGame({ ...draw, moves: { ...draw.moves,
     wait: { async apply({ state }) { await gate; return state; } },
   } });
   const match = await game.create(input, { ...config, record: false });
-  const engine = episodeEngines.get(match)!;
-  let actions = 0;
-  engine.on("engine:action", () => { actions++; });
+  const control = simulationControl(match);
+  const revision = control.revision;
+  for (const key of ["engine", "session", "history", "historyManager", "dispatch"]) ok(!(key in control));
   const pending = match.play("A", { type: "wait" });
+  let idle = false;
+  const settled = match.whenIdle().then(() => { idle = true; });
   const busy = await match.playChecked("A", { type: "wait" });
   ok(busy.status === "rejected" && busy.code === "BUSY");
   await rejects(match.close(), /in flight/);
+  strictEqual(idle, false);
+  strictEqual(control.revision, revision);
   release();
-  await pending;
+  await Promise.all([pending, settled]);
+  strictEqual(idle, true);
   const options = { agents: { A: () => 2 }, maxDecisions: 125 };
   const result = await simulateMatch(match, options);
   strictEqual(result.decisionCount, 125);
-  strictEqual(actions, 126);
-  strictEqual(engine.history.length, 0);
+  strictEqual(control.revision, revision + 126);
   let choose!: (index: number) => void;
   const choice = new Promise<number>(resolve => { choose = resolve; });
   const delayed = simulateMatch(match, { ...options, agents: { A: () => choice } });

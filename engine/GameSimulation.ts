@@ -14,9 +14,8 @@
  * limitations under the License.
  */
 
-import type { Engine } from "./Engine.js";
 import type { CompiledGame, GameBackend, GameEpisode, GameMove, GameObservations, MoveOutcome } from "./GameDefinition.js";
-import { episodeEngines } from "./EpisodeSession.js";
+import { simulationControl } from "./GameRuntime.js";
 import { isUint32, runWithRandom, type GameRandom } from "./GameRandom.js";
 import { copySetupOptions, gameFingerprint, type GameDecision, type GameRecord, type GameRecordValue } from "./GameRecord.js";
 import { firstPlayable, type PlayerObservation } from "./PlayerObservation.js";
@@ -44,7 +43,7 @@ export type SimulationResult<Moves> = { readonly decisionCount: number } & (
   | (GameDecision<Moves> & { readonly stage: "move" } & Readonly<Exclude<MoveOutcome, { status: "accepted" }>>)
 );
 
-const running = new WeakSet<Engine>();
+const running = new WeakSet<object>();
 
 function message(error: unknown): string {
   // Callbacks can throw any value, including objects with no string conversion.
@@ -69,12 +68,6 @@ function simulationSeed(stream: string, seed: number, key: number | string): num
 type SimulationMatch<State, Moves, View extends object> =
   GameEpisode<State, Moves, View> & GameObservations<View, Moves>;
 
-function simulationEngine(match: object): Engine {
-  const engine = episodeEngines.get(match);
-  if (!engine) throw new TypeError("Expected a match created by defineGame().");
-  return engine;
-}
-
 /** Advance a host match in place through checked play. Pass match.fork() to explore a branch. */
 export async function simulateMatch<State, Moves, View extends object>(
   match: SimulationMatch<State, Moves, View>,
@@ -87,20 +80,19 @@ export async function simulateMatch<State, Moves, View extends object>(
   for (const [player, choose] of choices) {
     if (!player.trim() || typeof choose !== "function") throw new TypeError("Invalid simulation agent.");
   }
-  const engine = simulationEngine(match);
-  if (running.has(engine) || !engine.isIdle) throw new Error("Cannot simulate a busy match.");
-  running.add(engine);
+  const control = simulationControl(match);
+  if (running.has(control) || !control.isIdle) throw new Error("Cannot simulate a busy match.");
+  running.add(control);
   try {
     return Object.freeze(await run());
   } finally {
-    running.delete(engine);
+    running.delete(control);
   }
 
   async function run(): Promise<SimulationResult<Moves>> {
     const cursors = new Map<string, number>();
     for (let decisionCount = 0; ; decisionCount++) {
-      const before = engine.session.state;
-      const generation = engine.historyManager.timelineGeneration;
+      const before = control.revision;
       let observation: PlayerObservation<View, Moves> | undefined;
       try {
         const status = match.status();
@@ -131,7 +123,7 @@ export async function simulateMatch<State, Moves, View extends object>(
       }
 
       // An external move can leave the same menu (even the same document) in place.
-      if (before !== engine.session.state || generation !== engine.historyManager.timelineGeneration || !engine.isIdle) {
+      if (before !== control.revision || !control.isIdle) {
         return {
           status: "rejected", stage: "move", player, move, decisionCount,
           code: "STALE_POSITION", message: "The match changed while the agent was choosing.",
@@ -140,7 +132,7 @@ export async function simulateMatch<State, Moves, View extends object>(
       const outcome = await match.playChecked(player, move);
       if (outcome.status !== "accepted") return { ...outcome, stage: "move", player, move, decisionCount };
       // A separately installed RuleEngine observes committed actions asynchronously.
-      if (!engine.isIdle) await match.whenIdle();
+      if (!control.isIdle) await match.whenIdle();
     }
   }
 }
@@ -271,7 +263,7 @@ export async function simulateBatch<State extends object, Moves extends object, 
     } catch (error) {
       return Object.freeze({ ...entry, recordError: message(error) });
     } finally {
-      await simulationEngine(match).shutdown();
+      await simulationControl(match).shutdown();
     }
   }
 }

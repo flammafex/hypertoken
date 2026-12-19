@@ -274,6 +274,17 @@ await test("missing or invalid observations fail before handing anything to an a
   strictEqual(calls, 0);
 });
 
+await test("discarding undo metadata alone cannot invalidate an agent decision", async () => {
+  const match = await dice.create(undefined, { seed: 0 });
+  const agent = () => {
+    match.engine.historyManager.invalidateCheckpoints();
+    return 0;
+  };
+  const result = await simulateMatch(match, { agents: { A: agent }, maxDecisions: 1 });
+  strictEqual(result.decisionCount, 1);
+  await match.close();
+});
+
 await test("an intervening no-op invalidates an async choice and parallel runs cannot share one match", async () => {
   const match = await dice.create(undefined, { seed: 0 });
   let release!: (index: number) => void;

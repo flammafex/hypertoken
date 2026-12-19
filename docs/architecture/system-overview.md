@@ -5,10 +5,11 @@ By default, each Engine has one game document. Containers and game-specific stat
 ```mermaid
 flowchart TB
   Examples[examples / CLI / MCP / RL adapters] --> Match[defineGame match and player sessions]
-  Match --> Engine[engine/Engine.ts]
+  Match --> Lane[Shared dispatch and decision resolution]
+  Lane --> Engine[DocumentGame and Engine]
   Engine --> Actions[Local actions and shared ActionRegistry]
   Actions --> Chronicle[core/Chronicle.ts\nAutomerge document]
-  Actions --> Episode[engine/EpisodeSession.ts\nIn-memory position and optional record]
+  Lane --> Episode[GameRuntime memory store and optional record]
   Chronicle --> Containers[Token / Stack / Space / Source]
   Chronicle --> History[HistoryManager checkpoints]
   Chronicle --> Sync[sync manager]

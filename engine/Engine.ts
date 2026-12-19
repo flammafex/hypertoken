@@ -23,7 +23,7 @@ import { Space } from "../core/Space.js";
 import { Source } from "../core/Source.js";
 import { Action } from "./Action.js";
 import { ActionExecutionContext, ActionRegistry, type ActionHandler } from "./actions.js";
-import { MoveRejection, snapshot, type DeepReadonly } from "./gameData.js";
+import type { DeepReadonly } from "./gameData.js";
 import { IActionPayload } from "../core/types.js";
 import { Chronicle } from "../core/Chronicle.js";
 import type { IChronicle } from '../core/IChronicle.js';
@@ -34,7 +34,7 @@ import type { ConsensusCore } from "../core/ConsensusCore.js";
 import type { MessageCodec, CodecConfig } from "../network/MessageCodec.js";
 import type { ReconnectConfig } from "../network/PeerConnection.js";
 import { HistoryManager } from "./HistoryManager.js";
-import { EpisodeSession } from "./EpisodeSession.js";
+import { DispatchError, DispatchLane, dispatchRevision, type DispatchErrorCode } from "./DispatchLane.js";
 import type { CheckpointCandidate } from "./HistoryManager.js";
 import { NetworkManager } from "./NetworkManager.js";
 import type { EngineNetworkConnection } from "./NetworkManager.js";
@@ -108,9 +108,7 @@ export interface LegacyContainerMigrationOptions {
   sourceBindings?: readonly LegacySourceBinding[];
 }
 
-export type DispatchErrorCode =
-  | "UNKNOWN_ACTION"
-  | "ACTION_HANDLER_ERROR";
+export { DispatchError, type DispatchErrorCode };
 
 export interface DispatchSuccess<T = unknown> {
   ok: true;
@@ -127,26 +125,6 @@ export interface DispatchFailure {
 }
 
 export type DispatchOutcome<T = unknown> = DispatchSuccess<T> | DispatchFailure;
-
-export class DispatchError extends Error {
-  readonly code: DispatchErrorCode;
-  readonly actionId: string;
-  stateMayHaveChanged: boolean;
-
-  constructor(
-    code: DispatchErrorCode,
-    message: string,
-    actionId: string,
-    cause?: unknown,
-    stateMayHaveChanged = false,
-  ) {
-    super(message, cause === undefined ? undefined : { cause });
-    this.name = "DispatchError";
-    this.code = code;
-    this.actionId = actionId;
-    this.stateMayHaveChanged = stateMayHaveChanged;
-  }
-}
 
 type AnyRecord = Record<string, any>;
 
@@ -429,13 +407,15 @@ export class Engine extends Emitter {
 
   session: IChronicle;
   loop: GameLoop;
-  eventBus: Emitter;
+  private _eventBus?: Emitter;
+  get eventBus(): Emitter { return this._eventBus ??= new Emitter(); }
   ruleEngine?: RuleEngine;
   _policies: Map<string, any>;
   debug: boolean;
 
   readonly historyManager: HistoryManager;
-  readonly net: NetworkManager;
+  private _net?: NetworkManager;
+  get net(): NetworkManager { return this._net ??= new NetworkManager(); }
 
   private _useWebRTC: boolean;
   private _networkOptions: EngineNetworkOptions;
@@ -445,9 +425,7 @@ export class Engine extends Emitter {
   private _policyDepth = 0;
   private _postCommitReported = new WeakSet<object>();
   readonly #executions = new WeakMap<Action, "pending" | "running">();
-  private _activePublicDispatches = 0;
-  private _idleWaiters: Array<() => void> = [];
-  private _closed = false;
+  private readonly lane = new DispatchLane(() => this.session.state, () => this.ruleEngine);
   private _suppressStateRelay = false;
   private static readonly MAX_POLICY_DEPTH = 10;
 
@@ -464,7 +442,6 @@ export class Engine extends Emitter {
     this.space = space ?? new Space(this.session as Chronicle, "main-space");
     this.stack = stack;
     this.source = source;
-    this.eventBus = new Emitter();
     this._useWebRTC = useWebRTC;
     this._networkOptions = networkOptions;
     this._localActions = Object.freeze({ ...localActions });
@@ -473,11 +450,11 @@ export class Engine extends Emitter {
     this._policies = new Map();
     this.debug = false;
 
-    this.historyManager = new HistoryManager(!(canonicalSession instanceof EpisodeSession));
-    this.net = new NetworkManager();
+    this.historyManager = new HistoryManager();
 
     this.loop = new GameLoop(this);
     this.session.on("state:changed", (e: any) => {
+      this.lane.invalidate();
       if (!this._suppressStateRelay) this.emit("state:updated", e);
     });
 
@@ -492,14 +469,15 @@ export class Engine extends Emitter {
   set history(v: Action[]) { this.historyManager.restoreHistory(v); }
 
   /** Includes the interval between a document write and recording its action. */
-  get isDispatching(): boolean { return this._activePublicDispatches > 0; }
+  get isDispatching(): boolean { return this.lane.isDispatching; }
 
-  get isIdle(): boolean { return !this.isDispatching && this.ruleEngine?.isIdle !== false; }
+  get isIdle(): boolean { return this.lane.isIdle; }
 
-  get isClosed(): boolean { return this._closed; }
+  get isClosed(): boolean { return this.lane.isClosed; }
+  get [dispatchRevision](): number { return this.lane[dispatchRevision]; }
 
-  get network(): EngineNetworkConnection | undefined { return this.net.network; }
-  get sync(): ConsensusCore | undefined { return this.net.sync; }
+  get network(): EngineNetworkConnection | undefined { return this._net?.network; }
+  get sync(): ConsensusCore | undefined { return this._net?.sync; }
 
   // ── State getters ──────────────────────────────────────────────────────────
 
@@ -543,7 +521,7 @@ export class Engine extends Emitter {
   }
 
   disconnect(): void {
-    this.net.disconnect();
+    this._net?.disconnect();
   }
 
   /** Obtain a provider attestation for an already-created checkpoint artifact. */
@@ -591,21 +569,13 @@ export class Engine extends Emitter {
   // ── Lifecycle ──────────────────────────────────────────────────────────────
 
   /** Wait for public dispatches and any cascades on the attached RuleEngine. */
-  async whenIdle(): Promise<void> {
-    while (!this.isIdle) {
-      if (this.isDispatching) {
-        await new Promise<void>(resolve => this._idleWaiters.push(resolve));
-      } else if (this.ruleEngine) {
-        await this.ruleEngine.whenIdle();
-      }
-    }
-  }
+  whenIdle(): Promise<void> { return this.lane.whenIdle(); }
 
   async shutdown(): Promise<void> {
-    if (this._closed) return;
-    this._closed = true;
+    if (this.isClosed) return;
+    this.lane.close();
     try {
-      this.net.disconnect();
+      this._net?.disconnect();
     } finally {
       this.disableAutoSave();
       this._policies.clear();
@@ -650,56 +620,30 @@ export class Engine extends Emitter {
     }
   }
 
-  private async _dispatchAction(action: Action): Promise<unknown> {
+  private _dispatchAction(action: Action): Promise<unknown> {
     if (this.debug) console.log("🧩 dispatch:", action.type, action.payload);
-
-    const hasOtherPublicDispatch = this._activePublicDispatches > 0;
-    this._activePublicDispatches++;
-    const stateBefore = this.session.state;
-
-    try {
-      let checkpointCandidate: CheckpointCandidate | null = null;
-      let result: unknown;
-      try {
-        if (this._closed) throw new Error("Engine is closed.");
-        if (action.type === "game:play" && Object.hasOwn(this._localActions, action.type)) {
-          // Reserve the entire public lifecycle, including publication to listeners.
-          if (hasOtherPublicDispatch || this.ruleEngine?.isIdle === false) {
-            throw new MoveRejection("BUSY", "A move, action or rule is already resolving.");
-          }
-          // History, observers and the handler must all see the same detached command.
-          action.payload = snapshot(action.payload);
-        }
-        // Capture only at checkpoint intervals on an otherwise-idle local Engine.
-        if (!hasOtherPublicDispatch && this.network === undefined && this.sync === undefined && this.historyManager.shouldCheckpoint()) {
-          checkpointCandidate = this.historyManager.captureCheckpointCandidate(this.session.saveToBase64());
-        }
-        this.#executions.set(action, "pending");
-        result = this.apply(action);
-        // Synchronous handlers still publish before dispatch() returns.
-        if (this._isPromiseLike(result)) result = await result;
-      } catch (err) {
-        this.#executions.delete(action);
-        return this._handleDispatchFailure(action, err, stateBefore);
+    const decision = action.type === "game:play" && Object.hasOwn(this._localActions, action.type);
+    let candidate: CheckpointCandidate | null = null;
+    return this.lane.dispatch(action, decision, alone => {
+      if (alone && !this.network && !this.sync && this.historyManager.shouldCheckpoint()) {
+        candidate = this.historyManager.captureCheckpointCandidate(this.session.saveToBase64());
       }
+      this.#executions.set(action, "pending");
+      return this.apply(action);
+    }, alone => {
       this.#executions.delete(action);
-      return this._recordSuccessfulAction(action, checkpointCandidate, result);
-    } finally {
-      this._activePublicDispatches--;
-      if (!this.isDispatching && this._idleWaiters.length) {
-        for (const resolve of this._idleWaiters.splice(0)) resolve();
-      }
-    }
+      this._recordSuccessfulAction(action, alone ? candidate : null);
+    }, error => {
+      this.#executions.delete(action);
+      this._handleDispatchFailure(action, error);
+    });
   }
 
-  private _recordSuccessfulAction(action: Action, candidate: CheckpointCandidate | null, result: unknown): unknown {
+  private _recordSuccessfulAction(action: Action, candidate: CheckpointCandidate | null): void {
     // If another public dispatch is still in flight, the candidate's snapshot
     // is no longer a safe checkpoint boundary even when history has not yet
     // recorded that overlapping action.
-    this.historyManager.recordAction(
-      action,
-      this._activePublicDispatches === 1 ? candidate : null,
-    );
+    this.historyManager.recordAction(action, candidate);
     // Emitter isolates listener failures. Engine's error listener maps a
     // committed engine:action failure to post-commit engine:error reporting.
     this.emit("engine:action", { payload: action });
@@ -725,7 +669,6 @@ export class Engine extends Emitter {
       }
     }
 
-    return result;
   }
 
   /** Subclass hook. Only dispatch can authorize one execution of this exact Action. */
@@ -741,7 +684,7 @@ export class Engine extends Emitter {
     let context!: ActionExecutionContext;
     context = Object.freeze({
       mutate: (type: string, payload: IActionPayload = {}) => {
-        if (this._closed || this.#executions.get(action) !== "running") {
+        if (this.isClosed || this.#executions.get(action) !== "running") {
           throw new Error("Action mutations require an active dispatch.");
         }
         if (type === "game:play") throw new Error("game:play requires its own public dispatch.");
@@ -803,13 +746,8 @@ export class Engine extends Emitter {
     return err instanceof Error ? err.message : String(err);
   }
 
-  private _handleDispatchFailure(action: Action, err: unknown, stateBefore: unknown): never {
-    const stateMayHaveChanged = this.session.state !== stateBefore;
-    const dispatchError = err instanceof DispatchError
-      ? err
-      : new DispatchError("ACTION_HANDLER_ERROR", this._errorMessage(err), action.id, err);
-    dispatchError.stateMayHaveChanged = stateMayHaveChanged;
-
+  private _handleDispatchFailure(action: Action, dispatchError: DispatchError): void {
+    const { stateMayHaveChanged } = dispatchError;
     if (stateMayHaveChanged) {
       // The failed handler may have committed a partial CRDT transaction. Do
       // not roll it back and do not discard successful history; only snapshots
@@ -817,7 +755,7 @@ export class Engine extends Emitter {
       this.historyManager.invalidateCheckpoints();
     }
 
-    const cause = err instanceof DispatchError ? ((err as any).cause ?? err) : err;
+    const cause = dispatchError.cause ?? dispatchError;
     this.emit("engine:error", {
       payload: {
         action,
@@ -830,7 +768,6 @@ export class Engine extends Emitter {
       payload: { action, error: dispatchError, stateMayHaveChanged },
     });
 
-    throw dispatchError;
   }
 
   private _handleEmitterError(evt: any): void {
@@ -894,7 +831,7 @@ export class Engine extends Emitter {
   }
 
   private _assertTimelineChangeAllowed(operation: string): void {
-    if (this._closed) throw new Error("Engine is closed.");
+    if (this.isClosed) throw new Error("Engine is closed.");
     if (this.network !== undefined || this.sync !== undefined) {
       throw new Error(`Cannot ${operation} while network or sync is attached; disconnect first.`);
     }

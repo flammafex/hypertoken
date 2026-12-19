@@ -10,6 +10,11 @@ available via `git log`.
 
 ## [Unreleased]
 
+### Changed
+- Memory episodes run the shared decision lifecycle without allocating
+  a document Engine. Async agent choices track accepted decisions and
+  external changes independently of undo history.
+
 ### Fixed
 - `SessionAEC` skips empty menus in host priority order and releases stalled
   or failed episodes without publishing partial transitions.

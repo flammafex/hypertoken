@@ -43,8 +43,6 @@ export class HistoryManager {
   private _maxCheckpoints = 5;
   private _timelineGeneration = 0;
 
-  constructor(private readonly retain = true) {}
-
   /** Monotonic identity for the current local history timeline. */
   get timelineGeneration(): number {
     return this._timelineGeneration;
@@ -62,7 +60,7 @@ export class HistoryManager {
 
   /** Returns true when a checkpoint should be taken (every _checkpointInterval actions). */
   shouldCheckpoint(): boolean {
-    return this.retain && this.history.length > 0 && this.history.length % this._checkpointInterval === 0;
+    return this.history.length > 0 && this.history.length % this._checkpointInterval === 0;
   }
 
   /**
@@ -77,9 +75,7 @@ export class HistoryManager {
       candidate.expectedHistoryLength === this.history.length &&
       candidate.timelineGeneration === this._timelineGeneration;
 
-    // Stale-choice detection also needs a generation when undo is disabled.
     this._timelineGeneration++;
-    if (!this.retain) return;
     this.history.push(action);
     if (candidateIsCurrent && candidate !== null) {
       this._checkpoints.push({ index: this.history.length, snapshot: candidate.snapshot });

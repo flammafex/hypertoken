@@ -4,9 +4,9 @@
 
 `engine/actions.ts` contains the shared TypeScript `ActionRegistry`. Built-in handlers cover stack, space, source, agent, token, batch, game, rule, and debug operations. The Engine resolves [local handlers](../action-reference/custom-actions.md) before this registry. `registerAction()` changes the shared registry.
 
-[`defineGame()`](../examples/custom-game.md) creates a factory for independent matches. Each match has its own Engine. Its local `game:play` handler validates a declared move and resolves the definition's rules on detached data before an internal commit handler updates the position and random cursor together. While a move resolves, the handler refuses overlapping moves on that Engine and checks the original revision is still current before committing.
+[`defineGame()`](../examples/custom-game.md) creates independent matches. Both backends use `DispatchLane` to isolate commands and prevent overlapping decisions. `GameDefinition` validates each move and settles the definition's rules on detached data. The position store checks the original identity before publishing the position, cursor and optional decision together.
 
-The position returned by the game is complete: an omitted field is removed. Every accepted move advances the Engine's timeline generation, even when neither position nor cursor changes. This invalidates an outstanding agent choice based on the old turn. On a document match the move still enters Engine history; without recording, an unchanged position and cursor add no document change.
+The position returned by the game is complete: an omitted field is removed. Every accepted move advances a private runtime revision, even when neither position nor cursor changes. This invalidates an outstanding agent choice based on the old turn. Document changes also invalidate outstanding choices. Discarding undo metadata alone has no effect. On a document match the move still enters Engine history; without recording, an unchanged position and cursor add no document change.
 
 `engine/PlayerObservation.ts` compiles the optional [observation callbacks](../examples/custom-game.md#player-observations). The host caches the roster and status per revision and a validated view and menu per requested seat. `game:play` checks membership, eligibility and the entire command against that revision before running the move's own validation. Each public observation is detached and deeply frozen, including its status and move payloads.
 
@@ -27,16 +27,17 @@ checkpoint commits atomically with the position and cursor. Recording uses
 the same canonical position text for storage and its v2 fingerprint. Replay
 creates a fresh match, uses normal move dispatch, and compares semantic checkpoints.
 
-For [memory episodes](../api/game-api.md#choose-a-backend), the Engine
-uses a private `EpisodeSession` instead of a Chronicle. The same setup and
-commit actions publish a validated position and cursor directly, without
-encoding a document, retaining actions or taking undo checkpoints. A
+`DocumentGame` owns reconstruction, reinstallation and journal invalidation.
+For [memory episodes](../api/game-api.md#choose-a-backend), `GameRuntime`
+binds the same player and host functions to a private store that holds a
+validated position and cursor directly. It allocates no Engine, Chronicle,
+network services, containers, action history or undo checkpoints. A
 recording computes the same v2 checkpoints and appends decisions to a
 private list. Closing releases the position and list. The episode exposes
 only the common host operations, so neither callers nor an `install` hook
 can treat this session as a persistent or synchronized document.
 
-The dispatch lifecycle is:
+The document Engine's dispatch lifecycle is:
 
 1. Construct an `Action`. For `game:play`, validate and freeze a detached copy of the command.
 2. Take a checkpoint when the history interval requires one.
