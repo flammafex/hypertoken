@@ -89,7 +89,7 @@ export function hanabiRL(config: HanabiConfig = {}): RLPlayerOptions<HanabiPlaye
 
 export class HanabiAEC extends SessionAEC<HanabiPlayerView, HanabiMoves> {
   constructor(config: HanabiAECConfig = {}) {
-    const { backend } = config;
+    const { backend = "memory" } = config;
     const { numPlayers } = hanabiConfig(config);
     super({
       players: Array.from({ length: numPlayers }, (_, i) => seatId(i)),

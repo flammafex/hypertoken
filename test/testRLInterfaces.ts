@@ -15,7 +15,7 @@
  */
 
 import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert";
-import { defineGame, type GameInstance } from "hypertoken-monorepo";
+import { defineGame, type GameBackend, type GameInstance } from "hypertoken-monorepo";
 import { mulberry32, RuleEngine } from "hypertoken-monorepo/engine";
 import { SessionAEC, SessionGym, SessionParallel } from "hypertoken-monorepo/rl";
 import type { Observation, Space } from "../ai/interface/Gym.js";
@@ -123,7 +123,34 @@ async function aecEpisode(env: AECEnvironment, seed: number, invariant: "zero-su
   return trace;
 }
 
+// Policy frames are identical by design. Inspect the bound match only in
+// tests so a backend choice never needs to be exposed to policies.
+function checkBackend(env: object, backend?: GameBackend): void {
+  const host: object | undefined = env instanceof BlackjackEnv ? env["episode"] : env;
+  assert(host && "match" in host && host.match && typeof host.match === "object", "reset must bind a match");
+  strictEqual("engine" in host.match ? "document" : "memory", backend ?? "memory");
+}
+
 async function main(): Promise<void> {
+  const hosts = [
+    BlackjackEnv, BlackjackAEC, CoupAEC, CuttleAEC, HanabiAEC, LiarsDiceAEC, PokerAEC, PrisonersDilemmaParallel,
+  ];
+  for (const Host of hosts) {
+    await test(`${Host.name}: reset defaults to memory and respects explicit backends`, async () => {
+      for (const backend of [undefined, "document", "memory"] as const) {
+        const env = backend === undefined ? new Host() : new Host({ backend });
+        try {
+          for (const seed of [7, 42]) {
+            await env.reset(seed);
+            checkBackend(env, backend);
+          }
+        } finally {
+          await env.close();
+        }
+      }
+    });
+  }
+
   const aecCases = [
     ["Blackjack", () => new BlackjackAEC({ numAgents: 2, numDecks: 1 }), "bankroll"],
     ["Coup", () => new CoupAEC({ numPlayers: 3 }), "winner"],
@@ -285,14 +312,15 @@ async function main(): Promise<void> {
   });
 
   await test("Vectorized Poker retains both terminal rewards across auto-reset", async () => {
-    async function run() {
-      const env = new VectorizedPoker({ seed: 42, numEnvs: 4 });
+    async function run(backend?: GameBackend) {
+      const env = new VectorizedPoker({ seed: 42, numEnvs: 4, backend });
       try {
         const initial = await env.reset();
         assert(env.getActionMasks().every(mask => mask[0]), "fold is legal in every freshly dealt hand");
         const result = await env.stepDual([0, 0, 0, 0]);
         assert(result.terminateds.every(Boolean), "fold settles each hand");
         for (let i = 0; i < 4; i++) {
+          checkBackend(env.getEnv(i)!, backend);
           strictEqual(result.rewards0[i], -result.rewards1[i]);
           strictlyLosingSeat(result.rewards0[i], result.rewards1[i]);
         }
@@ -306,7 +334,7 @@ async function main(): Promise<void> {
     function strictlyLosingSeat(a: number, b: number): void {
       assert(Math.abs(a) === 1 && Math.abs(b) === 1, "fold loses the posted small blind");
     }
-    deepStrictEqual(await run(), await run());
+    deepStrictEqual(await run(), await run("document"));
   });
 
   await test("SessionGym binds one decision maker, keeps masked steps inert and closes every episode", async () => {

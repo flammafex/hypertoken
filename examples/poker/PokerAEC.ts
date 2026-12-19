@@ -127,7 +127,7 @@ export class PokerAEC extends SessionAEC<PokerPlayerView, PokerMoves> {
 
   constructor(config: PokerAECConfig = {}) {
     const { playerNames } = pokerConfig(config);
-    const { seed, backend, richObservations, rewardShaping, ...table } = config;
+    const { seed, backend = "memory", richObservations, rewardShaping, ...table } = config;
     super({
       players: playerNames,
       seed: seed ?? undefined,

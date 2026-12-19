@@ -88,6 +88,12 @@ window and the recovered game across runtimes.
 
 #### Reference games
 
+`npm run test:rl` checks the actual match bound on successive resets of all
+eight reference environments: memory by default, with explicit `memory` and
+`document` overrides. It compares vectorized Poker across backends after
+auto-reset. `npm run test:rl:bridge` exercises the AEC environments over
+WebSocket, including a document override and rejection of invalid backends.
+
 `test/testLiarsDice.ts`, `test/testCoup.ts`, `test/testHanabi.ts`,
 `test/testPoker.ts`, `test/testPokerBot.ts`, `test/testPrisonersDilemma.ts`,
 `test/testBlackjackIntegration.ts` and `test/testCuttle.ts` run in the default suite

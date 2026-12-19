@@ -78,15 +78,24 @@ Use `await env.close()` when finished so the environment can release its match.
 
 ## Train in memory
 
-All seven reference games accept `backend: "memory"` in the environment
-configuration, for example `new PokerAEC({ backend: "memory" })`. The
-default is `"document"`. Both backends give the policy the same features,
-legal slots and rewards.
+The eight training environments above default to **`"memory"`**. Each
+`reset()` starts a fresh episode without building a game document. To run
+the same training loop with a document, pass `backend: "document"` to the
+constructor, for example `new PokerAEC({ backend: "document" })`. With the
+same seed and actions, both backends give the policy the same features,
+legal slots and rewards. The choice applies to every reset.
 
-For a custom `SessionAEC`, `SessionGym` or `SessionParallel`, select it in
-the match factory: `createMatch: seed => game.create(options, { seed, backend: "memory" })`.
-Each reset starts a fresh episode. Use the [document backend](../api/game-api.md#choose-a-backend)
-if your definition installs Engine policies or observers.
+`VectorizedPoker` accepts the same option. For `SelfPlayManager`, set
+`envConfig.backend`. The [Python bridge](python-bridge.md) uses the AEC
+default unless you pass `--backend document` when starting the server.
+
+`game.create()` and `simulateBatch()` default to **`"document"`**. In a
+custom `SessionAEC`, `SessionGym` or `SessionParallel`, your `createMatch`
+factory chooses the backend. To train in memory, use
+`createMatch: seed => game.create(options, { seed, backend: "memory" })`.
+Use the [document backend](../api/game-api.md#choose-a-backend) for games
+with `install(engine)`. A `createRLAdapter` bound to an existing player
+session uses that match's backend.
 
 ## Host one policy
 

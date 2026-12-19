@@ -146,6 +146,10 @@ export class EnvServer {
     if (!Object.hasOwn(ENV_REGISTRY, this.options.envType)) {
       throw new Error(`Unknown environment type: "${this.options.envType}". Available: ${Object.keys(ENV_REGISTRY).join(", ")}`);
     }
+    const { backend } = this.options.envOptions;
+    if (backend !== undefined && backend !== "memory" && backend !== "document") {
+      throw new Error('Expected episode backend "memory" or "document".');
+    }
     if (this.rateLimit !== false) this.rateLimiter = new RateLimiter(this.rateLimit);
 
     // Create HTTP server with health check endpoint
@@ -457,6 +461,11 @@ function parseArgs(): EnvServerOptions {
         options.envType = args[++i];
         break;
 
+      case "--backend":
+        options.envOptions ??= {};
+        options.envOptions.backend = args[++i] ?? "";
+        break;
+
       case "--verbose":
       case "-v":
         options.verbose = true;
@@ -510,6 +519,7 @@ Usage: npx tsx ai/bridge/server.ts [options]
 Options:
   --port, -p <port>     Port to listen on (default: 9999)
   --env, -e <type>      Environment type (default: blackjack)
+  --backend <type>      Episode backend: memory (default) or document
   --host, -h <host>     Host to bind to (default: 127.0.0.1)
   --verbose, -v         Enable verbose logging
   --agents, -a <num>    Number of agents (blackjack)

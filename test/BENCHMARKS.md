@@ -14,8 +14,10 @@ node --expose-gc --loader ./test/ts-esm-loader.js test/benchmarkReferenceGames.t
   --profile > .cache/reference-games.json
 ```
 
-Omit `--profile` for timing and memory only. Add `--memory` to use disposable
-episodes for checked play, simulation, recording and training. Verified replay
+Omit `--profile` for timing and memory only. The benchmark explicitly selects
+`document` for its control, including training, even though the reference
+environments default to `memory`. Add `--memory` to use disposable episodes
+for checked play, simulation, recording and training. Verified replay
 always builds a document match, including from a memory record. The JSON
 reports `backend` and `replayBackend` separately. Memory episodes have no
 binary save measurement. Append one game ID to run just

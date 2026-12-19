@@ -57,11 +57,14 @@ match or [batch](#simulation-and-replay). `simulateMatch()` uses the
 supplied match. Both backends run the same checked moves, rules, random
 streams and seat projections.
 
-- **Document** (default): `GameInstance` adds an Engine, local action
-  history, `fork()`, `snapshot()`, `persist()` and `compact()` to the
-  common host API. Use it for live rooms and games with `install(engine)`.
+- **Document** (default for `game.create()` and `simulateBatch()`):
+  `GameInstance` adds an Engine, local action history, `fork()`, `snapshot()`,
+  `persist()` and `compact()` to the common host API. Use it for live rooms
+  and games with `install(engine)`.
 - **Memory**: `GameEpisode` keeps the current position and cursor for a
-  disposable run. With `record: true`, it also retains the accepted decisions.
+  disposable run. This is the default for the
+  [reference training environments](../ai/rl-environments.md#train-in-memory).
+  With `record: true`, it also retains the accepted decisions.
   Export the record before closing. `game.replay(record)` verifies it and
   returns a **document** match that can continue, fork or save.
   A definition with `install` fails before setup in memory mode.

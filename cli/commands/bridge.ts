@@ -62,6 +62,10 @@ function parseArgs(args: string[]): BridgeOptions | null {
         options.envType = args[++i];
         break;
 
+      case '--backend':
+        options.envOptions.backend = args[++i] ?? '';
+        break;
+
       case '--host':
         options.host = args[++i];
         break;
@@ -170,6 +174,7 @@ USAGE:
 OPTIONS:
   -p, --port <port>     Port to listen on (default: 9999)
   -e, --env <type>      Environment type (default: blackjack)
+      --backend <type>  Episode backend: memory (default) or document
       --host <host>     Host to bind to (default: 127.0.0.1)
   -v, --verbose         Enable verbose logging
   -s, --seed <num>      Random seed

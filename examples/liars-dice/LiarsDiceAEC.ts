@@ -78,7 +78,7 @@ export class LiarsDiceAEC extends SessionAEC<LiarsDicePlayerView, LiarsDiceMoves
 
   constructor(config: LiarsDiceAECConfig = {}) {
     const options = diceConfig(config);
-    const { backend } = config;
+    const { backend = "memory" } = config;
     super({
       players: Array.from({ length: options.numPlayers }, (_, i) => seatId(i)),
       seed: config.seed ?? undefined,

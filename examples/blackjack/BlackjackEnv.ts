@@ -106,7 +106,8 @@ export function blackjackRL(mode: "gym" | "aec" = "gym"): RLPlayerOptions<Blackj
 
 export class BlackjackEnv extends SessionGym<BlackjackView, BlackjackMoves> {
   constructor({
-    agentName = "Agent", initialBankroll = 1000, numDecks = 6, baseBet = 10, allowSurrender = true, seed, backend,
+    agentName = "Agent", initialBankroll = 1000, numDecks = 6, baseBet = 10,
+    allowSurrender = true, seed, backend = "memory",
   }: BlackjackEnvConfig = {}) {
     super({
       player: agentName, policy: blackjackRL(), seed, invalidReward: -0.1,

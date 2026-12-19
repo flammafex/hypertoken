@@ -95,10 +95,13 @@ Memory episodes reached **2.41× simulation** and **1.92× training** over
 the remeasured Phase 8.3 control, with matching records and rewards in
 all seven games. See `docs/TESTING.md` for the matched measurements.
 
-Document matches remain the default for live hosts, installed policies,
-saves, branching and sync. Replaying a memory record creates a verified
-document match. Both backends must pass the same game and batch conformance
-checks before release.
+Phase 8.5 makes memory the default for all eight
+[training environments](ai/rl-environments.md#train-in-memory) across the
+seven games, including the AEC environments served by the Python bridge.
+Each accepts an explicit document override. `game.create()` and
+`simulateBatch()` default to document matches. Replaying a memory record
+creates a verified document match. Both backends must pass the same game
+and batch conformance checks before release.
 
 ## Longer-term work
 

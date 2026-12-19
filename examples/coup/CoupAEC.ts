@@ -91,7 +91,7 @@ export function coupRL(): RLPlayerOptions<CoupPlayerView, CoupMoves> {
 
 export class CoupAEC extends SessionAEC<CoupPlayerView, CoupMoves> {
   constructor(config: CoupAECConfig = {}) {
-    const { backend } = config;
+    const { backend = "memory" } = config;
     const numPlayers = playerCount(config);
     super({
       players: Array.from({ length: numPlayers }, (_, i) => seatId(i)),

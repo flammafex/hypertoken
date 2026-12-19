@@ -40,7 +40,7 @@ export interface BlackjackAECConfig {
 export class BlackjackAEC extends SessionAEC<BlackjackView, BlackjackMoves> {
   constructor({
     numAgents = 2, numDecks = 6, initialBankroll = 1000, defaultBet = 10, agentNames,
-    variant = "american", seed, backend,
+    variant = "american", seed, backend = "memory",
   }: BlackjackAECConfig = {}) {
     if (!Number.isInteger(numAgents) || numAgents < 1 || numAgents > 6 || (agentNames && agentNames.length !== numAgents)) {
       throw new RangeError("Expected one to six Blackjack agents and one name per seat");

@@ -65,7 +65,7 @@ export const cuttleRL: RLPlayerOptions<CuttleView, CuttleMoves> = {
 };
 
 export class CuttleAEC extends SessionAEC<CuttleView, CuttleMoves> {
-  constructor({ seed, handLimit = 8, backend }: CuttleAECConfig = {}) {
+  constructor({ seed, handLimit = 8, backend = "memory" }: CuttleAECConfig = {}) {
     super({
       players: [seatId(0), seatId(1)], seed: seed ?? undefined, policy: cuttleRL,
       createMatch: next => cuttle.create({ handLimit }, { seed: next, backend }),

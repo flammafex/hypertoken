@@ -93,6 +93,10 @@ available via `git log`.
 - Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.
 
 ### Changed
+- All eight reference training environments now default to in-memory episodes.
+  Pass `backend: "document"` in the environment configuration or `--backend document`
+  to the Python bridge to use a document. `game.create()` and `simulateBatch()`
+  still default to `"document"`.
 - `defineGame()` reuses validated positions and seat menus within a document
   revision. Keep observation callbacks deterministic and free of side effects.
   Public reads remain detached and frozen. Match setup uses fewer document

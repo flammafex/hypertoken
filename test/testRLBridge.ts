@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-import { deepStrictEqual, strictEqual } from "node:assert";
+import { deepStrictEqual, rejects, strictEqual } from "node:assert";
 import { once } from "node:events";
 import { WebSocket } from "ws";
 import { EnvServer } from "../ai/bridge/server.js";
@@ -44,6 +44,16 @@ async function request(socket: WebSocket, command: Command): Promise<Response> {
   const [data] = await response;
   return JSON.parse(data.toString()) as Response;
 }
+
+await test("bridge rejects unknown backends before listening", async () => {
+  const server = new EnvServer({ port: 0, envOptions: { backend: "mem" } });
+  try {
+    await rejects(server.start(), /backend.*memory.*document/);
+    strictEqual(server.port, undefined);
+  } finally {
+    server.stop();
+  }
+});
 
 await test("bridge reset, step, terminal reward and independent connections", async () => {
   const server = new EnvServer({ port: 0, envType: "blackjack", envOptions: { numAgents: 1 }, apiToken: "smoke-test" });
@@ -221,7 +231,7 @@ await test("Hanabi: hints update only the right slots and waiting seats share th
 await test("Poker: extended policy slots, all-in response and a new hand after settlement", async () => {
   const server = new EnvServer({
     port: 0, envType: "poker", apiToken: "smoke-test",
-    envOptions: { richObservations: true, extendedActions: true },
+    envOptions: { backend: "document", richObservations: true, extendedActions: true },
   });
   await server.start();
   const socket = new WebSocket(`ws://127.0.0.1:${server.port}?token=smoke-test`);
@@ -229,6 +239,7 @@ await test("Poker: extended policy slots, all-in response and a new hand after s
     await once(socket, "open");
     const meta = await request(socket, { cmd: "env_info" });
     assert("observation_spaces" in meta, "spaces available before reset");
+    strictEqual(meta.env_options.backend, "document");
     const [button, blind] = meta.possible_agents;
     strictEqual(meta.action_spaces[button].n, 10);
     deepStrictEqual(meta.observation_spaces[blind].shape, [73]);

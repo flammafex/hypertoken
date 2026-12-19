@@ -34,6 +34,11 @@ with HyperTokenAECEnv("ws://127.0.0.1:9999") as env:
 
 The bridge hosts Blackjack, Poker, Hanabi, Coup, Cuttle, and Liar's Dice; see [RL environments](rl-environments.md) for details. A client controls the entire episode. Player observations hide game-specific private information from a policy, but the connection can query **any seat**. This is not a human multiplayer service or a confidentiality boundary between independent policies.
 
+Episodes run in memory by default. To use a game document for every reset,
+start the server with `npm run bridge -- --env hanabi --players 3 --backend document`.
+The server chooses the [backend](rl-environments.md#train-in-memory) for all
+connections. The Python training loop is the same either way.
+
 For [Poker](../examples/poker.md#train-a-policy), start
 `npm run bridge -- --env poker --rich --extended --shaped`. This selects
 73 features, 10 policy slots and shaped rewards. With `--chips 1` the
