@@ -29,6 +29,18 @@ export interface PlayerObservation<View, Moves> {
   readonly legalMoves: readonly GameMove<Moves>[];
 }
 
+/** Host-only priority order. Eligibility alone doesn't guarantee a decision. */
+export function firstPlayable<Frame>(
+  activePlayers: readonly string[],
+  read: (player: string) => Frame,
+  hasChoice: (frame: Frame) => boolean,
+): Frame | undefined {
+  for (const player of activePlayers) {
+    const frame = read(player);
+    if (hasChoice(frame)) return frame;
+  }
+}
+
 export interface ObservationDefinition<State, Moves, View extends object> {
   /** All seats allowed to observe this position, including players waiting to act. */
   readonly players: (state: DeepReadonly<State>) => readonly string[];

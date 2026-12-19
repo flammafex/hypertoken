@@ -41,7 +41,7 @@ draw. Use it to reproduce an existing seed-to-layout mapping, as in
 
 | Call on the compiled game | Result |
 | --- | --- |
-| `await game.create(options, { seed, record, backend })` | Fresh match. The second argument and its fields are optional. `seed` is a uint32; `record` defaults to `false` and `backend` to `"document"`. Use `undefined` for absent options. |
+| `await game.create(options, { seed, record, backend })` | Fresh match. The second argument and its fields are optional. `seed` is a uint32; `record` must be a boolean (default `false`) and `backend` defaults to `"document"`. Invalid options reject before setup. Use `undefined` for absent options. |
 | `game.restore(snapshot)` | New match with the snapshot's position, cursor and local Engine history. Synchronous. |
 | `await game.resume(storage, name)` | New match from a stored document, or `null` if missing. The name defaults to `"autosave"`. |
 | `await game.replay(record)` | New recorded match after verifying setup and every accepted decision. Pass the parsed record. |

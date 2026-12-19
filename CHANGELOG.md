@@ -10,6 +10,11 @@ available via `git log`.
 
 ## [Unreleased]
 
+### Fixed
+- `SessionAEC` skips empty menus in host priority order and releases stalled
+  or failed episodes without publishing partial transitions.
+- `game.create()` rejects non-boolean recording options before setup.
+
 ### Added
 - `game.create()` and `simulateBatch()` accept `backend: "memory"` for
   disposable games and RL episodes. They use the same checked moves and

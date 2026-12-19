@@ -19,7 +19,7 @@ import type { CompiledGame, GameBackend, GameEpisode, GameMove, GameObservations
 import { episodeEngines } from "./EpisodeSession.js";
 import { isUint32, runWithRandom, type GameRandom } from "./GameRandom.js";
 import { copySetupOptions, gameFingerprint, type GameDecision, type GameRecord, type GameRecordValue } from "./GameRecord.js";
-import type { PlayerObservation } from "./PlayerObservation.js";
+import { firstPlayable, type PlayerObservation } from "./PlayerObservation.js";
 import { isPlainObject } from "./gameData.js";
 
 /** Choose a zero-based index in this seat's current legalMoves. */
@@ -107,13 +107,7 @@ export async function simulateMatch<State, Moves, View extends object>(
         if (status.phase === "finished") return { status: "finished", winners: status.winners, decisionCount };
         const { activePlayers } = status;
         if (decisionCount === maxDecisions) return { status: "limit", activePlayers, decisionCount };
-        for (const player of activePlayers) {
-          const candidate = match.observe(player);
-          if (candidate.legalMoves.length) {
-            observation = candidate;
-            break;
-          }
-        }
+        observation = firstPlayable(activePlayers, match.observe, frame => frame.legalMoves.length > 0);
         if (!observation) return { status: "stalled", activePlayers, decisionCount };
       } catch (error) {
         return { status: "failed", stage: "observation", message: message(error), decisionCount };

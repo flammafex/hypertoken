@@ -138,10 +138,14 @@ under `examples/` in the checkout.
   integer seed to the factory. Without a seed the game chooses one. Bindings
   use `fromStart`. If setup ends the match, `agents` is empty immediately:
   call `last(name)` for each seat's reward and info without a step.
-- `agentSelection()` follows the first ID in the host's `match.status().activePlayers`,
-  even when `privateTurns` limits what a policy sees.
+- Like simulation, `agentSelection()` follows the first seat with a legal
+  choice in `match.status().activePlayers`, even with `privateTurns`.
   Only this seat has a nonempty mask, even if several players could
   [answer a claim](../examples/coup.md#response-windows) in the live match.
+- If nobody can act in a playing position, the host reports a stalled episode.
+  A stall or a failed transition (including encoding, reward or info) closes
+  the match and clears the episode results. Start again with `reset()`.
+  Accepted moves stay committed. An overlapping operation rejects as busy.
 - Implement `render()`. Rewards and infos come from `policy`, so a single
   seat and the full episode report the same values.
 - Without `policy.reward`, the host adds each seat's result once at the

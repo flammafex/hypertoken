@@ -15,7 +15,7 @@
  */
 
 import { deepStrictEqual, rejects, strictEqual, throws } from "node:assert";
-import { defineGame, type GameBackend, type GameInstance } from "hypertoken-monorepo";
+import { defineGame, simulateMatch, type GameBackend, type GameInstance } from "hypertoken-monorepo";
 import { mulberry32, RuleEngine } from "hypertoken-monorepo/engine";
 import { SessionAEC, SessionGym, SessionParallel } from "hypertoken-monorepo/rl";
 import type { Observation, Space } from "../ai/interface/Gym.js";
@@ -233,6 +233,91 @@ async function main(): Promise<void> {
     strictEqual(matches[2].engine.isClosed, true);
     throws(() => env.observe("player_0"));
   });
+
+  for (const backend of ["document", "memory"] as const) {
+    await test(`SessionAEC (${backend}) follows playable priority and discards incomplete turns`, async () => {
+      const players = ["A", "B"];
+      let fail: "reward" | "info" | "encode" | "stall" | undefined;
+      const game = defineGame({
+        id: "priority", setup: () => ({ done: false }),
+        moves: { take: { apply: () => ({ done: true }) } },
+        observations: {
+          players: () => players, privateTurns: true,
+          status: s => s.done && fail !== "stall" ? { phase: "finished", winners: ["B"] }
+            : { phase: "playing", activePlayers: players },
+          view: ({ state }) => state,
+          legalMoves: ({ player, view }) => player === "B" && !view.done ? [{ type: "take" }] : [],
+        },
+      });
+      const create = () => game.create(undefined, { seed: 7, backend, record: true });
+      const simulated = await create();
+      deepStrictEqual(await simulateMatch(simulated, { agents: { B: () => 0 }, maxDecisions: 1 }),
+        { status: "finished", winners: ["B"], decisionCount: 1 });
+      await simulated.close();
+      let commits = 0;
+      let closes = 0;
+      class Host extends SessionAEC<{ done: boolean }, { take: void }> {
+        constructor() {
+          super({
+            players,
+            async createMatch() {
+              const match = await create();
+              return {
+                ...match,
+                async close() {
+                  commits += match.exportRecord().decisions.length;
+                  await match.close();
+                  closes++;
+                },
+              };
+            },
+            policy: {
+              actionCount: 2, observationSize: 1, actionId: () => 1,
+              encode({ player, view }) {
+                if (player === "B" && view.done && fail === "encode") throw new Error("private");
+                return [Number(view.done)];
+              },
+              reward({ after }) {
+                if (after.player === "B" && after.view.done && fail === "reward") throw new Error("private");
+                return after.view.done ? 1 : 0;
+              },
+              info({ after }) {
+                if (after.player === "B" && after.view.done && fail === "info") throw new Error("private");
+                return { done: after.view.done };
+              },
+            },
+          });
+        }
+        render() {}
+      }
+      const env = new Host();
+      for (fail of ["reward", "info", "encode", "stall"] as const) {
+        await env.reset();
+        strictEqual(env.agentSelection(), "B");
+        deepStrictEqual(env.actionMask("A"), [false, false]);
+        deepStrictEqual(env.actionMask("B"), [false, true]);
+        await env.step(0);
+        await rejects(env.step(1), fail === "stall" ? /stalled/ : /unavailable/);
+        deepStrictEqual(env.agents, []);
+        deepStrictEqual(env.rewards(), {});
+        deepStrictEqual(env.cumulativeRewards(), {});
+        deepStrictEqual(env.terminations(), {});
+        deepStrictEqual(env.infos(), { A: {}, B: {} });
+        throws(() => env.observe("A"));
+        await rejects(env.step(1), /Reset/);
+      }
+      deepStrictEqual([commits, closes], [4, 4]);
+      fail = undefined;
+      await env.reset();
+      const step = env.step(1);
+      await Promise.all([rejects(env.reset(), /busy/), rejects(env.close(), /busy/), rejects(env.step(1), /busy/)]);
+      await step;
+      strictEqual(env.last("A").reward, 1);
+      strictEqual(env.last("B").reward, 1);
+      await env.close();
+      deepStrictEqual([commits, closes], [5, 5]);
+    });
+  }
 
   await test("SessionAEC credits a waiting seat once when the next decision is private", async () => {
     type View = { points: number };

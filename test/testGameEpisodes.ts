@@ -25,6 +25,18 @@ import { hashes, workloads } from "./referenceWorkloads.js";
 const config = { backend: "memory", seed: 12, record: true } as const;
 const input = { secret: "host" };
 
+await test("only batches accept unfinished; invalid recording options fail before setup", async () => {
+  let setups = 0;
+  const game = defineGame({ id: "check-record", setup() { setups++; return {}; }, moves: {} });
+  for (const backend of ["document", "memory"] as const) {
+    for (const record of [null, 1, "true", "unfinished"]) {
+      // @ts-expect-error JavaScript callers also receive a configuration error
+      await rejects(game.create(undefined, { backend, record }), /record must be a boolean/);
+    }
+  }
+  strictEqual(setups, 0);
+});
+
 await test("memory is explicit; document hooks cannot be silently dropped", async () => {
   let setups = 0, installs = 0;
   const game = defineGame({

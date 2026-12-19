@@ -732,6 +732,7 @@ export function defineGame<State extends object, Moves extends object, Options =
     options: Options, { seed: suppliedSeed, record, backend = "document" }: GameCreateOptions = {},
   ): Promise<BoundEpisode<State, Moves, View>> {
     if (backend !== "memory" && backend !== "document") throw new TypeError("Unknown game backend.");
+    if (record !== undefined && typeof record !== "boolean") throw new TypeError("Game record must be a boolean.");
     if (backend === "memory" && install) throw new Error("Game install requires a document-backed match.");
     const seed = suppliedSeed === undefined ? generateGameSeed() : suppliedSeed;
     if (!isUint32(seed)) throw new TypeError("Game seed must be an unsigned 32-bit integer (uint32).");

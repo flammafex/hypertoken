@@ -15,7 +15,7 @@
  */
 
 import type { PlayerAdapter } from "../../engine/PlayerAdapter.js";
-import type { GameStatus, PlayerObservation } from "../../engine/PlayerObservation.js";
+import { firstPlayable, type GameStatus, type PlayerObservation } from "../../engine/PlayerObservation.js";
 import type { ActionID, Observation, Space } from "./Gym.js";
 import { AECEnvironment } from "./PettingZoo.js";
 import { createRLAdapter, type RLPlayerFrame } from "./RLPlayer.js";
@@ -24,10 +24,11 @@ import { closeEpisode, episodePlayers, episodeSeed, featureSpace, type Episode, 
 /** Custom reward and info callbacks see successive frames even while a seat waits. */
 export type SessionAECOptions<View, Moves> = SessionOptions<View, Moves>;
 
-/** Turn-based host for defined games. The first active seat answers each decision. */
+/** Turn-based host for defined games. The first eligible seat with choices acts. */
 export abstract class SessionAEC<View, Moves> extends AECEnvironment {
   private readonly seats = new Map<string, { adapter: PlayerAdapter<RLPlayerFrame>; frame?: RLPlayerFrame }>();
   private match?: Episode<View, Moves>;
+  private busy = false;
   /** Infos stay empty until the first accepted step, or the end of a match settled in setup. */
   private reported = false;
 
@@ -46,9 +47,11 @@ export abstract class SessionAEC<View, Moves> extends AECEnvironment {
 
   async reset(seed = this.options.seed): Promise<void> {
     const next = episodeSeed(seed);
-    await this.close();
-    this.match = await this.options.createMatch(next);
+    if (this.busy) throw new Error("Episode is busy");
+    this.busy = true;
     try {
+      await this.release();
+      this.match = await this.options.createMatch(next);
       await this.match.whenIdle();
       // Bound as the match is created, each seat's first frame includes setup.
       for (const agent of this._possibleAgents) {
@@ -58,8 +61,10 @@ export abstract class SessionAEC<View, Moves> extends AECEnvironment {
       this.resetState(this._possibleAgents);
       this.updateTurn(this.match.status());
     } catch (error) {
-      await this.close();
+      await this.release();
       throw error;
+    } finally {
+      this.busy = false;
     }
   }
 
@@ -93,16 +98,25 @@ export abstract class SessionAEC<View, Moves> extends AECEnvironment {
   }
 
   async step(action: ActionID): Promise<void> {
+    if (this.busy) throw new Error("Episode is busy");
+    if (!this.match) throw new Error("Reset the environment before playing");
     // A finished episode ignores further steps until the next reset.
     if (this._terminations[this._currentAgent]) return;
     const frame = this.frame(this._currentAgent);
-    if (!frame.actionMask[action]) return;
-    const result = await this.seat(this._currentAgent).adapter.play(frame.menuId, action);
-    if (result.status !== "accepted") throw new Error(`Episode move ${result.status}`);
-    // An attached RuleEngine can still be processing the committed move.
-    await this.match!.whenIdle();
-    this.clearStepRewards();
-    this.updateTurn(this.match!.status(), true);
+    if (!Number.isSafeInteger(action) || !frame.actionMask[action]) return;
+    this.busy = true;
+    try {
+      const result = await this.seat(this._currentAgent).adapter.play(frame.menuId, action);
+      if (result.status !== "accepted") throw new Error(`Episode move ${result.status}`);
+      await this.match.whenIdle();
+      this.updateTurn(this.match.status(), true);
+    } catch (error) {
+      // A committed move or an advanced adapter cannot be retried as the old turn.
+      await this.release();
+      throw error;
+    } finally {
+      this.busy = false;
+    }
   }
 
   /** Each seat's info comes from its own latest frame. */
@@ -111,39 +125,53 @@ export abstract class SessionAEC<View, Moves> extends AECEnvironment {
   }
 
   private updateTurn(status: GameStatus, stepped = false): void {
-    this.reported = stepped || status.phase === "finished";
+    const next = new Map<string, RLPlayerFrame>();
     const { reward, info } = this.options.policy;
-    for (const [agent, seat] of this.seats) {
-      // Only the default terminal signal can skip waiting seats. With either
-      // callback, the previous frame must not depend on which seats a host read.
-      if (status.phase === "playing" && !reward && !info) {
-        seat.frame = undefined;
-        continue;
-      }
-      const frame = seat.adapter.observe();
-      // A private move can leave a waiting seat on exactly the same frame.
-      // Its reward was already credited when that frame first appeared.
-      if (this.reported && frame !== seat.frame) this.addReward(agent, frame.reward);
-      seat.frame = frame;
+    // Compute every needed transition before publishing any part of the turn.
+    // Only the default terminal signal can skip waiting seats.
+    if (status.phase === "finished" || reward || info) {
+      for (const [agent, seat] of this.seats) next.set(agent, seat.adapter.observe());
     }
     if (status.phase === "playing") {
-      const [first] = status.activePlayers;
-      if (!this.seats.has(first)) throw new Error("Expected an active seat in the episode roster");
-      this._currentAgent = first;
-      return;
+      const actor = firstPlayable(status.activePlayers, agent => {
+        const frame = next.get(agent) ?? this.seat(agent).adapter.observe();
+        next.set(agent, frame);
+        return frame;
+      }, frame => frame.actionMask.some(Boolean));
+      if (!actor) throw new Error("Episode stalled: no active seat has a legal action");
+      this._currentAgent = actor.player;
     }
+    this.reported = stepped || status.phase === "finished";
+    this.clearStepRewards();
+    for (const [agent, seat] of this.seats) {
+      const frame = next.get(agent);
+      // A private move can leave a waiting seat on exactly the same frame.
+      // Its reward was already credited when that frame first appeared.
+      if (this.reported && frame && frame !== seat.frame) this.addReward(agent, frame.reward);
+      seat.frame = frame;
+    }
+    if (status.phase === "playing") return;
     // Keep the last actor for terminal reads. A match that ends during setup
     // has none, so select the first seat and report the result immediately.
     for (const agent of this._possibleAgents) this._terminations[agent] = true;
   }
 
-  async close(): Promise<void> {
+  private async release(): Promise<void> {
     const match = this.match;
     this.match = undefined;
     this.seats.clear();
     this.reported = false;
     this._agents = [];
     this._currentAgent = "";
+    this._rewards = {};
+    this._cumulativeRewards = {};
+    this._terminations = {};
+    this._truncations = {};
     await closeEpisode(match);
+  }
+
+  async close(): Promise<void> {
+    if (this.busy) throw new Error("Episode is busy");
+    await this.release();
   }
 }
