@@ -20,6 +20,7 @@ Append a block marked `(continued)` to the named file.
 | [stones.ts](#define-and-play) | `play.ts`, [continue.ts](#continue-a-match), [replay.ts](../concepts/deterministic-replay.md) |
 | [auction.ts](#player-observations) | `observe.ts`, [seats.ts](#player-sessions), [adapters.ts](#player-adapters), [simulate.ts](#simulate-a-match), [batch.ts](#simulate-a-batch), [test-game.ts and recover.ts](../testing-games.md) |
 | [dice.ts](#managed-randomness) | Standalone seeded example |
+| [beacon.ts](#private-decisions-with-inferred-types) | A cooperative guessing game with two private turns |
 
 For the first example, save `stones.ts` and `play.ts`, then run:
 
@@ -126,6 +127,81 @@ keep integers between `Number.MIN_SAFE_INTEGER` and
 `Number.MAX_SAFE_INTEGER - 1`, inclusive. Use strings for larger identifiers.
 Invalid input fails before the receiving game callback. An invalid result
 discards the staged position and draws without appending a decision.
+Look for a path such as `hands[1].cards[0].cost` in the host error.
+Keep diagnostics on the host: even object keys can reveal a secret.
+
+`parseTokenSetObject` and `loadTokenSetJSON` from `hypertoken-monorepo/engine`
+return frozen plain data. You can return the whole set from `setup`, or use
+`random.shuffle(set.tokens)` for a shuffled copy. Load remote inputs before
+creating a match and pass the data as setup options for reproducible replay.
+The advanced `Token` class is for replicated containers.
+
+## Private decisions with inferred types
+
+In Beacon, the sender knows a number from 0 to 3. They choose which bit
+to reveal. The receiver guesses from the two remaining candidates; a correct
+guess wins for both. The receiver's menu needs only those candidates.
+
+Give `setup` a return type when its initial `[]` or `null` will later hold
+values. Annotate each payload in `apply` (omit the argument for a move with
+no payload). This is enough for inference here. Use a named `GameDefinition`
+when sharing a move map between modules.
+
+```ts
+// beacon.ts
+import { defineGame } from "hypertoken-monorepo";
+
+type Position = {
+  secret: number;
+  candidates: number[];
+  guess: number | null;
+  winners: string[] | null;
+};
+const players = ["sender", "receiver"];
+
+export const beacon = defineGame({
+  id: "beacon",
+  setup(_, { random }): Position {
+    return { secret: random.int(4), candidates: [], guess: null, winners: null };
+  },
+  moves: {
+    reveal: {
+      apply({ state }, bit: number) {
+        const candidates = [0, 1, 2, 3].filter(n => (n & bit) === (state.secret & bit));
+        return { ...state, candidates };
+      },
+    },
+    guess: { apply: ({ state }, guess: number) => ({ ...state, guess }) },
+  },
+  observations: {
+    players: () => players,
+    privateTurns: true,
+    status: state => state.winners !== null
+      ? { phase: "finished", winners: state.winners }
+      : { phase: "playing", activePlayers: [state.candidates.length ? "receiver" : "sender"] },
+    view: ({ player, state }) => ({
+      secret: player === "sender" ? state.secret : null,
+      candidates: state.candidates,
+    }),
+    legalMoves: ({ player, view }) => player === "sender"
+      ? [1, 2].map(payload => ({ type: "reveal" as const, payload }))
+      : view.candidates.map(payload => ({ type: "guess" as const, payload })),
+  },
+  rules: [{
+    name: "score",
+    resolve({ state }) {
+      if (state.guess === null || state.winners !== null) return;
+      return { ...state, winners: state.guess === state.secret ? players : [] };
+    },
+  }],
+});
+```
+
+For small moves, returning `{ ...state, guess }` also makes the change easy
+to see. For a move that edits many nested collections, copy once with
+`const draft = structuredClone(state) as Position`, edit that private copy
+and return it. Cloning copies the entire position, including untouched data.
+The normal validation and rule checks still run before the move commits.
 
 ## How a move resolves
 

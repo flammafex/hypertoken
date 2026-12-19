@@ -13,7 +13,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-import { Token } from "../Token.js";
+import { snapshot, type DeepReadonly } from "../gameData.js";
 import type { IToken } from "../types.js";
 
 export interface TokenSetInput {
@@ -23,12 +23,14 @@ export interface TokenSetInput {
   tokens?: unknown;
 }
 
-export interface ParsedTokenSet {
+type Piece = Pick<IToken, "id" | "label" | "group" | "text" | "meta" | "char" | "kind" | "index">;
+
+export type ParsedTokenSet = DeepReadonly<{
   name: string;
   kind: string;
   description: string;
-  tokens: Token[];
-}
+  tokens: Piece[];
+}>;
 
 type RawToken = Partial<IToken> & {
   suit?: string | null;
@@ -43,7 +45,7 @@ function clean(str: unknown): string {
   return String(str ?? "").trim();
 }
 
-function normalizeTokens(data: TokenSetInput): Token[] {
+function normalizeTokens(data: TokenSetInput): Piece[] {
   const kind = clean(data.kind) || "default";
   if (!Array.isArray(data.tokens))
     throw new Error("Stack JSON must include tokens[]");
@@ -59,22 +61,23 @@ function normalizeTokens(data: TokenSetInput): Token[] {
       explicitIds.add(explicitId);
     }
 
-    return new Token({
-      ...t,
-      // Token defaults a missing id to token-${index}; retain an empty id so
-      // the deterministic slug generation pass below can handle it.
+    return {
       id: explicitId ?? "",
       group: t.group ?? t.suit ?? null,
       label: t.label ?? t.rank ?? t.id ?? `token-${i}`,
+      text: t.text ?? "",
+      meta: t.meta ?? {},
+      char: t.char ?? "□",
       kind,
       index: i,
-    });
+    };
   });
 }
 
 /** Parse an in-memory stack object into a normalized stack structure */
-export function parseTokenSetObject(data: TokenSetInput): ParsedTokenSet {
-  const stack: ParsedTokenSet = {
+export function parseTokenSetObject(input: TokenSetInput): ParsedTokenSet {
+  const data = snapshot(input, { label: "Token set", source: "position" });
+  const stack = {
     name: clean(data.name) || "Untitled Set",
     kind: clean(data.kind) || "default",
     description: clean(data.description) || "",
@@ -96,7 +99,7 @@ export function parseTokenSetObject(data: TokenSetInput): ParsedTokenSet {
       used.add(id);
     }
   }
-  return stack;
+  return snapshot(stack, { label: "Token set", source: "position" });
 }
 
 /** Load and parse a token set from a URL using the supplied or global fetch. */

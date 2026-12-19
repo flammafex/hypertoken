@@ -16,6 +16,9 @@ available via `git log`.
 - `game.create()` rejects non-boolean recording options before setup.
 
 ### Added
+- Host JSON diagnostics identify invalid nested fields. The executable
+  Beacon guide demonstrates private decisions and inferred game types.
+- Token-set loaders return detached, frozen plain data usable in game positions.
 - `game.create()` and `simulateBatch()` accept `backend: "memory"` for
   disposable games and RL episodes. They use the same checked moves and
   private observations as document matches. Replay a recorded episode with

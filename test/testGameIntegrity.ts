@@ -41,6 +41,27 @@ const options = { opponent: 5 };
 const pass = { type: "pass" } as const;
 const command = { player: "Alice", move: pass };
 
+await test("position diagnostics identify a nested field without reading it or publishing it to a seat", async () => {
+  let reads = 0;
+  const bad = { rows: [{ "private.key": { get cost() { reads++; return 1; } } }] };
+  for (const backend of ["document", "memory"] as const) {
+    const broken = defineGame({ id: "bad", setup: () => bad, moves: {} });
+    await rejects(broken.create(undefined, { backend }), /Game position .* At rows\[0\]\["private.key"\]\.cost\./);
+    const game = defineGame({
+      ...sealedBids,
+      moves: { ...sealedBids.moves, pass: { apply: ({ state }) => ({ ...state, ...bad }) } },
+    });
+    const match = await game.create(options, { ...recorded, backend });
+    const seat = match.forPlayer("Alice");
+    const outcome = await seat.play(pass);
+    strictEqual(outcome.status, "failed");
+    ok(!JSON.stringify(outcome).includes("private.key"));
+    deepStrictEqual(match.exportRecord().decisions, []);
+    await match.close();
+  }
+  strictEqual(reads, 0);
+});
+
 await test("all setup inputs and submitted commands require lossless data before game callbacks", async () => {
   let reads = 0;
   let setups = 0;

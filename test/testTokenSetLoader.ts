@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+import { deepStrictEqual, throws } from "node:assert/strict";
+import { defineGame } from "../core/index.js";
 import { loadTokenSetJSON, parseTokenSetObject } from "../core/loaders/tokenSetLoader.js";
 
 let passed = 0;
@@ -71,6 +73,31 @@ await test("parseTokenSetObject generates deterministic IDs for missing IDs", ()
   assert(first.join(",") === "card-spades-ace,card-spades-ace-2,card-hearts-king",
     `missing IDs should use stable slugs, got ${first.join(",")}`);
   assert(first.join(",") === second.join(","), "generated IDs should be deterministic");
+});
+
+await test("loaded sets are isolated JSON positions with stable IDs on both backends", async () => {
+  const meta = { values: [3] };
+  const set = parseTokenSetObject({ kind: "coin", tokens: [
+    { label: "Gold", meta }, { label: "Gold", id: "coin--gold" },
+  ] });
+  meta.values.push(4);
+  deepStrictEqual(set.tokens.map(t => t.id), ["coin--gold-2", "coin--gold"]);
+  deepStrictEqual(set.tokens[0].meta.values, [3]);
+  throws(() => set.tokens[0].meta.values.push(5), TypeError);
+  throws(() => parseTokenSetObject({ tokens: [{ meta: { cost: NaN } }] }), /tokens\[0\]\.meta\.cost/);
+  const game = defineGame({
+    id: "coins", setup: () => set,
+    moves: { draw: { apply: ({ state }) => ({ ...state, tokens: state.tokens.slice(1) }) } },
+  });
+  for (const backend of ["document", "memory"] as const) {
+    const match = await game.create(undefined, { backend, record: true, seed: 8 });
+    deepStrictEqual(match.state, set);
+    await match.play("A", { type: "draw" });
+    const replay = await game.replay(match.exportRecord());
+    deepStrictEqual(replay.state.tokens, [set.tokens[1]]);
+    await replay.close();
+    await match.close();
+  }
 });
 
 await test("loadTokenSetJSON uses the supplied fetch implementation", async () => {

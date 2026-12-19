@@ -77,7 +77,7 @@ export class Stack extends Emitter {
    * @param options - Configuration options
    * @throws Error if session is null/undefined
    */
-  constructor(session: Chronicle, tokens: IToken[] = [], { seed, autoInit = true }: StackOptions = {}) {
+  constructor(session: Chronicle, tokens: readonly IToken[] = [], { seed, autoInit = true }: StackOptions = {}) {
     super();
 
     if (!session) {

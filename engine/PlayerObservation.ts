@@ -125,14 +125,14 @@ export function compileObservations<State extends object, Moves, View extends ob
         privateTurns ? (active ? [player] : []) : [...current.activePlayers],
       ) })
       : Object.freeze({ phase: "finished", winners: Object.freeze([...current.winners]) });
-    const context = Object.freeze({ player, status: disclosed, view: snapshot<View>(visible) });
+    const context = Object.freeze({ player, status: disclosed, view: snapshot<View>(visible, { label: "Player view" }) });
     if (!active) {
       return Object.freeze({ ...context, legalMoves: Object.freeze([]) });
     }
 
     const choices = synchronous(legalMoves(context), "Legal moves");
     if (!Array.isArray(choices)) throw new TypeError("Legal moves must be an array.");
-    const commands = snapshot(choices).map(move => {
+    const commands = snapshot(choices, { label: "Legal moves" }).map(move => {
       if (!isPlainObject(move)) throw new TypeError("Legal moves must be plain objects.");
       const { type, payload } = move;
       if (!hasMove(type)) {

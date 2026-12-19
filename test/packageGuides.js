@@ -135,6 +135,8 @@ export async function checkPackageGuides(root, directory, run) {
   ], work);
 
   const output = name => run(process.execPath, [name], work).trim().split(/\r?\n/);
+  await copyFile(join(root, "test/playBeacon.mjs"), join(work, "out/playBeacon.mjs"));
+  deepStrictEqual(output("out/playBeacon.mjs"), ["64 Beacon cases passed"]);
   deepStrictEqual(output("draw.mjs"), ["Dealt: King of hearts"]);
   const firstGame = output("first-game.mjs");
   deepStrictEqual(firstGame, ["Take 1 or Take 2", "Bo won in 2 moves."]);
