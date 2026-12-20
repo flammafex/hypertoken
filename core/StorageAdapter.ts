@@ -28,11 +28,11 @@
  * - MemoryAdapter (testing) — in-memory storage for tests
  *
  * Usage:
- *   import { FilesystemAdapter } from './storage/FilesystemAdapter.js';
+ *   import { FilesystemAdapter } from 'hypertoken-monorepo/storage/filesystem';
  *
- *   const adapter = new FilesystemAdapter({ dir: './saves' });
- *   await engine.persist(adapter, 'my-game');
- *   await engine.resume(adapter, 'my-game');
+ *   engine.useStorage(new FilesystemAdapter({ dir: './saves' }));
+ *   await engine.persist('my-game');
+ *   await engine.resume('my-game');
  */
 
 /**
@@ -43,7 +43,7 @@ export interface SaveMetadata {
   name: string;
   /** Timestamp when saved (ms since epoch) */
   timestamp: number;
-  /** HyperToken version that created this save */
+  /** Save format version written by the adapter */
   version: string;
   /** Optional description */
   description?: string;
@@ -98,6 +98,6 @@ export interface StorageAdapter {
 }
 
 /**
- * Current HyperToken version for save compatibility.
+ * Save format version used by the built-in adapters, independent of the package version.
  */
 export const STORAGE_VERSION = '1.0.0';
