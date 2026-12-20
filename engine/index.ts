@@ -31,7 +31,7 @@ export {
 
 export {
   Engine, DispatchError, type DispatchErrorCode, type DispatchFailure, type DispatchOutcome,
-  type DispatchSuccess, type EngineNetworkOptions, type EngineOptions, type IActionProfiler,
+  type DispatchSuccess, type EngineNetworkOptions, type EngineOptions, type IActionProfiler, type ActionObserver,
 } from "./Engine.js";
 export type { IEngineSnapshot } from "./types.js";
 export { Action, type ActionOptions } from "./Action.js";
@@ -39,9 +39,7 @@ export {
   hasAction, listActions, listActionsByCategory, registerAction, unregisterAction,
   type ActionExecutionContext, type ActionHandler,
 } from "./actions.js";
-export { Agent, type AgentOptions, type IAgent } from "./Agent.js";
 export { GameLoop } from "./GameLoop.js";
-export { Policy, type PolicyCondition, type PolicyEffect, type PolicyOptions } from "./Policy.js";
 export { RuleEngine, type Rule, type RuleCondition, type RuleSequence } from "./RuleEngine.js";
 export { Script, type RunOptions, type ScriptJSON, type ScriptStep } from "./Script.js";
 export {

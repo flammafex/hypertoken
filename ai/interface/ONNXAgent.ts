@@ -14,81 +14,45 @@
  * limitations under the License.
  */
 
-/*
- * interface/ONNXAgent.ts
- * Run trained ONNX policies in browser/Node.js
- *
- * Implements the IAgent interface so it can be used with HyperToken's
- * Agent system for autonomous play.
- *
- * Usage:
- *   const agent = new ONNXAgent();
- *   await agent.load('/models/blackjack_policy.onnx');
- *
- *   // Use with Agent
- *   const player = new Agent('Bot', { agent });
- *   await player.think(engine);  // Bot makes decision via ONNX inference
- */
-
 import { Emitter } from "../../core/events.js";
-import type { Engine } from "../../engine/Engine.js";
-import type { Agent } from "../../engine/Agent.js";
-import type { IAgent } from "../../engine/Agent.js";
-import type { Observation } from "./Gym.js";
+import type { SimulationAgent } from "../../engine/GameSimulation.js";
+import { createRLDecision, type RLPlayerFrame, type RLPlayerOptions } from "./RLPlayer.js";
 
-// ONNX Runtime types (loaded dynamically)
 interface OrtInferenceSession {
-  inputNames: string[];
-  outputNames: string[];
+  inputNames: readonly string[];
+  outputNames: readonly string[];
   run(feeds: Record<string, unknown>): Promise<Record<string, { data: Float32Array }>>;
   release?(): Promise<void>;
 }
 
-interface OrtTensorConstructor {
-  new (type: string, data: Float32Array, dims: number[]): unknown;
+interface OrtModule {
+  InferenceSession: { create(path: string): Promise<OrtInferenceSession> };
+  Tensor: new (type: string, data: Float32Array, dims: number[]) => unknown;
 }
 
-interface OrtModule {
-  InferenceSession: {
-    create(path: string): Promise<OrtInferenceSession>;
-  };
-  Tensor: OrtTensorConstructor;
+interface LoadedModel {
+  ort: OrtModule;
+  session: OrtInferenceSession;
+  metadata: ONNXMetadata | null;
+  pending: Set<Promise<unknown>>;
+}
+
+async function release(model?: LoadedModel) {
+  if (!model) return;
+  await Promise.allSettled(model.pending);
+  await model.session.release?.();
 }
 
 export interface ONNXAgentOptions {
-  /** Path to .onnx model file */
   modelPath?: string;
-
-  /** Path to metadata JSON (action mappings, etc.) */
   metadataPath?: string;
-
-  /**
-   * Function to extract observation from engine state.
-   * If not provided, uses metadata or requires manual observe() calls.
-   */
-  observationExtractor?: (engine: Engine, agent: Agent) => Observation;
-
-  /**
-   * Action mapping: index -> action type
-   * e.g., { 0: 'blackjack:hit', 1: 'blackjack:stand' }
-   */
-  actionMap?: Record<number, string>;
-
-  /**
-   * Selection strategy for actions
-   * - 'argmax': Always pick highest probability (deterministic)
-   * - 'sample': Sample from probability distribution (stochastic)
-   */
+  /** Sampling requires nonnegative legal weights and a supplied random stream. */
   selectionStrategy?: "argmax" | "sample";
-
-  /** Enable debug logging */
-  debug?: boolean;
 }
 
 export interface ONNXMetadata {
   env?: string;
   actions?: string[];
-  actionMap?: Record<number, string>;
   observationFeatures?: string[];
   observationShape?: number[];
   observation_features?: string[];
@@ -100,350 +64,165 @@ export interface ONNXMetadata {
   };
 }
 
-/**
- * ONNXAgent: Run trained neural network policies in browser/Node.js
- *
- * Implements IAgent interface for use with HyperToken's Agent system.
- * Supports both browser (onnxruntime-web) and Node.js (onnxruntime-node).
- */
-export class ONNXAgent extends Emitter implements IAgent {
-  private session: OrtInferenceSession | null = null;
-  private metadata: ONNXMetadata | null = null;
-  private options: Required<ONNXAgentOptions>;
-  private ort: OrtModule | null = null;
+async function loadRuntime(): Promise<OrtModule> {
+  const browser = typeof window !== "undefined";
+  const existing = browser && (window as Window & { ort?: OrtModule }).ort;
+  if (existing) return existing;
+  const name = browser ? "onnxruntime-web" : "onnxruntime-node";
+  try {
+    return await import(name) as OrtModule;
+  } catch (cause) {
+    throw new Error(`ONNX Runtime unavailable. Install ${name}.`, { cause });
+  }
+}
 
-  /** Whether the model is loaded and ready for inference */
-  public ready: boolean = false;
+async function loadMetadata(path: string): Promise<ONNXMetadata> {
+  if (typeof window === "undefined" && !/^https?:\/\//i.test(path)) {
+    const fsModule = "node:fs/promises";
+    const { readFile } = await import(fsModule) as typeof import("node:fs/promises");
+    return JSON.parse(await readFile(path.startsWith("file:") ? new URL(path) : path, "utf8"));
+  }
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  return response.json();
+}
+
+/** Experimental discrete policy. The host owns the session and submits the choice. */
+export class ONNXAgent extends Emitter {
+  private model?: LoadedModel;
+  private generation = 0;
+  private lifecycle = Promise.resolve();
+  private readonly options: ONNXAgentOptions;
 
   constructor(options: ONNXAgentOptions = {}) {
     super();
+    this.options = { ...options };
+    if (options.selectionStrategy !== undefined && !["argmax", "sample"].includes(options.selectionStrategy)) {
+      throw new TypeError("Invalid ONNX selection strategy.");
+    }
+  }
 
-    this.options = {
-      modelPath: options.modelPath ?? "",
-      metadataPath: options.metadataPath ?? "",
-      observationExtractor:
-        options.observationExtractor ?? this.defaultObservationExtractor.bind(this),
-      actionMap: options.actionMap ?? {},
-      selectionStrategy: options.selectionStrategy ?? "argmax",
-      debug: options.debug ?? false,
+  get ready() { return this.model !== undefined; }
+
+  async load(modelPath = this.options.modelPath, metadataPath = this.options.metadataPath): Promise<void> {
+    if (!modelPath) throw new Error("No model path provided");
+    return this.changeModel(modelPath, metadataPath);
+  }
+
+  dispose(): Promise<void> {
+    return this.changeModel();
+  }
+
+  private changeModel(modelPath?: string, metadataPath?: string): Promise<void> {
+    // Stop accepting work immediately. Serialize creation and release so even a
+    // dispose during replacement waits for *all* previously started sessions.
+    const generation = ++this.generation;
+    const previous = this.model;
+    this.model = undefined;
+    const operation = this.lifecycle.then(async () => {
+      await release(previous);
+      if (!modelPath) {
+        this.emit("agent:disposed", {});
+        return;
+      }
+      if (generation !== this.generation) throw new Error("ONNX model load superseded.");
+      await this.openModel(generation, modelPath, metadataPath);
+    });
+    // A superseded or failed load rejects its own caller, not subsequent work.
+    this.lifecycle = operation.catch(() => {});
+    return operation;
+  }
+
+  private async openModel(generation: number, modelPath: string, metadataPath?: string): Promise<void> {
+    const ort = await loadRuntime();
+    const metadata = metadataPath ? await loadMetadata(metadataPath) : /\.onnx$/.test(modelPath)
+      ? await loadMetadata(modelPath.replace(/\.onnx$/, ".json")).catch(() => null) : null;
+    const session = await ort.InferenceSession.create(modelPath);
+    if (generation !== this.generation) {
+      await session.release?.();
+      throw new Error("ONNX model load superseded.");
+    }
+    this.model = { ort, session, metadata, pending: new Set() };
+    this.emit("agent:loaded", { modelPath });
+  }
+
+  async predict(observation: readonly number[]): Promise<Float32Array> {
+    if (!this.model) throw new Error("Model not loaded. Call load() first.");
+    const model = this.model;
+    const { ort, session } = model;
+    const input = Float32Array.from(observation);
+    if (!input.length || !input.every(Number.isFinite)) throw new TypeError("Expected finite float32 features.");
+    const tensor = new ort.Tensor("float32", input, [1, input.length]);
+    const inference = session.run({ [session.inputNames[0]]: tensor });
+    model.pending.add(inference);
+    try {
+      const output = await inference;
+      if (this.model !== model) throw new Error("ONNX model changed during inference.");
+      const scores = output[session.outputNames[0]]?.data;
+      if (!(scores instanceof Float32Array)) throw new TypeError("Expected a float32 model output.");
+      return scores;
+    } finally {
+      model.pending.delete(inference);
+    }
+  }
+
+  selectAction(scores: Float32Array, mask: readonly boolean[], random?: () => number): number {
+    if (mask.length !== scores.length) throw new RangeError("Expected one score per action slot.");
+    const sample = this.options.selectionStrategy === "sample";
+    let best = -1, total = 0;
+    for (let i = 0; i < scores.length; i++) {
+      if (mask[i] !== true) continue;
+      const value = scores[i];
+      if (!Number.isFinite(value) || (sample && value < 0)) throw new RangeError("Invalid legal action score.");
+      if (best < 0 || value > scores[best]) best = i;
+      total += value;
+    }
+    if (best < 0) throw new Error("No legal action.");
+    if (!sample) return best;
+    if (!total) throw new RangeError("Expected positive legal weight.");
+    if (!random) throw new TypeError("Sampling requires a random source.");
+    const draw = random();
+    if (!(draw >= 0 && draw < 1) || !Number.isFinite(draw)) throw new RangeError("Invalid random draw.");
+    let remaining = draw * total;
+    for (let i = 0; i < scores.length; i++) {
+      if (mask[i] !== true || scores[i] === 0) continue;
+      best = i;
+      remaining -= scores[i];
+      if (remaining < 0) break;
+    }
+    return best;
+  }
+
+  /** Return a policy slot for adapter.play(frame.menuId, slot). */
+  async choose(frame: Pick<RLPlayerFrame, "observation" | "actionMask">, random?: () => number): Promise<number> {
+    const { observation, actionMask } = frame;
+    const mask = [...actionMask];
+    if (!mask.includes(true)) throw new Error("No legal action.");
+    const { generation, model } = this;
+    const scores = await this.predict(observation);
+    if (generation !== this.generation || model !== this.model) throw new Error("ONNX model changed during inference.");
+    const slot = this.selectAction(scores, mask, random);
+    this.emit("agent:decision", { slot });
+    return slot;
+  }
+
+  /** Translate slots back to legal menu indices, retaining parameterized commands. */
+  asSimulationAgent<View, Moves>(
+    options: Pick<RLPlayerOptions<View, Moves>, "observationSize" | "actionCount" | "encode" | "actionId">,
+  ): SimulationAgent<View, Moves> {
+    const project = createRLDecision(options);
+    return async (source, random) => {
+      const frame = project(source);
+      const slot = await this.choose(frame, () => random.next());
+      return source.legalMoves.indexOf(frame.actions[slot]!);
     };
   }
 
-  /**
-   * Load ONNX model (works in both browser and Node.js)
-   *
-   * @param modelPath - Path to .onnx file (overrides constructor option)
-   * @param metadataPath - Path to metadata JSON (overrides constructor option)
-   */
-  async load(modelPath?: string, metadataPath?: string): Promise<void> {
-    const model = modelPath ?? this.options.modelPath;
-    const meta = metadataPath ?? this.options.metadataPath;
-
-    if (!model) {
-      throw new Error("No model path provided");
-    }
-
-    this.ready = false;
-    await this.session?.release?.();
-    this.session = null;
-    this.metadata = null;
-    // Dynamically import ONNX Runtime
-    this.ort = await this.loadONNXRuntime();
-
-    if (this.options.debug) {
-      console.log("Loading ONNX model:", model);
-    }
-
-    // Load model
-    this.session = await this.ort.InferenceSession.create(model);
-
-    // Load metadata if available
-    if (meta) {
-      await this.loadMetadata(meta);
-    } else {
-      // Try to auto-discover metadata (same name, .json extension)
-      const autoMetaPath = model.replace(/\.onnx$/, ".json");
-      if (autoMetaPath !== model) {
-        await this.loadMetadata(autoMetaPath).catch(() => {
-          if (this.options.debug) {
-            console.log("No metadata found at", autoMetaPath);
-          }
-        });
-      }
-    }
-
-    this.ready = true;
-    this.emit("agent:loaded", { modelPath: model });
-
-    if (this.options.debug) {
-      console.log("ONNX model loaded");
-      console.log("   Inputs:", this.session.inputNames);
-      console.log("   Outputs:", this.session.outputNames);
-    }
-  }
-
-  /**
-   * Load metadata from JSON file
-   */
-  private async loadMetadata(metadataPath: string): Promise<void> {
-    try {
-      if (typeof window === "undefined" && !/^https?:\/\//i.test(metadataPath)) {
-        // Use a computed import so browser bundles don't pull in Node APIs.
-        const fsModule = "node:fs/promises";
-        const { readFile } = await import(fsModule) as typeof import("node:fs/promises");
-        const file = metadataPath.startsWith("file:") ? new URL(metadataPath) : metadataPath;
-        this.metadata = JSON.parse(await readFile(file, "utf8")) as ONNXMetadata;
-      } else {
-        const response = await fetch(metadataPath);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        this.metadata = await response.json();
-      }
-
-      // Explicit mappings override metadata.
-      if (Object.keys(this.options.actionMap).length === 0 && this.metadata?.actions) {
-        const map: Record<number, string> = {};
-        this.metadata.actions.forEach((action, i) => {
-          map[i] = action;
-        });
-        this.metadata.actionMap = { ...map, ...this.metadata.actionMap };
-      }
-
-      if (this.options.debug) {
-        console.log("Loaded metadata:", this.metadata);
-      }
-    } catch (e) {
-      if (this.options.debug) {
-        console.log("Could not load metadata from", metadataPath);
-      }
-      throw e;
-    }
-  }
-
-  /**
-   * Load ONNX Runtime (handles browser vs Node.js)
-   */
-  private async loadONNXRuntime(): Promise<OrtModule> {
-    // Check if we're in browser or Node.js
-    const isBrowser = typeof window !== "undefined";
-
-    if (isBrowser) {
-      // Browser: use onnxruntime-web
-      // First check if it's already loaded via script tag
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      const win = window as any;
-      if (win.ort) {
-        return win.ort as OrtModule;
-      }
-
-      // Try dynamic import (onnxruntime-web is an optional peer dependency)
-      try {
-        // @ts-ignore - optional dependency, may not be installed
-        const ort = await import("onnxruntime-web");
-        return ort as unknown as OrtModule;
-      } catch {
-        throw new Error(
-          "ONNX Runtime not found. Add to your HTML:\n" +
-            '<script src="https://cdn.jsdelivr.net/npm/onnxruntime-web/dist/ort.min.js"></script>'
-        );
-      }
-    } else {
-      // Node.js: use onnxruntime-node (optional peer dependency)
-      try {
-        // @ts-ignore - optional dependency, may not be installed
-        const ort = await import("onnxruntime-node");
-        return ort as unknown as OrtModule;
-      } catch {
-        throw new Error(
-          "ONNX Runtime not found. Install with:\n" + "npm install onnxruntime-node"
-        );
-      }
-    }
-  }
-
-  /**
-   * Run inference on observation
-   *
-   * @param observation - Numeric observation array
-   * @returns Action probabilities (for discrete) or action values (for continuous)
-   */
-  async predict(observation: Observation): Promise<Float32Array> {
-    if (!this.session || !this.ort) {
-      throw new Error("Model not loaded. Call load() first.");
-    }
-
-    // Create tensor from observation
-    const inputTensor = new this.ort.Tensor(
-      "float32",
-      Float32Array.from(observation),
-      [1, observation.length]
-    );
-
-    // Run inference
-    const inputName = this.session.inputNames[0];
-    const outputName = this.session.outputNames[0];
-
-    const results = await this.session.run({ [inputName]: inputTensor });
-    const output = results[outputName];
-
-    return output.data as Float32Array;
-  }
-
-  /**
-   * Select action index from probabilities
-   *
-   * @param probs - Action probabilities from model
-   * @returns Selected action index
-   */
-  selectAction(probs: Float32Array): number {
-    if (this.options.selectionStrategy === "sample") {
-      return this.sampleFromDistribution(probs);
-    } else {
-      return this.argmax(probs);
-    }
-  }
-
-  /**
-   * IAgent interface: Make a decision based on current game state
-   *
-   * @param engine - The game engine
-   * @param agent - The agent making the decision
-   * @returns Action object { type, payload } or null
-   */
-  async think(engine: Engine, agent: Agent): Promise<{ type: string; payload: unknown } | null> {
-    if (!this.ready) {
-      console.warn("ONNXAgent: Model not loaded");
-      return null;
-    }
-
-    try {
-      // Extract observation
-      const observation = this.options.observationExtractor(engine, agent);
-
-      if (this.options.debug) {
-        console.log("Observation:", observation);
-      }
-
-      // Run inference
-      const probs = await this.predict(observation);
-
-      if (this.options.debug) {
-        console.log("Action probabilities:", Array.from(probs));
-      }
-
-      // Select action
-      const actionIndex = this.selectAction(probs);
-      const actionType = this.getActionMap()[actionIndex];
-
-      if (!actionType) {
-        console.warn(`ONNXAgent: No action mapping for index ${actionIndex}`);
-        return null;
-      }
-
-      if (this.options.debug) {
-        console.log("Selected action:", actionIndex, "->", actionType);
-      }
-
-      this.emit("agent:decision", {
-        observation,
-        probs: Array.from(probs),
-        actionIndex,
-        actionType,
-      });
-
-      return { type: actionType, payload: {} };
-    } catch (error) {
-      console.error("ONNXAgent inference error:", error);
-      this.emit("agent:error", { error });
-      return null;
-    }
-  }
-
-  /**
-   * Default observation extractor (override or provide custom)
-   */
-  private defaultObservationExtractor(_engine: Engine, _agent: Agent): Observation {
-    // This is a fallback - users should provide a custom extractor
-    console.warn(
-      "ONNXAgent: Using default observation extractor. " +
-        "Consider providing a custom observationExtractor for your environment."
-    );
-
-    // Return empty observation - will likely fail
-    return [];
-  }
-
-  // --- Utility methods ---
-
-  /**
-   * Find index of maximum value in array
-   */
-  private argmax(arr: Float32Array): number {
-    let maxIdx = 0;
-    let maxVal = arr[0];
-    for (let i = 1; i < arr.length; i++) {
-      if (arr[i] > maxVal) {
-        maxVal = arr[i];
-        maxIdx = i;
-      }
-    }
-    return maxIdx;
-  }
-
-  /**
-   * Sample from probability distribution
-   */
-  private sampleFromDistribution(probs: Float32Array): number {
-    const r = Math.random();
-    let cumulative = 0;
-    for (let i = 0; i < probs.length; i++) {
-      cumulative += probs[i];
-      if (r < cumulative) {
-        return i;
-      }
-    }
-    return probs.length - 1;
-  }
-
-  /**
-   * Get model info
-   */
-  getInfo(): { inputs: string[]; outputs: string[]; metadata: ONNXMetadata | null } {
+  getInfo() {
     return {
-      inputs: this.session?.inputNames ?? [],
-      outputs: this.session?.outputNames ?? [],
-      metadata: this.metadata,
+      inputs: [...this.model?.session.inputNames ?? []], outputs: [...this.model?.session.outputNames ?? []],
+      metadata: this.model?.metadata ?? null,
     };
   }
 
-  /**
-   * Get current action mapping
-   */
-  getActionMap(): Record<number, string> {
-    return { ...this.metadata?.actionMap, ...this.options.actionMap };
-  }
-
-  /**
-   * Set action mapping
-   */
-  setActionMap(actionMap: Record<number, string>): void {
-    this.options.actionMap = { ...actionMap };
-  }
-
-  /**
-   * Set observation extractor function
-   */
-  setObservationExtractor(extractor: (engine: Engine, agent: Agent) => Observation): void {
-    this.options.observationExtractor = extractor;
-  }
-
-  /**
-   * Cleanup resources
-   */
-  dispose(): void {
-    void this.session?.release?.().catch(error => this.emit("agent:error", { error }));
-    this.session = null;
-    this.metadata = null;
-    this.ready = false;
-    this.emit("agent:disposed", {});
-  }
 }

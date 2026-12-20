@@ -12,7 +12,7 @@ Relative imports between your own compiled modules still use `.js`.
 | Previous use | Import from |
 | --- | --- |
 | Game definition, player adapters, simulation and replay types | `hypertoken-monorepo` |
-| `Engine`, `Token`, `Stack`, `Space`, `Source`, `Chronicle`, `Emitter`, action helpers and seeded utilities | `hypertoken-monorepo/engine` |
+| `Engine`, `Token`, `Stack`, `Space`, `Source`, `Chronicle`, `Emitter`, `RuleEngine`, action helpers and seeded utilities | `hypertoken-monorepo/engine` |
 | `ConsensusCore`, transports, servers and codecs | `hypertoken-monorepo/network` |
 | `StorageAdapter`, `MemoryAdapter` | `hypertoken-monorepo/storage` |
 | `FilesystemAdapter` or `IndexedDBAdapter` | `hypertoken-monorepo/storage/filesystem` or `hypertoken-monorepo/storage/indexeddb` |
@@ -48,6 +48,30 @@ if you need to test changes locally.
 5. **Check results at the right boundary.** Host results include diagnostics.
    Player results omit them. Narrow MCP replies on `isError`. Copy a
    read-only list before sorting or modifying it.
+
+## Replace legacy agents and policies
+
+| Removed or changed usage | Replacement |
+| --- | --- |
+| `Agent`, `IAgent`, `think(engine)`, or `run(engine)` | A [`SimulationAgent`](agent-api.md#simulation-agents) for simulation, or a `match.forPlayer(id)` session for a live seat. Choose from `legalMoves` and submit with `session.play(move)`; use `match.playChecked(id, move)` on the host. |
+| `Policy` / `engine.registerPolicy(...)` for logging or notifications | `const unsubscribe = engine.observeAction(action => { /* notify */ }, { priority: 10 })`. Call `unsubscribe()` to remove it. To replace it, unsubscribe and register a new callback. |
+| `registerPolicy(...)` for move validation or required consequences | Move validation into the definition's move and required consequences into `rules`. For a registry workflow, validate and apply required writes in the handler; use `dispatchChecked()` for a structured command outcome. |
+| `new RuleEngine(engine)` followed by `engine.useRuleEngine(rules)` | Construct one `new RuleEngine(engine)`; its queue is already attached and included in `await engine.whenIdle()`. |
+| `engine.loop` or assuming loop state exists at construction | For defined games use `match.status()`. For advanced registry play, `const loop = await engine.enableGameLoop(100)` initializes missing loop state without resetting existing state. Recorded matches reject the call. |
+
+The [`agent:*` registry](../action-reference/agent-actions.md) is unchanged in
+purpose: it stores replicated records for resources, tokens and other state.
+It does not register bots or bind a player's seat.
+
+[Action observers](engine-api.md#observe-committed-actions) are synchronous
+post-commit notifications. They get frozen `{ id, type, timestamp }` metadata,
+not the action's payload or result. Higher priorities run first, with ties
+in registration order. Synchronous re-entry is guarded. Registration rejects
+`async` functions; thrown errors or an unexpected promise go to
+`engine:error`. An unexpected promise is not awaited. Use the
+[Rule Engine](../architecture/rule-engine.md) for asynchronous follow-up work,
+not mandatory effects. A `once` claim writes even if its sequence is read-only,
+invalidating a recorded match's journal.
 
 ## Check saved data and records
 

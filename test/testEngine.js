@@ -125,7 +125,7 @@ async function runTests() {
     assert(engine.session === session, "Explicit session should remain canonical");
     assert(engine.stack.session === session && engine.space.session === session && engine.source.session === session,
       "Every supplied component should retain the canonical session");
-    assert(engine.loop.engine === engine, "GameLoop should be created for the canonical Engine");
+    assert(!engine.session.state.gameLoop, "Constructing the Engine should not create a loop");
   });
 
   await runTest("Engine rejects mismatched components before mutating either document", () => {
@@ -191,13 +191,15 @@ async function runTests() {
 
   await runTest("GameLoop queues notifications during listener dispatch", async () => {
     const engine = new Engine();
+    const loop = await engine.enableGameLoop(12);
+    assert(loop.maxTurns === 12 && loop.engine === engine, "Opt-in loop should use the canonical Engine");
     const events = [];
     let nestedDispatch;
-    engine.loop.on("loop:start", () => {
+    loop.on("loop:start", () => {
       events.push("start");
       nestedDispatch = engine.dispatch("game:nextTurn", { agentCount: 1 });
     });
-    engine.loop.on("turn:changed", event => {
+    loop.on("turn:changed", event => {
       events.push(`turn:${event.payload.payload.turn}`);
     });
 
@@ -206,7 +208,11 @@ async function runTests() {
 
     assert(events.join(",") === "start,turn:1",
       `Expected queued notifications to preserve current state order, got ${events.join(",")}`);
-    assert(engine.loop.turn === 1, `Nested listener dispatch should advance to turn 1, got ${engine.loop.turn}`);
+    assert(loop.turn === 1, `Nested listener dispatch should advance to turn 1, got ${loop.turn}`);
+    assert(await engine.enableGameLoop() === loop, "Repeated attachment must preserve the loop");
+    const branch = engine.fork();
+    const before = branch.session.state;
+    assert((await branch.enableGameLoop()).turn === 1 && branch.session.state === before, "Branch reset its loop");
   });
 
   await runTest("token:merge always generates a fresh result id", async () => {

@@ -259,14 +259,14 @@ await test("installing observers preserves recording through simulation, reconst
   strictEqual(observed, 16);
 });
 
-await test("a once claim, observer write or policy write still invalidates a recording", async () => {
-  for (const kind of ["once", "observer", "policy"]) {
+await test("a once claim, reactive rule or local observer write invalidates a recording", async () => {
+  for (const kind of ["once", "rule", "observer"]) {
     const game = defineGame({
       ...sealedBids,
       install(engine) {
         const write = () => engine.dispatch("game:setState", { key: "note", value: true });
-        if (kind === "policy") {
-          engine.registerPolicy("write", { evaluate() { if (!engine.session.state.note) return write(); } });
+        if (kind === "observer") {
+          engine.observeAction(() => { if (!engine.session.state.note) void write(); });
         } else {
           const rules = new RuleEngine(engine);
           engine.useRuleEngine(rules);
@@ -293,7 +293,7 @@ await test("only an outer dispatch can commit game:play, once per decision", asy
   let events = 0;
   let evaluations = 0;
   engine.on("engine:action", () => { events++; });
-  engine.registerPolicy("count", { evaluate() { evaluations++; } });
+  engine.observeAction(() => { evaluations++; });
   // @ts-expect-error direct execution is also blocked for JavaScript consumers
   throws(() => engine.apply(new Action("game:play", command)), /dispatch/);
   registerAction("test:nestedPlay", (_, __, context) => context!.mutate("game:play", command));

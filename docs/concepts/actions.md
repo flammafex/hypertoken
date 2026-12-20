@@ -8,7 +8,7 @@ need a global handler.
 
 ## Engine actions
 
-Actions are immutable commands named with `category:verb`, for example `stack:draw`, `space:place`, `agent:create`, and `game:setState`. `engine.dispatch()` constructs the action, runs the TypeScript `ActionRegistry` handler, records the successful action, emits lifecycle events, and evaluates registered policies.
+Actions are commands named with `category:verb`, for example `stack:draw`, `space:place`, `agent:create`, and `game:setState`. `engine.dispatch()` constructs the action, runs the TypeScript `ActionRegistry` handler, records the successful action, emits lifecycle events, and [notifies observers](../api/engine-api.md#observe-committed-actions).
 
 Dispatch is asynchronous:
 

@@ -79,19 +79,16 @@ export function createRLAdapter<View, Moves>(
   });
 }
 
-/** Internal: keep the exact command for each policy slot alongside the frame that offered it. */
-export function createRLProjection<View, Moves>(
-  options: RLPlayerOptions<View, Moves>, before?: PlayerObservation<View, Moves>,
+/** Seat-only features and slot mapping shared by live adapters and inference. */
+export function createRLDecision<View, Moves>(
+  options: Pick<RLPlayerOptions<View, Moves>, "observationSize" | "actionCount" | "encode" | "actionId">,
 ) {
-  const { observationSize, actionCount, encode, actionId, reward = terminalReward, info } = options;
+  const { observationSize, actionCount, encode, actionId } = options;
   if (!Number.isSafeInteger(observationSize) || observationSize < 1 ||
       !Number.isSafeInteger(actionCount) || actionCount < 1) {
     throw new RangeError("Observation size and action count must be positive integers.");
   }
-  // Rewards accrue from the seat's position when the policy joins. A seat
-  // that only looks on its own turn still collects what happened between.
   return (source: PlayerObservation<View, Moves>) => {
-    const { status, legalMoves } = source;
     const features = adapterValue("RL encoding", () => encode(source));
     if (!Array.isArray(features) || features.length !== observationSize) {
       throw new TypeError(`Expected ${observationSize} observation features.`);
@@ -99,13 +96,25 @@ export function createRLProjection<View, Moves>(
     const observation = [...features];
     if (!observation.every(Number.isFinite)) throw new TypeError("RL features must be finite numbers.");
     const actions = new Array<GameMove<Moves> | undefined>(actionCount).fill(undefined);
-    legalMoves.forEach((move, index) => {
+    source.legalMoves.forEach((move, index) => {
       const id = actionId ? adapterValue("RL action ID", () => actionId(move, source)) : index;
       if (!Number.isSafeInteger(id) || id < 0 || id >= actionCount || actions[id]) {
         throw new RangeError("RL action IDs must be unique integers inside the action space.");
       }
       actions[id] = move;
     });
+    return { actions, observation: Object.freeze(observation), actionMask: Object.freeze(actions.map(Boolean)) };
+  };
+}
+
+/** Rewards accrue from the seat's position when the policy joins. */
+export function createRLProjection<View, Moves>(
+  options: RLPlayerOptions<View, Moves>, before?: PlayerObservation<View, Moves>,
+) {
+  const decide = createRLDecision(options);
+  const { reward = terminalReward, info } = options;
+  return (source: PlayerObservation<View, Moves>) => {
+    const { actions, observation, actionMask } = decide(source);
     const transition = Object.freeze(before ? { before, after: source } : { after: source });
     const signal = adapterValue("RL reward", () => reward(transition));
     if (!Number.isFinite(signal)) throw new TypeError("RL reward must be a finite number.");
@@ -117,8 +126,8 @@ export function createRLProjection<View, Moves>(
     // Advance only once the whole frame is valid, so a failed read loses nothing.
     before = source;
     return {
-      actions, observation: Object.freeze(observation), actionMask: Object.freeze(actions.map(Boolean)),
-      reward: signal, terminated: status.phase === "finished", truncated: false, info: details,
+      actions, observation, actionMask,
+      reward: signal, terminated: source.status.phase === "finished", truncated: false, info: details,
     };
   };
 }

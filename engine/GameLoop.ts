@@ -22,17 +22,6 @@ import { Engine } from "./Engine.js";
 import { IGameLoopState } from "../core/types.js";
 import { IEngineAgent } from "./types.js";
 
-/** Also used when a fresh match initializes its document in one pass. */
-export function initialGameLoop(maxTurns = 100): IGameLoopState {
-  return {
-    turn: 0,
-    running: false,
-    activeAgentIndex: -1,
-    phase: "setup",
-    maxTurns: Number.isFinite(maxTurns) ? maxTurns : 100,
-  };
-}
-
 export class GameLoop extends Emitter {
   engine: Engine;
   delay: number;
@@ -51,15 +40,13 @@ export class GameLoop extends Emitter {
   }> = [];
   private _notifying = false;
 
-  constructor(engine: Engine, { maxTurns = 100, delay = 0 } = {}) {
+  constructor(engine: Engine, { delay = 0 } = {}) {
     super();
     this.engine = engine;
     this.delay = delay;
 
     if (!this.engine.session.state.gameLoop) {
-      this.engine.session.change("init loop", doc => {
-        doc.gameLoop = initialGameLoop(maxTurns);
-      });
+      throw new Error("Initialize loop state with await engine.enableGameLoop().");
     }
 
     // Listen for state changes to trigger events
@@ -83,7 +70,10 @@ export class GameLoop extends Emitter {
   // --- REACTIVE SYNC ---
   private _syncState() {
     const current = this.engine.session.state.gameLoop;
-    if (!current) return;
+    if (!current) {
+      this._lastState = {};
+      return;
+    }
 
     const previous = this._lastState;
     const next = { ...current } as IGameLoopState;

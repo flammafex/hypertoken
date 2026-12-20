@@ -299,8 +299,9 @@ engine.on('net:ready', () => console.log('Connected to server'));
 adopts the first supplied Stack, Space, or Source session. If no component is
 supplied, it creates a Chronicle. Every supplied component must reference that
 same session object exactly; mismatches are rejected before any document
-initialization. Missing Space and GameLoop state are initialized on the
-canonical session, and networking uses that same session.
+initialization. Missing Space state is initialized on the canonical session,
+and networking uses that same session. Registry hosts can opt into a
+replicated turn loop with `await engine.enableGameLoop()`.
 
 ```javascript
 const session = new Chronicle();
@@ -316,7 +317,7 @@ identity and one `state:updated` relay.
 **Key features:**
 - **Action dispatch**: Unified interface for all game operations
 - **Networking**: Built-in P2P and WebSocket support
-- **Policies**: Register game rules that evaluate after each action
+- **Observers**: Subscribe to committed action metadata with `engine.observeAction()`
 - **History**: Undo/redo support
 
 ---
@@ -449,12 +450,12 @@ const engine = new Engine({ source: shoe });
 
 ## Extending HyperToken
 
-HyperToken can be customized with custom actions, rules, policies, and agents. See the [Extending Guide](./EXTENDING.md) for details on:
+See the [Extending Guide](./EXTENDING.md) for details on:
 
 - Registering custom actions
-- Creating game rules with RuleEngine
-- Adding policies that evaluate after each action
-- Building AI agents
+- Queuing optional post-commit work with `RuleEngine`
+- Observing committed actions
+- Building agents that choose from one player's legal moves
 
 ---
 

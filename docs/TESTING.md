@@ -36,8 +36,8 @@ npm run test:random        # Random number generation
 ```bash
 npm run test:engine        # Engine dispatch, actions
 npm run test:script        # Script execution
-npm run test:agent         # Agent system
-npm run test:policy        # Policy evaluation
+npm run test:agent         # Masked inference and replicated agent records
+npm run test:policy        # Observer priority, isolation and reactive queues
 ```
 
 #### Simulation and verified replay
@@ -258,7 +258,7 @@ timeout or mismatch fails the check.
 
 ```bash
 npm run test:unit              # core + engine + exporters
-npm run test:engine-components # script + agent + policy
+npm run test:engine-components # scripts, decision agents, action observers
 npm run test:core-components   # crypto + random
 ```
 
@@ -758,8 +758,9 @@ timings cover the entire episode loop, including resets and cleanup.
 test/
 ├── testCore.js           # Stack, Space, Token basics
 ├── testEngine.js         # Engine dispatch
-├── testAgent.ts          # Agent system
-├── testPolicy.ts         # Policies
+├── testAgent.ts          # Masked inference and replicated agent records
+├── testPolicy.ts         # Local action observers
+├── testModel.ts          # Deterministic JSON modeling and replay
 ├── testSync.ts           # Network sync
 ├── benchmarks.ts         # Performance tests
 └── ts-esm-loader.js      # TypeScript ESM loader

@@ -38,7 +38,8 @@ import { MemoryAdapter, type StorageAdapter } from "hypertoken-monorepo/storage"
 
 | Subpath | Use it for |
 | --- | --- |
-| [`/engine`](engine-api.md) | `Engine`, `Chronicle`, `Token`, `Stack`, `Space`, `Source`, `Emitter`, actions, rules, policies, agents, seeded helpers, token-set loaders, checkpoint attestation |
+| [`/model`](model.md) | Experimental plain-data tokens, ordered collections, zones, draw pools and token-set loaders |
+| [`/engine`](engine-api.md) | `Engine`, `Chronicle`, `Token`, `Stack`, `Space`, `Source`, `Emitter`, actions, observers, `RuleEngine`, `GameLoop`, seeded helpers, token-set loaders, checkpoint attestation |
 | [`/storage`](storage-api.md) | `StorageAdapter`, save types, `STORAGE_VERSION`, `MemoryAdapter` |
 | [`/storage/filesystem`](../persistence/filesystem.md) | `FilesystemAdapter` and options for Node.js |
 | [`/storage/indexeddb`](../persistence/indexeddb.md) | `IndexedDBAdapter` and options for browsers |

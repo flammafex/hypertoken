@@ -18,16 +18,21 @@ const engine = new Engine({
   },
 });
 
-await engine.dispatch("custom:score", { points: 2 });
+const outcome = await engine.dispatchChecked("custom:score", { points: 2 });
+if (!outcome.ok) console.error(outcome.error.message);
 ```
 
 `context.mutate()` invokes another handler under the outer action's history,
-events, and policy evaluation. Use it only while that handler is running.
-Submit player decisions through `match.play()` or `match.playChecked()`;
-`game:play` cannot be a nested mutation. Validate before writing: multiple mutations
-are not a transaction. Forks inherit local handlers, so use the `engine`
-argument to access the current branch. Handler functions aren't saved in
-the document.
+events, and [post-commit notifications](../api/engine-api.md#observe-committed-actions).
+Use it only while that handler is running. Submit player decisions through
+`match.playChecked()` on the host or `session.play()` for one seat; `game:play`
+cannot be a nested mutation. Validate before writing: multiple mutations are
+not a transaction. Forks inherit local handlers, so use the `engine` argument
+to access the current branch. Handler functions aren't saved in the document.
+
+Keep validation and required writes in the handler or the game definition.
+An action observer runs only after the action has succeeded and cannot undo
+that result.
 
 For process-wide registration, `registerAction(type, handler)` and
 `unregisterAction(type)` are available from `hypertoken-monorepo/engine`.

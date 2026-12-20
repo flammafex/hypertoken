@@ -16,4 +16,5 @@ index)`, `removeAt(index)`, `swap(i, j)`, and `reverseRange(i, j)`. They write
 through the shared Chronicle and emit domain events.
 
 For application code using an Engine, prefer the corresponding `stack:*`
-dispatch actions so history, policies, and Engine events remain consistent.
+dispatch actions so history, post-commit observers, and Engine events remain
+consistent.

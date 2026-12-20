@@ -48,26 +48,42 @@ const env = new BlackjackAEC({ numAgents: 1 });
 try {
   await env.reset(42);
   for (const agent of env.agentIteration()) {
-    const probabilities = await policy.predict(env.observe(agent));
-    const mask = env.actionMask(agent);
-    const legal = Array.from(mask.keys()).filter(i => mask[i]);
-    const best = legal.reduce((a, b) => probabilities[b] > probabilities[a] ? b : a);
-    await env.step(best);
+    const slot = await policy.choose({
+      observation: env.observe(agent), actionMask: env.actionMask(agent),
+    });
+    await env.step(slot);
   }
   console.log(env.rewards());
 } finally {
-  env.close();
-  policy.dispose();
+  await env.close();
+  await policy.dispose();
 }
 ```
 
-`predict()` accepts a flat numeric observation and returns the first output tensor's data. `selectAction()` uses `"argmax"` by default, or `"sample"` for normalized probability vectors. It does not mask actions; use your environment's current legality rules as shown above.
+`ONNXAgent` is experimental. `predict()` accepts a flat numeric observation
+and returns the first float32 output. `choose(frame)` requires one score per
+action slot and selects the highest **legal** score, breaking ties by lowest
+slot. An empty mask or invalid legal score is an error. With a live RL adapter,
+keep the frame's menu ID: `await adapter.play(frame.menuId, await policy.choose(frame))`.
+This checks that a delayed prediction still refers to the same choices.
 
-For an Engine-managed agent, supply an `observationExtractor` and an `actionMap` mapping output indexes to **your existing registered action types**. `think(engine, agent)` returns a decision for the engine agent to dispatch. If a game needs payloads or legality checks, adapt the policy decision before dispatch instead of assuming the model's labels are registered engine actions.
+Await `load()` before choosing. Replacing or disposing a model immediately
+stops new predictions and invalidates pending choices before sampling. Both
+operations wait for outstanding inference to finish before releasing its
+session. A failed replacement leaves the agent unloaded.
+
+For `simulateMatch`, pass `policy.asSimulationAgent(rlOptions)` as the seat's
+agent. It uses the same `encode` and `actionId` as `createRLAdapter` and
+translates the chosen slot back into the current menu index, preserving the
+full payload. The model receives only the seat's features. To sample, construct
+`new ONNXAgent({ selectionStrategy: "sample" })`. Legal weights must be
+nonnegative with positive sum. Simulation supplies a per-seat random stream;
+for live play provide a separate seeded `() => number` in `[0, 1)` as the
+second argument to `choose`. Never borrow the game's managed random stream.
 
 ## Metadata and troubleshooting
 
-The exporter writes a same-basename `.json` sidecar containing optional labels and `_export_info` (algorithm, observation shape, action type, and opset). `load()` tries that sidecar automatically, or accepts an explicit path. For Engine-managed actions, explicit mapping entries take precedence over metadata mappings.
+The exporter writes a same-basename `.json` sidecar containing optional labels and `_export_info` (algorithm, observation shape, action type, and opset). `load()` tries that sidecar automatically, or accepts an explicit path. Labels are descriptive; the seat's legal menu determines the commands.
 
 - **Input shape mismatch:** Use the same observation length, feature order, and normalization as training. The 7-feature Blackjack AEC and 19-feature TypeScript Gym observations are not interchangeable.
 - **Output mismatch:** Compare a fixed unmasked sample in Python and TypeScript first, then apply the same legal-action mask and tie-breaking.

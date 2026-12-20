@@ -21,7 +21,6 @@ import type { StorageAdapter } from "../core/StorageAdapter.js";
 import type { HyperTokenState } from "../core/types.js";
 import { Engine } from "./Engine.js";
 import type { BoundMatch, GameSnapshot } from "./GameDefinition.js";
-import { initialGameLoop } from "./GameLoop.js";
 import { GAME_RANDOM_ALGORITHM, isUint32 } from "./GameRandom.js";
 import {
   assertReplayCheckpoint, canonicalJSON, parseGameRecord,
@@ -292,7 +291,7 @@ export function documentGame<State extends object, Moves, View>({
       const session = new Chronicle({
         gameDefinition: { id, version, random: { algorithm: GAME_RANDOM_ALGORITHM, seed } },
         ...(header && { gameRecord: { header: new ImmutableString(JSON.stringify(header)), decisions: [] } }),
-        zoneOrderingVersion: ORDERING_VERSION, gameLoop: initialGameLoop(),
+        zoneOrderingVersion: ORDERING_VERSION,
       });
       const engine = new Engine({ session, localActions });
       try {

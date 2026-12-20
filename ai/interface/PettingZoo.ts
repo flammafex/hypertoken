@@ -94,7 +94,7 @@ export abstract class AECEnvironment {
 
   /**
    * Returns the name of the agent whose turn it currently is.
-   * This should match engine.loop.activeAgent.name in HyperToken.
+   * Defined games use the host schedule and the current legal menus.
    */
   agentSelection(): string {
     return this._currentAgent;

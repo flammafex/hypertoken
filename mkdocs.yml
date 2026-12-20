@@ -79,11 +79,12 @@ nav:
   - API:
       - Overview: api/index.md
       - Game API: api/game-api.md
+      - Modeling tools: api/model.md
       - Engine API: api/engine-api.md
       - Token API: api/token-api.md
       - Stack API: api/stack-api.md
       - Space API: api/space-api.md
-      - Agent API: api/agent-api.md
+      - Decision agents: api/agent-api.md
       - Storage API: api/storage-api.md
       - Network API: api/network-api.md
       - Configuration: api/configuration.md

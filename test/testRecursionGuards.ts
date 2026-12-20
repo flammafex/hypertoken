@@ -20,13 +20,11 @@
  *
  * 1. RuleEngine: reentrant once rules are claimed once, while deferred jobs
  *    remain FIFO and queued cascades can be awaited.
- * 2. Engine policy evaluation: a policy that dispatches an action whenever its
- *    condition holds must NOT recurse synchronously forever (bounded).
+ * 2. An observer cannot recursively notify itself through a nested dispatch.
  */
 
 import { Engine } from '../engine/Engine.js';
 import { RuleEngine } from '../engine/RuleEngine.js';
-import { Policy } from '../engine/Policy.js';
 import { Action } from '../engine/Action.js';
 import { Chronicle } from '../core/Chronicle.js';
 import { MemoryAdapter } from '../core/storage/MemoryAdapter.js';
@@ -239,57 +237,42 @@ await test('RuleEngine: normal non-recursive rule still fires exactly once', asy
 });
 
 // ============================================================================
-// POLICY RECURSION GUARD (I7)
+// OBSERVER RECURSION GUARD
 // ============================================================================
 
-console.log('\n🔒 Policy Recursion Guard Tests\n');
+console.log('\n🔒 Observer Recursion Guard Tests\n');
 
-await test('Engine: policy that dispatches whenever condition holds is bounded', async () => {
+await test('Engine: an observer cannot reenter itself through a synchronous dispatch', async () => {
   registerAction("test:noop3", () => undefined);
 
   const engine = new Engine();
   let effectCount = 0;
 
-  const runawayPolicy = new Policy(
-    "runaway",
-    () => true,
-    (eng: Engine) => {
-      effectCount++;
-      // Dispatch synchronously (not awaited) — this re-enters
-      // _recordSuccessfulAction, which re-evaluates all policies.
-      eng.dispatch("test:noop3", {});
-    }
-  );
-
-  engine.registerPolicy("runaway", runawayPolicy);
+  engine.observeAction(() => {
+    effectCount++;
+    void engine.dispatch("test:noop3", {});
+  });
 
   // Kick off the cascade with a single dispatch.
   await engine.dispatch("test:noop3", {});
 
   // The guard must bound the synchronous recursion instead of stack-overflowing.
-  assert(effectCount > 0, `Policy should have fired at least once (got ${effectCount})`);
-  assert(effectCount <= 10, `Policy recursion should be bounded (fired ${effectCount} times)`);
+  assert(effectCount === 1 && engine.history.length === 2, "Observer should skip its own nested action");
 
   unregisterAction("test:noop3");
 });
 
-await test('Engine: normal non-recursive policy still fires exactly once', async () => {
+await test('Engine: a normal observer still fires exactly once', async () => {
   registerAction("test:noop4", () => undefined);
 
   const engine = new Engine();
   let effectCount = 0;
 
-  const normalPolicy = new Policy(
-    "normal",
-    () => true,
-    () => { effectCount++; }
-  );
-
-  engine.registerPolicy("normal", normalPolicy);
+  engine.observeAction(() => { effectCount++; });
 
   await engine.dispatch("test:noop4", {});
 
-  assert(effectCount === 1, `Normal policy should fire exactly once (got ${effectCount})`);
+  assert(effectCount === 1, `Observer should fire exactly once (got ${effectCount})`);
 
   unregisterAction("test:noop4");
 });

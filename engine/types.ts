@@ -91,7 +91,6 @@ export interface ITransaction {
  */
 export interface IEngineSnapshot {
   history: any[];
-  policies: string[];
   crdt: string;
 }
 

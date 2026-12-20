@@ -61,7 +61,9 @@ Operations on multi-stack containers.
 ---
 
 ### 👥 [Agent Actions](../docs/action-reference/agent-actions.md) (17)
-Agent management and agent-to-agent interactions.
+Replicated records and interactions in `doc.agents`. These actions do not
+register decision makers. For humans and bots, use
+[player sessions and simulation agents](../docs/api/agent-api.md).
 
 **Actions:** create, remove, setActive, giveResource, takeResource, addToken, removeToken, drawCards, discardCards, get, getAll, transferResource, transferToken, stealResource, stealToken, trade, setMeta
 
@@ -123,14 +125,17 @@ Collection operations and queries. The `tokens:*` actions are implemented in the
 ---
 
 ### 🔄 GameLoop Actions (7)
-Game loop lifecycle management. These actions manage turn-based flow and are used internally by `GameLoop` via `engine.dispatch()`.
+Optional replicated turn state for advanced registry workflows. Construction
+does not initialize `doc.gameLoop`. `enableGameLoop()` rejects recorded
+matches. Use `match.status()` for defined-game turns, not `GameLoop`.
 
 **Actions:** loopInit, loopStart, loopStop, nextTurn, setPhase, setMaxTurns, setActiveAgent
 
 **Use cases:** Starting/stopping game loops, advancing turns, phase transitions, setting the active agent
 
 ```javascript
-await engine.dispatch("game:loopInit");
+const loop = await engine.enableGameLoop(100); // Attach; initialize only if missing.
+loop.on("turn:changed", (event) => console.log(event.payload.turn));
 await engine.dispatch("game:loopStart");
 await engine.dispatch("game:nextTurn");
 await engine.dispatch("game:setPhase", { phase: "betting" });
@@ -141,7 +146,9 @@ await engine.dispatch("game:loopStop", { phase: "complete" });
 ---
 
 ### 📏 Rules Actions (2)
-Rule engine state tracking.
+Rule Engine state tracking. Constructing `new RuleEngine(engine)` attaches
+its queue without initializing rule state. A successful `once` claim creates
+`doc.rules.fired` if needed and invalidates a recorded match's journal.
 
 **Actions:** markFired, initRules
 
@@ -236,41 +243,43 @@ const goldCount = await engine.dispatch("tokens:count", { tokens, predicate: "gr
 
 ## Event System
 
-Every successful dispatch emits `engine:action` on the engine, and every state mutation emits `state:updated`. Listen with `engine.on(...)` and filter on the action type:
+Every successful dispatch emits `engine:action` on the Engine. For ordered
+post-commit notifications, use `observeAction()` and keep its unsubscribe
+function:
 
 ```javascript
-// Listen to all actions
-engine.on("engine:action", (e) => {
-  console.log(`Action: ${e.payload.type}`);
-});
-
-// Listen to a specific action
-engine.on("engine:action", (e) => {
-  const action = e.payload;
+const unsubscribe = engine.observeAction((action) => {
   if (action.type === "agent:transferResource") {
-    const { from, to, resource, amount } = action.payload;
-    console.log(`${from} transferred ${amount} ${resource} to ${to}`);
+    console.log(`Resource transfer committed: ${action.id}`);
   }
-});
+}, { priority: 10 });
 ```
+
+[Action observers](../docs/api/engine-api.md#observe-committed-actions) run
+synchronously, highest priority first and in registration order for ties.
+They receive frozen `{ id, type, timestamp }` metadata, without a payload or
+result. Re-entry is guarded, and thrown errors or unexpected returned promises
+go to `engine:error`. Registration rejects `async` functions. Use the
+[Rule Engine](../docs/architecture/rule-engine.md) for asynchronous work.
+Call `unsubscribe()` to remove the callback. Keep mandatory effects in the
+move or handler, not its post-commit notifications.
 
 **Common events:**
 - `engine:action` — every successful dispatch (payload = the `Action`)
-- `engine:error` — dispatch failures and unknown actions
+- `engine:error` — dispatch failures and post-commit notification errors
 - `state:updated` — session state changed (after each mutation)
 - `game:started`, `game:ended`, `game:paused`, `game:resumed`, `game:phaseChanged`
-- `turn:changed`, `loop:start`, `loop:stop`
+- `turn:changed`, `loop:start`, `loop:stop` — emitted by the optional `GameLoop` facade
 - `rule:triggered`, `rule:error`, `rule:cleared`
-- `policy:triggered`, `policy:error`
-- `agent:beginTurn`
 - `engine:undo`, `engine:restored`, `engine:compacted`, `engine:merged`, `engine:saved`
 
 ---
 
 ## Error Handling
 
-Await `dispatch()` inside `try` to catch a refusal. For example, after
-the trade above Alice has 100 gold:
+Await `dispatch()` inside `try` to catch a refusal, or use `dispatchChecked()`
+to inspect a structured outcome. For example, after the trade above Alice
+has 100 gold:
 
 ```javascript
 try {

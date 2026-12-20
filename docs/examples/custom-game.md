@@ -727,18 +727,20 @@ positions become incompatible. Loading a mismatched save or a save without a
 valid random state throws before installing game code. Keep any setup options
 needed for later play in the position.
 
-Moves and required rules come from the definition. If your game also uses
-Engine policies, listeners, or a [Rule Engine](../architecture/rule-engine.md),
-register fresh instances in the definition's synchronous `install(engine)`
-hook. It runs once per Engine after the position is available. If installation
-fails, HyperToken shuts down the new Engine, including on a fork, restore,
-or resume. Keep setup writes in `setup`; the hook also runs on existing positions. Runtime objects,
-including policy counters, aren't saved. Keep facts that must survive a restart
-in the document.
+Moves and required rules come from the definition. Use the synchronous
+`install(engine)` hook to register fresh
+[action observers](../api/engine-api.md#observe-committed-actions), event
+listeners, or a [Rule Engine](../architecture/rule-engine.md). It runs once per
+Engine after the position is available. If installation fails, HyperToken
+shuts down the new Engine, including on a fork, restore, or resume. Keep setup
+writes in `setup`; the hook also runs on existing positions. Runtime counters
+and subscriptions aren't saved. Keep facts that must survive a restart in the
+position.
 
-`await match.whenIdle()` waits for dispatch and the rule queue attached with
-`engine.useRuleEngine()`, including follow-up actions. Call it from the host,
-outside the callbacks it needs to finish. `fork()`, `snapshot()`, `persist()`,
+`await match.whenIdle()` waits for dispatch and the queue automatically attached
+by `new RuleEngine(engine)`, including follow-up actions. Use that queue for
+asynchronous follow-up work; action observers are synchronous. Call it from the host, outside the
+callbacks it needs to finish. `fork()`, `snapshot()`, `persist()`,
 `exportRecord()`, `compact()`, and `close()` refuse to run during that work.
 For storage across restarts, use a [persistent adapter](../persistence/save-load.md).
 
@@ -761,10 +763,14 @@ position and random cursor in `doc.game` as one immutable JSON value, so
 each changed position is a single document operation.
 Return the complete next position; omitted fields are deleted. A successful
 move records one decision in history and emits one `engine:action`, even if
-the position didn't change. A rejected move adds no history entry. The separate
-[Rule Engine](../architecture/rule-engine.md) observes committed actions and may
-issue further actions asynchronously. Put required consequences in `rules` so
-all play methods wait for them.
+the position didn't change. A rejected move adds no history entry. Action
+observers notify the host after commit. The separate
+[Rule Engine](../architecture/rule-engine.md) may issue further actions
+asynchronously. Writes outside `game:play`, including a `once` rule's claim,
+invalidate the replay journal. Put required consequences in `rules` so all
+play methods wait for them. Read `match.status()` for the host schedule; the
+optional registry `GameLoop` does not govern defined-game turns and cannot
+be enabled on a recorded match.
 
 This whole-position model suits local or server-ordered play. If two
 branches move concurrently, a merge keeps one branch's position and cursor

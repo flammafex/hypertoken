@@ -20,7 +20,7 @@ Automerge tracks which changes depend on which earlier changes. It is a conflict
 
 ## Mutation boundary
 
-Application code should call the asynchronous `engine.dispatch(type, payload)` API. The TypeScript `ActionRegistry` handler opens the Chronicle transaction. This single path preserves action history, checkpointing, events, policies, and dispatch error reporting. Direct caller-side `session.change()` bypasses those lifecycle guarantees.
+Application code should call the asynchronous `engine.dispatch(type, payload)` API. The TypeScript `ActionRegistry` handler opens the Chronicle transaction. This single path preserves action history, checkpointing, events, observer notifications, and dispatch error reporting. Direct caller-side `session.change()` bypasses those lifecycle guarantees.
 
 ## What convergence does not provide
 

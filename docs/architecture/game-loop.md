@@ -1,11 +1,26 @@
 # Game Loop
 
-For [single-match simulation](../examples/custom-game.md#simulate-a-match),
-`simulateMatch()` reads `match.status()` and `match.observe(player)` and
-submits decisions through `match.playChecked()`. Scheduling, decision limits,
-and per-seat random streams live outside the document. This preserves the
-match's optional replay journal.
+For a [defined game](../api/game-api.md), `match.status()` is the host's
+canonical schedule and outcome. A player session receives its own projected
+status. [`simulateMatch()`](../examples/custom-game.md#simulate-a-match) reads
+that host schedule and seat observations, then submits decisions through
+`match.playChecked()`. It does not use the replicated `GameLoop`.
 
-`engine/GameLoop.ts` observes `state:updated` and diffs the replicated `doc.gameLoop` state against its cached state. It emits loop, turn, and game lifecycle events, while controls such as start, stop, and turn limits dispatch `game:loop*` actions.
+## Optional registry loop
 
-The loop is an observer and coordinator, not a second state store. Its state is in the Chronicle so peers can observe the same lifecycle facts. A game still needs explicit rules for turn ownership, timing, cancellation, and simultaneous actions; the loop alone does not make those rules fair.
+An Engine starts without loop state unless its document already has it. Opt
+in only when an advanced registry workflow needs replicated turn counters:
+
+```ts
+const loop = await engine.enableGameLoop(100);
+```
+
+This dispatches `game:loopInit` only if `doc.gameLoop` is missing and returns
+the Engine's `GameLoop` facade. It does not start the loop or reset saved turns.
+Recorded matches reject `enableGameLoop()` to protect their journals.
+The facade observes `state:updated`, diffs `doc.gameLoop` against its cached
+state, and emits `loop:start`, `loop:stop`, or `turn:changed` on the loop.
+Its controls dispatch the corresponding [loop actions](../action-reference/game-actions.md#game-loop).
+The host still decides when to advance turns and how to enforce turn ownership
+and limits. Don't bypass the recording guard by dispatching loop writes
+directly on a recorded match: those writes invalidate its journal.

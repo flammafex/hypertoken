@@ -55,7 +55,7 @@ console.log("\n🧭 Dispatch lifecycle tests\n");
 await test("constructor initialization is state-only and leaves history empty", () => {
   const engine = new Engine();
   assert(engine.history.length === 0, "new Engine should not record game-loop initialization");
-  assert(engine.session.state.gameLoop, "game-loop state should still be initialized");
+  assert(!engine.session.state.gameLoop, "game-loop state should require opt-in");
 
   const before = engine.session.state;
   const rules = new RuleEngine(engine);
@@ -78,10 +78,10 @@ await test("context.mutate groups registry state writes under one outer lifecycl
   }, async () => {
     const engine = new Engine();
     let actionEvents = 0;
-    let policyEvaluations = 0;
+    let notifications = 0;
     let ruleEvaluations = 0;
     engine.on("engine:action", () => { actionEvents++; });
-    engine.registerPolicy("count", { evaluate: () => { policyEvaluations++; } });
+    engine.observeAction(() => { notifications++; });
     const rules = new RuleEngine(engine);
     rules.addRule("count", () => {
       ruleEvaluations++;
@@ -92,7 +92,7 @@ await test("context.mutate groups registry state writes under one outer lifecycl
     assert(result === "outer-result", "outer result should be preserved");
     assert(engine.history.length === 1, "nested mutate must not create a second history entry");
     assert(actionEvents === 1, "nested mutate must not emit a second engine:action");
-    assert(policyEvaluations === 1, "nested mutate must not evaluate policies");
+    assert(notifications === 1, "nested mutate must not notify action observers");
     assert(ruleEvaluations === 1, "nested mutate must not evaluate rules");
     assert((engine.session.state as any).lifecycle.committed === true, "nested state write should commit");
     let rejected = false;

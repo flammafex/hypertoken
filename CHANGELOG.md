@@ -10,17 +10,11 @@ available via `git log`.
 
 ## [Unreleased]
 
-### Changed
-- Memory episodes run the shared decision lifecycle without allocating
-  a document Engine. Async agent choices track accepted decisions and
-  external changes independently of undo history.
-
-### Fixed
-- `SessionAEC` skips empty menus in host priority order and releases stalled
-  or failed episodes without publishing partial transitions.
-- `game.create()` rejects non-boolean recording options before setup.
-
 ### Added
+- Experimental `/model` helpers for immutable tokens, provenance, ordered
+  collections, zones and draw pools. They work on plain position data.
+- `engine.observeAction()` subscribes to committed actions in descending
+  priority order and returns an unsubscribe function.
 - Host JSON diagnostics identify invalid nested fields. The executable
   Beacon guide demonstrates private decisions and inferred game types.
 - Token-set loaders return detached, frozen plain data usable in game positions.
@@ -44,7 +38,7 @@ available via `git log`.
   them, and returns observations, rewards and infos only at round boundaries.
 - `SessionAEC` in `hypertoken-monorepo/rl` hosts a turn-based episode
   using one RL adapter per player. It owns the match, selects the first
-  eligible seat and handles rewards, infos and cleanup. Rewards and infos come
+  eligible seat with choices and handles rewards, infos and cleanup. Rewards and infos come
   from the same `RLPlayerOptions` as a single seat. With a custom `reward`,
   every seat collects its signal once per accepted step, including waiting
   seats.
@@ -99,13 +93,20 @@ available via `git log`.
   update. `playChecked()` reports acceptance, rejection, or execution failure.
 - Matches can fork, restore snapshots, and resume adapter saves with the
   matching game ID and version. The definition's `install` hook registers
-  fresh policies and observers on every reconstructed Engine.
+  fresh observers on every reconstructed Engine.
 - `EngineOptions.localActions` scopes action handlers to an Engine and its forks.
 - Restored the AI interfaces for Gym-style, turn-based AEC, and simultaneous
   environments, plus ONNX inference, the WebSocket bridge, and its Python client.
 - Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.
 
 ### Changed
+- Memory episodes run the shared decision lifecycle without allocating
+  a document Engine. Async agent choices track accepted decisions and
+  external changes independently of undo history.
+- Opt into the replicated turn loop with `await engine.enableGameLoop()`.
+  `new RuleEngine(engine)` now includes the queue in `engine.whenIdle()`.
+- Experimental `ONNXAgent` chooses masked policy slots or legal menu indices.
+  Stochastic choices require an independent source of randomness.
 - All eight reference training environments now default to in-memory episodes.
   Pass `backend: "document"` in the environment configuration or `--backend document`
   to the Python bridge to use a document. `game.create()` and `simulateBatch()`
@@ -188,6 +189,9 @@ available via `git log`.
   handlers without returning a value.
 
 ### Fixed
+- `SessionAEC` skips empty menus in host priority order and releases stalled
+  or failed episodes without publishing partial transitions.
+- `game.create()` rejects non-boolean recording options before setup.
 - Removing a second Jack in multiplayer Cuttle can no longer assign a
   point card to a negative seat. A private Seven stays out of public logs
   and training infos. Rematches invalidate previous menus, even on an
@@ -217,6 +221,9 @@ available via `git log`.
   and uses cryptographic randomness for shuffling.
 
 ### Removed
+- The legacy `Agent` and `Policy` classes, `registerPolicy()` and
+  `ONNXAgent.think()`. Use seat policies and explicit action observers.
+  Replicated `agent:*` actions remain available.
 - Removed Cuttle's global action registrations. Retired CRDT snapshot
   tests use local handlers on their own Engines.
 - Retired the Watershed example.

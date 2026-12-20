@@ -118,11 +118,11 @@ await test("async handler rejection has no success effects", async () => {
   }, async () => {
     const engine = new Engine();
     let actionEvents = 0;
-    let policyEvaluations = 0;
+    let notifications = 0;
     let errorEvents = 0;
     engine.on("engine:action", () => { actionEvents++; });
     engine.on("engine:error", () => { errorEvents++; });
-    engine.registerPolicy("counter", { evaluate: () => { policyEvaluations++; } });
+    engine.observeAction(() => { notifications++; });
     const initialHistoryLength = engine.history.length;
 
     const outcome = await engine.dispatchChecked("test:asyncReject");
@@ -131,7 +131,7 @@ await test("async handler rejection has no success effects", async () => {
     assertEquals(outcome.error.message, "async exploded", "rejection message should be preserved");
     assertEquals(engine.history.length, initialHistoryLength, "failed action should not enter history");
     assertEquals(actionEvents, 0, "failed action should not emit engine:action");
-    assertEquals(policyEvaluations, 0, "failed action should not evaluate policies");
+    assertEquals(notifications, 0, "failed action should not notify observers");
     assertEquals(errorEvents, 1, "failed action should preserve engine:error emission");
   });
 });
@@ -194,15 +194,15 @@ await test("synchronous failures have no success effects", async () => {
   await withAction("test:noEffects", () => { throw new Error("failed"); }, async () => {
     const engine = new Engine();
     let actionEvents = 0;
-    let policyEvaluations = 0;
+    let notifications = 0;
     engine.on("engine:action", () => { actionEvents++; });
-    engine.registerPolicy("counter", { evaluate: () => { policyEvaluations++; } });
+    engine.observeAction(() => { notifications++; });
     const initialHistoryLength = engine.history.length;
 
     await engine.dispatchChecked("test:noEffects");
     assertEquals(engine.history.length, initialHistoryLength, "failed action should not enter history");
     assertEquals(actionEvents, 0, "failed action should not emit engine:action");
-    assertEquals(policyEvaluations, 0, "failed action should not evaluate policies");
+    assertEquals(notifications, 0, "failed action should not notify observers");
   });
 });
 

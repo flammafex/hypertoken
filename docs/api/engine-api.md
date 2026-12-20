@@ -15,7 +15,8 @@ const engine = new Engine(options);
 `EngineOptions` supports `session`, `stack`, `space`, `source`, `autoConnect`,
 `useWebRTC`, `networkOptions`, [local actions](../action-reference/custom-actions.md),
 an optional profiler, and an optional `checkpointAttester`. Supplied containers
-must share the exact same Chronicle session.
+must share the exact same Chronicle session. Construction does not initialize
+`doc.gameLoop`.
 
 `CheckpointAttester` receives an already-created
 `CheckpointAttestationRequest` and returns a `CheckpointAttestationResult`.
@@ -28,7 +29,8 @@ commitment, or Automerge bytes, and it does not persist the returned proof.
 - `dispatch(type, payload?, opts?) => Promise<any>` executes a registry action.
 - `dispatchChecked(...) => Promise<DispatchOutcome>` returns `{ ok: true,
   result }` or a structured failure with `UNKNOWN_ACTION` or
-  `ACTION_HANDLER_ERROR`.
+  `ACTION_HANDLER_ERROR`. For defined-game moves, use `match.playChecked()`
+  on the host or `session.play()` for a seat instead.
 - `apply(action)` is a protected execution hook for subclasses. Direct calls
   outside dispatch throw before the handler runs.
 - `on/off/once` come from `Emitter`; useful events include `engine:action`,
@@ -43,14 +45,48 @@ commitment, or Automerge bytes, and it does not persist the returned proof.
 - `state`, `describe({ detail? })`, `_gameState`, and `_agents` expose
   materialized views where implemented by the source.
 
+## Observe committed actions
+
+```ts
+const unsubscribe = engine.observeAction(action => {
+  if (action.type === "game:play") console.log("Move committed", action.id);
+}, { priority: 10 });
+
+// When this consumer is no longer needed:
+unsubscribe();
+```
+
+`observeAction(notify, { priority = 0 }?)` invokes `notify(action)`
+synchronously after a successful dispatch is recorded and `engine:action`
+has been emitted. Priority must be finite; higher numbers run first and ties
+follow registration order. The only argument is frozen `{ id, type, timestamp }`
+metadata. The observer gets no reference to the Engine, payload or result.
+
+Nested dispatch skips an observer while its callback is active, and the
+Engine caps synchronous observer nesting. Registration rejects `async`
+functions. A thrown exception or an unexpected returned promise is reported
+via `engine:error` (`phase: "observer"`, `postCommit: true`) without changing
+the original dispatch result. Notification promises are not awaited. Use
+the [Rule Engine](../architecture/rule-engine.md) for asynchronous follow-up
+work. Keep validation and mandatory effects in the move and its definition
+rules or in the registry action handler.
+
 ## Lifecycle and history
 
-`engine.isIdle` is true when no dispatch or attached Rule Engine job is in
-flight. `await engine.whenIdle()` waits for that boundary. `undo()`, `restore()`,
-`resume()`, and `compact()` require it.
+`new RuleEngine(engine)` automatically attaches the Engine's single
+[post-commit rule queue](../architecture/rule-engine.md). `engine.isIdle` is
+true when neither a dispatch nor a job from that queue is in flight.
+`await engine.whenIdle()` waits for both, including rule-generated cascades.
+`undo()`, `restore()`, `resume()`, and `compact()` require that boundary.
+
+For advanced registry workflows only, `const loop = await engine.enableGameLoop(100)`
+initializes missing `doc.gameLoop` state and returns its `GameLoop` facade.
+Existing loop state is preserved. Recorded matches reject this call to
+protect their journals. For defined games use
+[`match.status()`](game-api.md#host-match) instead.
 
 `await engine.shutdown()` stops auto-save, disconnects the
-Engine, clears policies and history, and emits `engine:shutdown` once.
+Engine, clears action observers and history, and emits `engine:shutdown` once.
 `engine.isClosed` then reads `true` and new dispatches fail.
 
 `undo()` restores using periodic checkpoints (every 50 actions, at most five),

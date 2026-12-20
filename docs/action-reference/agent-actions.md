@@ -1,7 +1,9 @@
 # Agent actions
 
-These actions address the CRDT `doc.agents` map. They are distinct from the
-legacy `Agent` convenience class documented in the API section.
+These host-side registry actions address the CRDT `doc.agents` map. They store
+records, resources and tokens, not decision makers. For a bot or human seat,
+give the client a [player session](../api/agent-api.md#live-seats-and-registry-records)
+and submit moves through its checked `play()` method.
 
 | Type | Payload | Result / effect |
 |---|---|---|

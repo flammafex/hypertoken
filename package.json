@@ -21,6 +21,10 @@
       "types": "./dist/engine/index.d.ts",
       "default": "./dist/engine/index.js"
     },
+    "./model": {
+      "types": "./dist/core/model.d.ts",
+      "default": "./dist/core/model.js"
+    },
     "./storage": {
       "types": "./dist/core/storage/index.d.ts",
       "default": "./dist/core/storage/index.js"

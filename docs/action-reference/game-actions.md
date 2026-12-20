@@ -1,6 +1,6 @@
 # Game actions
 
-Game actions manage shared game state and the built-in loop state. They are
+Game actions manage shared game state and optional loop state. They are
 still ActionRegistry entries; “network” and “persistence” operations are Engine
 APIs, not action types.
 
@@ -46,8 +46,11 @@ await engine.dispatch("game:setState", {
 
 ## Game loop
 
-These seven actual types manage `doc.gameLoop` and are normally used by
-`GameLoop`:
+Use these seven registry types only for an advanced workflow that needs its
+own replicated turn state. The Engine does not initialize `doc.gameLoop`
+automatically. Attach the facade with `const loop = await engine.enableGameLoop(100)`;
+it preserves existing loop state and rejects recorded matches. Defined games
+use `match.status()` instead.
 
 `game:loopInit`, `game:loopStart`, `game:loopStop`, `game:nextTurn`,
 `game:setPhase`, `game:setMaxTurns`, `game:setActiveAgent`.
@@ -59,6 +62,8 @@ Payloads are respectively `{ maxTurns? }`, none, `{ phase? }`,
 
 `rule:initRules` initializes `doc.rules.fired`; `rule:markFired` accepts
 `{ name, timestamp? }` and returns whether this dispatch claimed a previously
-unfired rule. `debug:log` accepts any payload, returns it, and logs only when
-`engine.debug` is enabled. These are registry entries, not Engine network or
-storage operations.
+unfired rule. Attaching a [Rule Engine](../architecture/rule-engine.md) does
+not need `rule:initRules`. A successful `once` claim writes to the document
+and invalidates a defined game's journal. `debug:log` accepts any payload,
+returns it, and logs only when `engine.debug` is enabled. These are registry
+entries, not Engine network or storage operations.

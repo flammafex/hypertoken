@@ -44,6 +44,8 @@ export class RuleEngine {
     this.rules = [];
     this.debug = false;
 
+    // Every subscribed queue participates in the host's idle boundary.
+    engine.useRuleEngine(this);
     // Observing must not write the document. The first successful once claim
     // creates rules.fired inside the rule:markFired transaction.
     engine.on("engine:action", event => this.evaluate(event.payload.payload ?? event.payload));

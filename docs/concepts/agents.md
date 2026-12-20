@@ -2,10 +2,19 @@
 
 For a game created with `defineGame()`, use [`simulateMatch()`](../examples/custom-game.md#simulate-a-match)
 to automate one match. Each `SimulationAgent` chooses an index from one
-player's legal menu. The host runs the move and its rules.
+player's legal menu. The host submits that choice through `match.playChecked()`
+and the game runs the move and its rules.
 
-Agents represent decision makers such as players, bots, or scripted actors. The `Agent` class provides a convenience wrapper whose `think(engine)` method can return an action decision or whose `run(engine)` method can perform work. Decisions ultimately need to use `engine.dispatch()`.
+A bot in a live game can use the same [player session](../api/game-api.md#players-and-adapters)
+as a human: read `session.observe()` and submit a choice with `session.play(move)`.
+A policy is the bot's strategy for choosing from that observation. For training,
+an [RL environment](../ai/rl-environments.md) provides numeric observations and
+action masks. Keep legality and mandatory effects in the game itself so they
+apply to everyone, regardless of how a move was chosen.
 
-The Engine's `agent:*` actions maintain the replicated `doc.agents` map for game state such as agent records, resources, and cards. This CRDT registry is separate from the legacy `Agent` convenience wrapper and its own session/space bindings; do not assume the two objects are interchangeable.
+The Engine's [`agent:*` actions](../action-reference/agent-actions.md) maintain
+the replicated `doc.agents` map. These records hold game data such as resources
+or cards, not bot strategies or seat permissions.
 
-An agent proposes moves; game code checks whether they are legal. An Engine `Policy` checks a condition after an action and can trigger a follow-up effect. Keep legality checks in the game itself so the same checks apply to a human player, a scripted policy, or a trained model. For a training interface, expose the player's observation and legal moves through an [RL environment](../ai/rl-environments.md).
+Use [action observers](../api/engine-api.md#observe-committed-actions) for
+host notifications such as logging or metrics, not to choose or validate moves.

@@ -2,7 +2,7 @@
 
 This is a design blueprint, not a shipped example. A tabletop recipe maps
 decks to `Stack`/`Source`, board areas to `Space` zones, characters and pieces
-to immutable `Token`s, and players to `Agent` identities. Attachments and
+to immutable `Token`s, and players to seat IDs. Attachments and
 provenance can represent equipment, counters, and transformed pieces.
 
 ## Rules to decide first
@@ -12,7 +12,10 @@ an object can be edited by more than one player. A face-down placement is a UI
 state, not automatically private: peers may still receive the underlying CRDT
 data. Hidden hands require a deliberate projection or encryption design.
 
-Use atomic, validated `engine.dispatch()` actions and `game:setState` for
+For structured turn games, use [`defineGame()`](custom-game.md) and bind a
+player session to each seat. Read `match.status()` on the host and submit
+player commands through `session.play(move)`. For an advanced shared-document
+tabletop, use validated `engine.dispatch()` actions and `game:setState` for
 game-specific state. Keep derived board views rebuildable. For concurrent
 movement, preserve contested placements or declare an explicit deterministic
 winner; for turn games, add stale-turn guards and choose an authority for

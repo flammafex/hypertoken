@@ -79,7 +79,7 @@ export async function checkPackageGuides(root, directory, run) {
 
   const files = new Map();
   for (const page of [
-    "README.md", "docs/quick-start.md", "docs/examples/custom-game.md",
+    "README.md", "docs/quick-start.md", "docs/examples/custom-game.md", "docs/api/model.md",
     "docs/examples/liars-dice.md", "docs/examples/coup.md", "docs/examples/hanabi.md", "docs/examples/poker.md",
     "docs/examples/prisoners-dilemma.md", "docs/examples/blackjack.md", "docs/examples/cuttle.md",
     "docs/concepts/deterministic-replay.md", "docs/testing-games.md", "docs/ai/mcp.md",
@@ -170,7 +170,7 @@ export async function checkPackageGuides(root, directory, run) {
   deepStrictEqual(output("out/seats.js"), ["7", "null"]);
   deepStrictEqual(output("out/continue.js"), ["Bo 3", "Bo", "2"]);
   strictEqual(output("out/replay.js").at(-1), "Bo Ada");
-  for (const name of ["dice", "observe", "adapters", "simulate", "batch", "test-game", "recover"]) {
+  for (const name of ["dice", "observe", "adapters", "simulate", "batch", "test-game", "recover", "ore-deal", "derive-tokens"]) {
     output(`out/${name}.js`);
   }
   await playMcpSeat(work);

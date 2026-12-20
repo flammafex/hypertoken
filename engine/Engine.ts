@@ -23,12 +23,12 @@ import { Space } from "../core/Space.js";
 import { Source } from "../core/Source.js";
 import { Action } from "./Action.js";
 import { ActionExecutionContext, ActionRegistry, type ActionHandler } from "./actions.js";
-import type { DeepReadonly } from "./gameData.js";
+import { synchronous, type DeepReadonly } from "./gameData.js";
 import { IActionPayload } from "../core/types.js";
 import { Chronicle } from "../core/Chronicle.js";
 import type { IChronicle } from '../core/IChronicle.js';
 import { GameLoop } from "./GameLoop.js";
-import { RuleEngine } from "./RuleEngine.js";
+import type { RuleEngine } from "./RuleEngine.js";
 import { IEngineAgent, IGameState, ITransaction, IEngineSnapshot, IEngineState } from "./types.js";
 import type { ConsensusCore } from "../core/ConsensusCore.js";
 import type { MessageCodec, CodecConfig } from "../network/MessageCodec.js";
@@ -125,6 +125,9 @@ export interface DispatchFailure {
 }
 
 export type DispatchOutcome<T = unknown> = DispatchSuccess<T> | DispatchFailure;
+
+export type ActionObserver = (action: Readonly<Pick<Action, "id" | "type" | "timestamp">>) => void | undefined;
+type Subscription = { notify: ActionObserver; priority: number; active: boolean; removed: boolean };
 
 type AnyRecord = Record<string, any>;
 
@@ -406,11 +409,12 @@ export class Engine extends Emitter {
   source: Source | null;
 
   session: IChronicle;
-  loop: GameLoop;
+  private loop?: GameLoop;
   private _eventBus?: Emitter;
   get eventBus(): Emitter { return this._eventBus ??= new Emitter(); }
-  ruleEngine?: RuleEngine;
-  _policies: Map<string, any>;
+  private rules?: RuleEngine;
+  get ruleEngine() { return this.rules; }
+  private observers?: Subscription[];
   debug: boolean;
 
   readonly historyManager: HistoryManager;
@@ -422,12 +426,11 @@ export class Engine extends Emitter {
   private readonly _localActions: Readonly<Record<string, ActionHandler>>;
   private _profiler: IActionProfiler | null;
   private _checkpointAttester: CheckpointAttester | null;
-  private _policyDepth = 0;
+  private observerDepth = 0;
   private _postCommitReported = new WeakSet<object>();
   readonly #executions = new WeakMap<Action, "pending" | "running">();
   private readonly lane = new DispatchLane(() => this.session.state, () => this.ruleEngine);
   private _suppressStateRelay = false;
-  private static readonly MAX_POLICY_DEPTH = 10;
 
   constructor({ session: explicitSession, stack = null, space = null, source = null, localActions, autoConnect, useWebRTC = false, networkOptions = {}, profiler = null, checkpointAttester }: EngineOptions = {}) {
     super();
@@ -447,12 +450,10 @@ export class Engine extends Emitter {
     this._localActions = Object.freeze({ ...localActions });
     this._profiler = profiler;
     this._checkpointAttester = checkpointAttester ?? null;
-    this._policies = new Map();
     this.debug = false;
 
     this.historyManager = new HistoryManager();
 
-    this.loop = new GameLoop(this);
     this.session.on("state:changed", (e: any) => {
       this.lane.invalidate();
       if (!this._suppressStateRelay) this.emit("state:updated", e);
@@ -498,7 +499,25 @@ export class Engine extends Emitter {
   // ── RuleEngine ─────────────────────────────────────────────────────────────
 
   useRuleEngine(ruleEngine: RuleEngine): void {
-    this.ruleEngine = ruleEngine;
+    if (ruleEngine.engine !== this) throw new Error("Rule Engine belongs to a different Engine.");
+    if (this.rules && this.rules !== ruleEngine) throw new Error("A Rule Engine is already attached.");
+    this.rules = ruleEngine;
+  }
+
+  private assertLoopAllowed(): void {
+    if (this.isClosed) throw new Error("Engine is closed.");
+    if (this.session.state.gameRecord !== undefined) throw new Error("Cannot enable a separate loop on a recorded match.");
+  }
+
+  /** Opt into the separate replicated loop. Existing turns survive reattachment. */
+  async enableGameLoop(maxTurns = 100): Promise<GameLoop> {
+    this.assertLoopAllowed();
+    if (!this.session.state.gameLoop) {
+      await this.dispatch("game:loopInit", { maxTurns });
+      // The host may have closed or restored a different document meanwhile.
+      this.assertLoopAllowed();
+    }
+    return this.loop ??= new GameLoop(this);
   }
 
   // ── Network ────────────────────────────────────────────────────────────────
@@ -578,18 +597,25 @@ export class Engine extends Emitter {
       this._net?.disconnect();
     } finally {
       this.disableAutoSave();
-      this._policies.clear();
+      this.observers = undefined;
       this.historyManager.clear();
       this.emit('engine:shutdown');
     }
   }
 
-  // ── Policies ───────────────────────────────────────────────────────────────
-
-  registerPolicy(name: string, policy: any): this {
-    this._policies.set(name, policy);
-    this.emit("engine:policy", { payload: { name } });
-    return this;
+  /** Synchronous, local post-commit reactions, ordered by descending priority. */
+  observeAction(notify: ActionObserver, { priority = 0 } = {}): () => void {
+    if (this.isClosed) throw new Error("Engine is closed.");
+    if (typeof notify !== "function" || !Number.isFinite(priority)) throw new TypeError("Invalid action observer.");
+    if (Object.prototype.toString.call(notify) === "[object AsyncFunction]") {
+      throw new TypeError("Action observers must be synchronous. Use RuleEngine for asynchronous work.");
+    }
+    const entry = { notify, priority, active: false, removed: false };
+    this.observers = [...this.observers ?? [], entry].sort((a, b) => b.priority - a.priority);
+    return () => {
+      entry.removed = true;
+      this.observers = this.observers?.filter(item => item !== entry);
+    };
   }
 
   // ── Dispatch ───────────────────────────────────────────────────────────────
@@ -648,27 +674,25 @@ export class Engine extends Emitter {
     // committed engine:action failure to post-commit engine:error reporting.
     this.emit("engine:action", { payload: action });
 
-    for (const [, policy] of this._policies) {
-      // Re-entry guard: a policy's effect may dispatch actions, which re-enter
-      // this method and re-evaluate all policies. A policy that dispatches
-      // whenever its condition holds would otherwise recurse synchronously
-      // until stack overflow. Stop evaluating beyond the depth limit.
-      if (this._policyDepth >= Engine.MAX_POLICY_DEPTH) {
-        if (this.debug) {
-          console.warn(`Engine: max policy depth (${Engine.MAX_POLICY_DEPTH}) reached; skipping policy evaluation`);
-        }
-        break;
-      }
-      this._policyDepth++;
+    if (!this.observers?.length || this.observerDepth >= 10) return;
+    // Arbitrary registry payloads and results can contain live references.
+    // Do not give a notification a writable alias to history or the result.
+    const notice = Object.freeze({ id: action.id, type: action.type, timestamp: action.timestamp });
+    for (const entry of this.observers) {
+      if (this.isClosed) break;
+      if (entry.active || entry.removed) continue;
+      this.observerDepth++;
+      entry.active = true;
       try {
-        policy.evaluate(this);
+        const { notify } = entry;
+        synchronous(notify(notice), "Action observer");
       } catch (err) {
-        this._reportPostCommitError(action, "policy", err, policy);
+        this._reportPostCommitError(action, "observer", err);
       } finally {
-        this._policyDepth--;
+        entry.active = false;
+        this.observerDepth--;
       }
     }
-
   }
 
   /** Subclass hook. Only dispatch can authorize one execution of this exact Action. */
@@ -703,7 +727,7 @@ export class Engine extends Emitter {
     if (!fn) throw new Error(`Unknown action: ${type}`);
 
     // Profile internal mutations as well as the outer action, while keeping
-    // history/checkpoint/event/policy ownership with the outer dispatch.
+    // history/checkpoint/event ownership with the outer dispatch.
     const profiler = this._profiler;
     return profiler
       ? profiler.record(type, () => fn(this, payload, context))
@@ -782,10 +806,10 @@ export class Engine extends Emitter {
     this._reportPostCommitError(action, "engine:action", details.error);
   }
 
-  private _reportPostCommitError(action: Action, phase: string, err: unknown, policy?: unknown): void {
+  private _reportPostCommitError(action: Action, phase: string, err: unknown): void {
     try {
       this.emit("engine:error", {
-        payload: { action, phase, err, ...(policy === undefined ? {} : { policy }), postCommit: true },
+        payload: { action, phase, err, postCommit: true },
       });
     } catch (reportingError) {
       if (this.debug) {
@@ -809,7 +833,6 @@ export class Engine extends Emitter {
   snapshot(): IEngineSnapshot {
     return {
       history: this.historyManager.history.map(a => a.toJSON()),
-      policies: Array.from(this._policies.keys()),
       crdt: this.session.saveToBase64()
     };
   }

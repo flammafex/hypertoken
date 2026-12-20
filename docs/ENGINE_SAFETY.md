@@ -28,7 +28,7 @@ with `DispatchError` on failure. A successful handler that returns no value
 continues to resolve to `undefined`; `undefined` is not a failure signal.
 
 Both APIs wait for promise-like handler results. History recording,
-`engine:action`, policy evaluation, and authoritative success acknowledgement
+`engine:action`, observer notification, and authoritative success acknowledgement
 happen only after asynchronous completion succeeds. A rejection is reported as
 a failure and is not recorded as a successful action. Failures emit exactly one
 `engine:dispatchFailed` event. When a handler changed the Chronicle reference
@@ -47,7 +47,7 @@ public action. A defined game's `game:play` requires its own dispatch, so
 
 Registered actions receive a frozen third-argument execution context. Their
 `context.mutate(type, payload)` helper invokes another registry handler without
-creating a nested Action/history/policy/rule lifecycle. The helper expires
+creating a nested Action/history/observer/rule lifecycle. The helper expires
 when the outer handler settles, before success or failure events. State events
 and profiling still run normally. Public `engine.dispatch()` calls, including
 RuleEngine and Script actions, retain independent lifecycles.

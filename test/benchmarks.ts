@@ -213,14 +213,12 @@ async function benchmarkEngine(runner: BenchmarkRunner): Promise<void> {
     }
   }, 50); // Reduced from 500 to avoid CRDT overload
 
-  // Policy evaluation overhead
-  await runner.benchmarkAsync('Engine: Action dispatch with 5 policies', async () => {
+  // Local observer overhead
+  await runner.benchmarkAsync('Engine: Action dispatch with 5 observers', async () => {
     const engine = new Engine();
 
     for (let i = 0; i < 5; i++) {
-      engine.registerPolicy(`policy-${i}`, {
-        evaluate: () => { /* no-op */ }
-      });
+      engine.observeAction(() => {});
     }
 
     await engine.dispatch('debug:log', { msg: 'test' });

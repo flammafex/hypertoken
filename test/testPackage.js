@@ -61,6 +61,8 @@ const requiredFiles = [
   "package/dist/core/index.js",
   "package/dist/core/index.d.ts",
   "package/dist/core/browser.js",
+  "package/dist/core/model.js",
+  "package/dist/core/model.d.ts",
   "package/dist/core/loaders/tokenSetLoader.js",
   "package/dist/engine/Engine.js",
   "package/dist/engine/GameDefinition.d.ts",
@@ -118,7 +120,7 @@ const requiredFiles = [
 let temporaryDirectory;
 try {
   const publicPaths = [
-    ".", "./engine", "./storage", "./storage/filesystem", "./storage/indexeddb",
+    ".", "./engine", "./model", "./storage", "./storage/filesystem", "./storage/indexeddb",
     "./network", "./mcp", "./rl", "./browser",
   ];
   assert(Object.keys(packageJson.exports).sort().join() === publicPaths.sort().join(),
@@ -196,6 +198,7 @@ try {
       contents: `
         export * from "${packageJson.name}";
         export { defineGame as browserGame } from "${packageJson.name}/browser";
+        export { token } from "${packageJson.name}/model";
         export { MemoryAdapter } from "${packageJson.name}/storage";
         export { IndexedDBAdapter } from "${packageJson.name}/storage/indexeddb";
       `,
@@ -228,6 +231,11 @@ import {
   type GameStatus, type ObservationDefinition, type PlayerObservation, type PlayerSession, type PlayerMoveOutcome,
 } from ${JSON.stringify(packageJson.name)};
 import { Engine, parseTokenSetObject, loadTokenSetJSON, type EngineOptions } from "${packageJson.name}/engine";
+import { token, draw, compose, split, ordered, drawPool, zones, transfer } from "${packageJson.name}/model";
+// @ts-expect-error a decision policy no longer needs the legacy Engine wrapper
+import { Agent } from "${packageJson.name}/engine";
+// @ts-expect-error local notifications now use observeAction
+import { Policy } from "${packageJson.name}/engine";
 import { MemoryAdapter, type StorageAdapter } from "${packageJson.name}/storage";
 import { FilesystemAdapter } from "${packageJson.name}/storage/filesystem";
 import { IndexedDBAdapter } from "${packageJson.name}/storage/indexeddb";
@@ -235,7 +243,7 @@ import { PeerConnection, type SyncTransport } from "${packageJson.name}/network"
 import { createPlayerMcpServer } from "${packageJson.name}/mcp";
 import {
   terminalReward, type RLTransition, type StepResult, SessionParallel, type SessionParallelOptions, type ParallelStepResult,
-  SessionGym, type SessionGymOptions,
+  SessionGym, type SessionGymOptions, ONNXAgent,
 } from "${packageJson.name}/rl";
 import { defineGame as webGame } from "${packageJson.name}/browser";
 // @ts-expect-error Engine is an advanced import
@@ -245,6 +253,12 @@ import { snapshot } from "${packageJson.name}/engine/gameData.js";
 
 const engineOptions: EngineOptions = {};
 const engine: Engine = new Engine(engineOptions);
+const stop = engine.observeAction(action => { void action.type; }, { priority: 1 });
+stop();
+const coin = token("coin", { value: 2 });
+// @ts-expect-error frozen token data
+coin.data.value = 3;
+const chooseSlot: Promise<number> = new ONNXAgent().choose({ observation: [1], actionMask: [true] });
 const peer: SyncTransport = new PeerConnection("ws://localhost", engine);
 const backends: StorageAdapter[] = [new IndexedDBAdapter(), new FilesystemAdapter()];
 const browserDefinition: typeof defineGame = webGame;
@@ -757,6 +771,8 @@ for (const path of [
   await rejects(import(packageName + "/" + path), { code: "ERR_PACKAGE_PATH_NOT_EXPORTED" });
 }
 const advanced = await import(packageName + "/engine");
+const modeling = await import(packageName + "/model");
+strictEqual("Agent" in advanced || "Policy" in advanced, false);
 const network = await import(packageName + "/network");
 const rl = await import(packageName + "/rl");
 const { FilesystemAdapter } = await import(packageName + "/storage/filesystem");
@@ -767,10 +783,12 @@ strictEqual(typeof rl.SessionAEC, "function");
 strictEqual(typeof rl.SessionGym, "function");
 strictEqual(typeof rl.SessionParallel, "function");
 strictEqual(rl.createRLAdapter, pkg.createRLAdapter);
+strictEqual(new rl.ONNXAgent().selectAction(new Float32Array([7, 1]), [false, true]), 1);
 strictEqual(advanced.listActions().length, 81);
 globalThis.crypto ??= webcrypto;
 const web = await import("./web.mjs");
 strictEqual(web.browserGame, web.defineGame);
+deepStrictEqual(web.token("coin", { value: 2 }), modeling.token("coin", { value: 2 }));
 strictEqual(typeof web.IndexedDBAdapter, "function");
 deepStrictEqual(Object.keys(await import(packageName + "/browser")), gameAPI);
 const counter = (step) => pkg.defineGame({

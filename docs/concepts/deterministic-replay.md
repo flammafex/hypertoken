@@ -122,7 +122,7 @@ debugger releases its internal match; forks remain playable.
 
 Export after `await match.whenIdle()`. Installing a Rule Engine or running
 read-only observers preserves the record. A document change outside `game:play`
-invalidates it. Examples include an `install` hook, observer, or policy that
+invalidates it. Examples include an `install` hook or observer that
 writes to the document, a `once` rule's fired marker, undo, and incoming sync
 changes. A recorded match needs a valid journal to fork, take a snapshot,
 compact, or save through the match API.

@@ -1,9 +1,28 @@
 # Rule Engine
 
-`engine/RuleEngine.ts` observes `engine:action` events and evaluates registered rules. A rule has a name, condition, priority, optional `once` behavior, and a sequence that can be a `Script`, an action, an action array, or a function.
+`new RuleEngine(engine)` automatically attaches a single rule queue to the
+Engine and subscribes to `engine:action`. You don't need to call
+`engine.useRuleEngine()` separately. A second Rule Engine on the same Engine
+is rejected.
 
-These observers run after commit. Use `await ruleEngine.whenIdle()` to wait for queued evaluations. For consequences that must succeed together with a move, use the [game definition's `rules`](../examples/custom-game.md#how-a-move-resolves) instead. `match.play()` and `match.playChecked()` wait for those rules before publishing the position.
+The queue evaluates committed actions in order. `addRule(name, condition,
+sequence, { priority, once }?)` registers a condition called with
+`(engine, lastAction)`. Higher priority rules are evaluated first. A sequence
+can be a `Script`, an `Action`, an array of actions, or a function of the Engine.
+Follow-up actions use public dispatch and can enqueue further evaluations.
+Condition and sequence failures are reported with `rule:error`.
 
-Constructing a Rule Engine only subscribes to actions. Read-only observers preserve a [match recording](../concepts/deterministic-replay.md#boundaries). The first successful `rule:markFired` claim initializes `doc.rules.fired` if needed. A `once` rule therefore writes to the document even if its sequence only reads. This makes the claim visible to peers and durable across persistence.
+Use `await engine.whenIdle()` (or `await match.whenIdle()`) from the host to
+wait for dispatch and the attached queue, including cascades. Don't await that
+boundary inside a rule callback. These rules run after commit; for consequences
+that must succeed with a move, use the [game definition's `rules`](../examples/custom-game.md#how-a-move-resolves).
+`match.play()` and `match.playChecked()` wait for those rules before publishing
+the position.
 
-Rules and policies should be written so their decisions are deterministic from replicated state where possible. If a rule dispatches follow-up actions, those actions return through the same asynchronous Engine dispatch path.
+Constructing a Rule Engine does not write the document. A successful `once`
+rule claim dispatches `rule:markFired` before running the sequence, creating
+`doc.rules.fired` if needed. The claim is replicated and persists even if the
+sequence fails. It invalidates a [match recording](../concepts/deterministic-replay.md#boundaries)
+even for a read-only sequence. Use a plain
+[action observer](../api/engine-api.md#observe-committed-actions) for read-only
+notifications that don't need a queue.

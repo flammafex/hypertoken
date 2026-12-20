@@ -20,7 +20,6 @@ import { defineGame } from "../core/index.js";
 import { Chronicle, Engine } from "../engine/index.js";
 import type { GameDefinition, GameMove, GameSnapshot, MoveOutcome } from "../core/index.js";
 import { MemoryAdapter } from "../core/storage/MemoryAdapter.js";
-import { Policy } from "../engine/Policy.js";
 import { RuleEngine } from "../engine/RuleEngine.js";
 import { listActions } from "../engine/actions.js";
 
@@ -397,7 +396,7 @@ await test("a late failure discards the move and every staged consequence", asyn
   const published: string[] = [];
   match.engine.on("state:updated", () => published.push("state"));
   match.engine.on("engine:action", () => published.push("action"));
-  match.engine.registerPolicy("observe", { evaluate: () => published.push("policy") });
+  match.engine.observeAction(() => { published.push("observer"); });
   const move: GameMove<Moves> = { type: "take", payload: { count: 2 } };
   const illegal = await match.playChecked("Bob", move);
   assert(illegal.status === "rejected" && illegal.code === "ILLEGAL_MOVE", "a refusal is not a handler error");
@@ -498,8 +497,11 @@ await test("fork, snapshot restore and storage resume continue the same executab
         },
         { once: true },
       );
-      engine.registerPolicy("notify", new Policy("notify", target => target.session.state.score === 1,
-        target => { notifications.push(target); }, { once: true }));
+      const stop = engine.observeAction(() => {
+        if (engine.session.state.score !== 1) return;
+        stop();
+        notifications.push(engine);
+      });
     },
   };
   const live = await defineGame(definition).create({ size: 6 });
@@ -537,7 +539,7 @@ await test("fork, snapshot restore and storage resume continue the same executab
     assert(match.engine.session.state.score === 1, "post-commit rule did not score on its own Engine");
     if (match !== live) assert(live.state.pile.remaining === 6, "a continuation changed its parent");
   }
-  assert(notifications.length === 4 && new Set(notifications).size === 4, "policies were shared or duplicated");
+  assert(notifications.length === 4 && new Set(notifications).size === 4, "observers were shared or duplicated");
   const next = resumed.fork();
   await next.play("Bob", { type: "take", payload: { count: 1 } });
   await next.engine.ruleEngine!.whenIdle();

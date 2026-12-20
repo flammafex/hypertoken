@@ -42,7 +42,13 @@ The document Engine's dispatch lifecycle is:
 1. Construct an `Action`. For `game:play`, validate and freeze a detached copy of the command.
 2. Take a checkpoint when the history interval requires one.
 3. Invoke the registry handler through the protected `apply()` hook.
-4. Advance the timeline, retain the action on document matches and emit `engine:action`.
-5. Evaluate policies and downstream rule or loop observers.
+4. Advance the timeline, retain the action on document matches and emit `engine:action`. The attached [Rule Engine](rule-engine.md) queues post-commit evaluations on that event.
+5. Invoke [action observers](../api/engine-api.md#observe-committed-actions) synchronously in descending priority and registration order for ties. Give each callback frozen `{ id, type, timestamp }` metadata rather than the live action. Report thrown exceptions and unexpected promises without changing the dispatch result.
+
+`engine.whenIdle()` waits for dispatch and the Rule Engine queue. Use that
+queue, not action observers, for asynchronous follow-up work.
+The [optional registry GameLoop](game-loop.md) follows
+`state:updated` only after the host opts in; it does not drive defined-game
+play. The host reads `match.status()` for the schedule and outcome.
 
 Action profiling is opt-in through `EngineOptions.profiler`; ordinary engines do not profile implicitly.

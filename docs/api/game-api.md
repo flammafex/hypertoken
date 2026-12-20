@@ -27,7 +27,7 @@ Give the definition a stable `id` and a positive integer `version` (default
 | `moves[name].apply({ state, player, random, reject }, payload)` | Complete next position. May be async. |
 | `rules[i].resolve({ state, player, move, random, reject })` | Complete next position or `undefined` to skip. May be async. Each rule needs a unique `name`. |
 | `observations` | Pure, synchronous `players`, `status`, `view` and `legalMoves` callbacks. Results may be reused within one revision. [Signatures and example](../examples/custom-game.md#player-observations). |
-| `install(engine)` | Optional synchronous host hook for fresh listeners and policies on each new Engine, including reconstruction. Requires the document backend. |
+| `install(engine)` | Optional synchronous host hook for fresh listeners, [action observers](engine-api.md#observe-committed-actions) or a [Rule Engine](../architecture/rule-engine.md) on each new Engine, including reconstruction. Requires the document backend. |
 
 Moves and rules receive frozen values. `reject(message)` refuses the entire
 move. A rule that fires restarts evaluation from the first rule; the limit
@@ -84,9 +84,9 @@ the host. The following members apply to both backends unless marked
 | `state`, `seed` | A detached, mutable copy of the current position and the original seed. Editing the copy does not play a move. |
 | `await play(player, move)` | Resolves with `void` on success; throws on rejection or failure. |
 | `await playChecked(player, move)` | Returns a [move outcome](../examples/custom-game.md#handle-the-result): `accepted`, `rejected` or `failed`. |
-| `status()`, `observe(player)`, `forPlayer(player)` | Full host schedule or outcome, frozen seat observation, or bound player session. Require `observations`. |
+| `status()`, `observe(player)`, `forPlayer(player)` | Canonical host schedule or outcome, frozen seat observation, or bound player session. Require `observations`. The optional Engine `GameLoop` is not part of defined-game play. |
 | `recording`, `exportRecord()` | Enable recording at creation. Check `match.recording` on dynamic, restored or resumed matches. Export returns a detached, frozen `GameRecord` and requires a valid journal. |
-| `await whenIdle()` | Wait for current dispatches and attached post-commit rules. Required game rules already settle inside play. |
+| `await whenIdle()` | Wait for current dispatches and the attached post-commit rule queue, including its cascades. Action observers are synchronous. Required game rules already settle inside play. |
 | `engine` | **Document only.** The advanced host Engine. |
 | `fork()` | **Document only.** Independent playable continuation with a new local action log. |
 | `snapshot()` | **Document only.** Detached `GameSnapshot`, including local Engine history. |
@@ -128,8 +128,9 @@ for sealed, simultaneous rounds.
 ## Simulation and replay
 
 - `await simulateMatch(match, { agents, maxDecisions, agentSeed })` advances
-  the supplied match. Each agent returns a legal-menu index. `agentSeed`
-  defaults to `0`. [Stop reasons](../examples/custom-game.md#simulate-a-match).
+  the supplied match through checked play. Each [`SimulationAgent`](agent-api.md#simulation-agents)
+  returns a legal-menu index. `agentSeed` defaults to `0`.
+  [Stop reasons](../examples/custom-game.md#simulate-a-match).
 - `await simulateBatch(game, options, { seed, count, maxDecisions, createAgents, startIndex, record, backend })`
   creates and closes independent matches. `startIndex` defaults to `0`.
   `record` accepts `false`, `true` or `"unfinished"`. [Report and reruns](../examples/custom-game.md#simulate-a-batch).
