@@ -815,12 +815,11 @@ const TokenActions: ActionRegistryType = {
 /*━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   BATCH ACTIONS (tokens:*)
   Stateless/pure or read-only — these never call session.change.
-  Field names (rev/merged/split/kind/group) match the token schema.
   NOTE: tokens:shuffle uses the mulberry32 RNG, seeded via the shared
   batchSeed("{seed}-{idx}") hash.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━*/
 
-type BatchPredicate = (token: any) => boolean;
+type BatchPredicate = (token: IToken) => boolean;
 
 /** Predicates accepted by parallel_filter (flag-only; kind:/group: are find/count-only). */
 const BATCH_FLAG_PREDICATES = new Set(["reversed", "normal", "merged", "split"]);
@@ -828,28 +827,28 @@ const BATCH_FLAG_PREDICATES = new Set(["reversed", "normal", "merged", "split"])
 /** Resolve a string predicate; returns null for unknown predicates. */
 function batchPredicate(predicate: string): BatchPredicate | null {
   switch (predicate) {
-    case "reversed": return (t: any) => !!t.rev;
-    case "normal": return (t: any) => !t.rev;
-    case "merged": return (t: any) => !!t.merged;
-    case "split": return (t: any) => !!t.split;
+    case "reversed": return t => !!t._rev;
+    case "normal": return t => !t._rev;
+    case "merged": return t => !!t._merged;
+    case "split": return t => !!t._split;
   }
   if (predicate.startsWith("kind:")) {
     const k = predicate.slice(5);
-    return (t: any) => t.kind === k;
+    return t => t.kind === k;
   }
   if (predicate.startsWith("group:")) {
     const g = predicate.slice(6);
-    return (t: any) => t.group === g;
+    return t => t.group === g;
   }
   return null;
 }
 
 /** Resolve a string operation; throws for unknown operations. */
-function batchOperation(operation: string): (token: any) => any {
+function batchOperation(operation: string): (token: IToken) => IToken {
   switch (operation) {
-    case "flip": return (t: any) => ({ ...t, rev: !t.rev });
-    case "merge": return (t: any) => ({ ...t, merged: true });
-    case "unmerge": return (t: any) => ({ ...t, merged: false });
+    case "flip": return t => ({ ...t, _rev: !t._rev });
+    case "merge": return t => ({ ...t, _merged: true });
+    case "unmerge": return t => ({ ...t, _merged: false });
     default: throw new Error(`Unknown operation: ${operation}`);
   }
 }

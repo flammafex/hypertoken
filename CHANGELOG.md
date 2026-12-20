@@ -201,6 +201,9 @@ available via `git log`.
   handlers without returning a value.
 
 ### Fixed
+- Batch token actions now use the `_rev`, `_merged` and `_split` flags from
+  `IToken`. Move any flags previously kept in `rev`, `merged` or `split` to
+  the corresponding underscore-prefixed fields.
 - `game:setState` now rejects writes to a defined match's position, definition
   and replay record before the document changes.
 - `SessionAEC` skips empty menus in host priority order and releases stalled

@@ -12,6 +12,8 @@
  * 7. tokens:forEach  — same operations as map
  * 8. tokens:collect  — gather tokens from named sources in the CRDT doc
  */
+import { Token } from "../core/Token.js";
+import type { IToken } from "../core/types.js";
 import { Engine } from "../engine/Engine.js";
 
 let passed = 0;
@@ -33,8 +35,8 @@ async function runTest(name: string, fn: () => Promise<void> | void): Promise<vo
   }
 }
 
-function token(id: string, extra: Record<string, any> = {}): any {
-  return { id, label: id, kind: "default", rev: false, merged: false, split: false, ...extra };
+function token(id: string, extra: Partial<IToken> = {}): IToken {
+  return { ...new Token({ id, label: id }), ...extra };
 }
 
 async function runTests(): Promise<void> {
@@ -94,10 +96,10 @@ async function runTests(): Promise<void> {
   await runTest("tokens:filter: flag predicates; rejects kind:/group:", async () => {
     const engine = new Engine();
     const tokens = [
-      token("r1", { rev: true }),
+      token("r1", { _rev: true }),
       token("n1"),
-      token("m1", { merged: true }),
-      token("s1", { split: true }),
+      token("m1", { _merged: true }),
+      token("s1", { _split: true }),
     ];
 
     const reversed = await engine.dispatch("tokens:filter", { tokens, predicate: "reversed" });
@@ -121,17 +123,17 @@ async function runTests(): Promise<void> {
   // --- Test 4: tokens:map ---
   await runTest("tokens:map: flip/merge/unmerge; inputs not mutated", async () => {
     const engine = new Engine();
-    const tokens = [token("a"), token("b", { rev: true })];
+    const tokens = [token("a"), token("b", { _rev: true })];
 
     const flipped = await engine.dispatch("tokens:map", { tokens, operation: "flip" });
-    assert(flipped[0].rev === true, "false -> true");
-    assert(flipped[1].rev === false, "true -> false");
-    assert(tokens[0].rev === false && tokens[1].rev === true, "inputs not mutated");
+    assert(flipped[0]._rev === true, "missing -> true");
+    assert(flipped[1]._rev === false, "true -> false");
+    assert(tokens[0]._rev === undefined && tokens[1]._rev === true, "inputs not mutated");
 
     const merged = await engine.dispatch("tokens:map", { tokens, operation: "merge" });
-    assert(merged[0].merged === true, "merge sets merged=true");
+    assert(merged[0]._merged === true, "merge sets _merged=true");
     const unmerged = await engine.dispatch("tokens:map", { tokens: merged, operation: "unmerge" });
-    assert(unmerged[0].merged === false, "unmerge sets merged=false");
+    assert(unmerged[0]._merged === false, "unmerge sets _merged=false");
 
     let threw = false;
     try {
@@ -146,8 +148,8 @@ async function runTests(): Promise<void> {
   await runTest("tokens:find: first match incl. kind:/group:; null when absent", async () => {
     const engine = new Engine();
     const tokens = [
-      token("r1", { rev: true, group: "g1" }),
-      token("r2", { rev: true }),
+      token("r1", { _rev: true, group: "g1" }),
+      token("r2", { _rev: true }),
       token("special", { kind: "special" }),
     ];
 
@@ -166,7 +168,7 @@ async function runTests(): Promise<void> {
   // --- Test 6: tokens:count ---
   await runTest("tokens:count: number result incl. kind:/group:; unknown -> 0", async () => {
     const engine = new Engine();
-    const tokens = [token("r1", { rev: true }), token("n1"), token("special", { kind: "special" })];
+    const tokens = [token("r1", { _rev: true }), token("n1"), token("special", { kind: "special" })];
 
     const count = await engine.dispatch("tokens:count", { tokens, predicate: "reversed" });
     assert(count === 1, `reversed count should be 1, got ${count}`);
@@ -182,7 +184,7 @@ async function runTests(): Promise<void> {
     const tokens = [token("a"), token("b")];
 
     const flipped = await engine.dispatch("tokens:forEach", { tokens, operation: "flip" });
-    assert(flipped.every((t: any) => t.rev === true), "all flipped");
+    assert(flipped.every((t: IToken) => t._rev === true), "all flipped");
 
     let threw = false;
     try {
@@ -191,6 +193,22 @@ async function runTests(): Promise<void> {
       threw = true;
     }
     assert(threw, "unknown operation must throw");
+  });
+
+  await runTest("batch flags round-trip through Space without overwriting application data", async () => {
+    const engine = new Engine();
+    const original = Object.freeze({ ...token("card", { _split: true }), rev: "edition", merged: "label" });
+    const flipped = await engine.dispatch("tokens:map", { tokens: [original], operation: "flip" });
+    const [card] = await engine.dispatch("tokens:forEach", { tokens: flipped, operation: "merge" });
+    await engine.dispatch("space:place", { zone: "hand", card });
+    assert(engine.space.zone("hand")[0].reversed, "Space didn't see the flipped card");
+    const tokens = await engine.dispatch("tokens:collect", { sources: ["hand"] });
+    assert(tokens[0].rev === "edition" && tokens[0].merged === "label", "application fields overwritten");
+    for (const predicate of ["reversed", "merged", "split"]) {
+      const count = await engine.dispatch("tokens:count", { tokens, predicate });
+      assert(count === 1, `lost ${predicate} flag after placement`);
+    }
+    await engine.shutdown();
   });
 
   // --- Test 8: tokens:collect ---

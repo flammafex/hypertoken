@@ -33,6 +33,7 @@ const CATEGORIES = {
     { file: 'testContainerShuffleMerge.ts' },
     { file: 'testContainerMetadata.ts' },
   ],
+  batch: [{ file: 'testBatchActions.ts' }],
   'engine-components': [
     { file: 'testScript.ts' },
     { file: 'testAgent.ts' },
@@ -119,10 +120,8 @@ const CATEGORIES = {
   ],
 };
 
-// Additional functional coverage — included by --all. Stress is intentionally
-// not part of the default release gate.
+// Stress is included by --all but not in the default release gate.
 const EXTENDED = {
-  batch: [{ file: 'testBatchActions.ts' }],
   stress: [{ file: 'stressTest.ts', timeoutMs: 300_000 }],
 };
 

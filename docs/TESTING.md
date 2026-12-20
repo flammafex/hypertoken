@@ -35,6 +35,7 @@ npm run test:random        # Random number generation
 #### Engine Tests
 ```bash
 npm run test:engine        # Engine dispatch, actions
+npm run test:batch         # Batch token operations and Space round trips
 npm run test:script        # Script execution
 npm run test:agent         # Masked inference and replicated agent records
 npm run test:policy        # Observer priority, isolation and reactive queues
@@ -439,7 +440,7 @@ Chromium, and the dependencies from `requirements-docs.txt`:
 export npm_config_cache="$(mktemp -d)"
 npm ci
 CHROME_BIN=chromium npm run release:check
-node test/run-all.js --all --only batch,stress
+npm run test:stress
 python3 -m mkdocs build --strict
 ```
 
