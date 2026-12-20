@@ -13,7 +13,10 @@ interface StorageAdapter {
 ```
 
 `SavedGame` contains `{ metadata, data }`. Metadata contains `name`,
-`timestamp`, `version`, optional `description`, and `size`; `data` is the
+`timestamp`, `version`, optional `description`, and `size`. `version` is the
+save format version, `STORAGE_VERSION` (currently `1.0.0`), that the adapter
+stamps on each save. It doesn't identify the package or a game's rules; see
+[migration](migration.md#check-saved-data-and-records). `data` is the
 base64-encoded Automerge document produced by `Chronicle.saveToBase64()`.
 
 Import `StorageAdapter`, `SavedGame`, `SaveMetadata` and `STORAGE_VERSION`

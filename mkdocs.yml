@@ -1,6 +1,6 @@
 site_name: 🧩 HyperToken
 site_url: https://hypertoken.ai
-site_description: TypeScript toolkit for card and board games that humans, LLMs, and reinforcement-learning agents can play.
+site_description: A framework for defining, executing, simulating and verifying games that humans and artificial intelligence can play using the same rules.
 docs_dir: docs
 site_dir: site
 strict: true
@@ -9,18 +9,9 @@ validation:
     omitted_files: warn
   links:
     anchors: warn
+# Contributor and release guide, read from the checkout.
 exclude_docs: |
-  ARCHITECTURE.md
-  BROWSER.md
-  ENGINE_SAFETY.md
-  EXTENDING.md
-  FIRST_GAME.md
-  GETTING_STARTED.md
-  NETWORKING.md
-  PATTERNS.md
-  PERSISTENCE.md
   TESTING.md
-  superpowers/**
 
 theme:
   name: material
@@ -70,38 +61,21 @@ markdown_extensions:
 
 nav:
   - Home: index.md
-  - Build a Game:
+  - Get Started:
       - Quick Start: quick-start.md
       - Write a TypeScript Game: examples/custom-game.md
       - Record and Replay: concepts/deterministic-replay.md
       - Test and Debug: testing-games.md
       - Migrate an Existing Game: api/migration.md
-  - API:
-      - Overview: api/index.md
-      - Framework contracts for 1.0: api/contracts.md
-      - Game API: api/game-api.md
-      - Modeling tools: api/model.md
-      - Engine API: api/engine-api.md
-      - Token API: api/token-api.md
-      - Stack API: api/stack-api.md
-      - Space API: api/space-api.md
-      - Decision agents: api/agent-api.md
-      - Storage API: api/storage-api.md
-      - Network API: api/network-api.md
-      - Configuration: api/configuration.md
-  - Concepts:
-      - Overview: concepts/index.md
-      - Tokens: concepts/tokens.md
-      - Stacks: concepts/stacks.md
-      - Spaces: concepts/spaces.md
-      - Actions: concepts/actions.md
-      - Agents and Policies: concepts/agents.md
+  - Understand HyperToken:
+      - How HyperToken Works: concepts/index.md
       - Rules: concepts/rules.md
+      - Framework Contracts for 1.0: api/contracts.md
   - Play with AI:
       - Play over MCP: ai/mcp.md
       - RL Environments: ai/rl-environments.md
       - Python Bridge: ai/python-bridge.md
-      - ONNX Export: ai/onnx-export.md
+      - ONNX Policies (Experimental): ai/onnx-export.md
   - Examples:
       - Overview: examples/index.md
       - Blackjack: examples/blackjack.md
@@ -111,10 +85,35 @@ nav:
       - Coup: examples/coup.md
       - Liar's Dice: examples/liars-dice.md
       - Prisoner's Dilemma: examples/prisoners-dilemma.md
-      - Collaborative Canvas: examples/collaborative-canvas.md
-      - Virtual Tabletop: examples/virtual-tabletop.md
-      - Planning Board: examples/planning-board.md
-  - "Advanced: state, sync & multiplayer":
+  - API Reference:
+      - Overview: api/index.md
+      - Game API: api/game-api.md
+      - Simulation Agents: api/agent-api.md
+      - Storage API: api/storage-api.md
+      - Modeling Tools (Experimental): api/model.md
+      - Configuration: api/configuration.md
+  - "Advanced: Engine":
+      - Engine API: api/engine-api.md
+      - Tokens: concepts/tokens.md
+      - Stacks: concepts/stacks.md
+      - Spaces: concepts/spaces.md
+      - Actions: concepts/actions.md
+      - Token API: api/token-api.md
+      - Stack API: api/stack-api.md
+      - Space API: api/space-api.md
+      - Action Reference:
+          - Overview: action-reference/index.md
+          - Stack Actions: action-reference/stack-actions.md
+          - Space Actions: action-reference/space-actions.md
+          - Agent Actions: action-reference/agent-actions.md
+          - Token Actions: action-reference/token-actions.md
+          - Batch Actions: action-reference/batch-actions.md
+          - Source Actions: action-reference/source-actions.md
+          - Game Actions: action-reference/game-actions.md
+          - Network Actions: action-reference/network-actions.md
+          - Persistence Actions: action-reference/persistence-actions.md
+          - Custom Actions: action-reference/custom-actions.md
+  - "Advanced: State, Sync & Multiplayer":
       - Game State (Automerge): concepts/crdt-state.md
       - Branching (fork/merge): concepts/forkable-worlds.md
       - Offline-First Sync: concepts/offline-first-sync.md
@@ -131,9 +130,10 @@ nav:
           - Save and Load: persistence/save-load.md
       - Networking:
           - Overview: networking/index.md
+          - Network API: api/network-api.md
           - Peer Sync: networking/peer-sync.md
           - Relay Mode: networking/relay-mode.md
-          - Relay Admission (EXPERIMENTAL): networking/relay-admission.md
+          - Relay Admission (Experimental): networking/relay-admission.md
           - Authoritative Server: networking/authoritative-server.md
           - Hybrid Peer Manager: networking/hybrid-peer-manager.md
           - WebSocket Transport: networking/websocket-transport.md
@@ -149,7 +149,7 @@ nav:
           - Privacy Limitations: security/privacy-limitations.md
           - Denial of Service: security/denial-of-service.md
           - Audit Status: security/audit-status.md
-          - Checkpoint Attestation (EXPERIMENTAL): security/checkpoint-attestation.md
+          - Checkpoint Attestation (Experimental): security/checkpoint-attestation.md
   - Architecture:
       - Overview: architecture/index.md
       - System Overview: architecture/system-overview.md
@@ -161,18 +161,8 @@ nav:
       - Storage Adapters: architecture/storage-adapters.md
       - Network Model: architecture/network-model.md
       - Browser Runtime: architecture/browser-runtime.md
-      - Automerge WASM and Browser Builds: architecture/wasm-integration.md
+      - Automerge in the Browser: architecture/wasm-integration.md
       - Deployment Modes: architecture/deployment-modes.md
-  - Action Reference:
-      - Overview: action-reference/index.md
-      - Token Actions: action-reference/token-actions.md
-      - Stack Actions: action-reference/stack-actions.md
-      - Space Actions: action-reference/space-actions.md
-      - Agent Actions: action-reference/agent-actions.md
-      - Game Actions: action-reference/game-actions.md
-      - Network Actions: action-reference/network-actions.md
-      - Persistence Actions: action-reference/persistence-actions.md
-      - Custom Actions: action-reference/custom-actions.md
   - Browser:
       - Overview: browser/index.md
       - Browser Builds: browser/browser-builds.md
@@ -191,6 +181,9 @@ nav:
       - Modeling Branching Narratives: design/modeling-branching-narratives.md
       - Modeling Marketplaces: design/modeling-marketplaces.md
       - When Not to Use HyperToken: design/when-not-to-use-hypertoken.md
+      - "Recipe: Collaborative Canvas": examples/collaborative-canvas.md
+      - "Recipe: Virtual Tabletop": examples/virtual-tabletop.md
+      - "Recipe: Planning Board": examples/planning-board.md
   - Comparison:
       - Overview: comparison/index.md
       - boardgame.io: comparison/boardgame-io.md

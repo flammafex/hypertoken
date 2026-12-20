@@ -6,7 +6,7 @@ Both [backends](../api/game-api.md#choose-a-backend) share checked dispatch
 and decision resolution. HyperToken owns game randomness, player projections,
 simulation and semantic replay verification. On the document backend the
 [Engine](engine.md) hosts a [Chronicle](chronicle.md), which uses Automerge
-to store, serialize, branch and sync the document. Memory episodes keep the
+to store, serialize, branch and sync the document. Memory matches keep the
 position, cursor and optional journal directly, without an Engine.
 
 See the [framework contracts](../api/contracts.md) for the boundary between

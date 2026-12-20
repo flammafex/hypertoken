@@ -6,8 +6,8 @@
 
 | Option | Meaning |
 |---|---|
-| `session` | Existing `IChronicle`/Chronicle session |
-| `stack`, `space`, `source` | Facades that must share the canonical session |
+| `session` | Existing `IChronicle`/Chronicle game document |
+| `stack`, `space`, `source` | Facades that must share the canonical game document |
 | `localActions` | [Action handlers](../action-reference/custom-actions.md) scoped to the Engine and its forks |
 | `autoConnect` | URL passed to `connect()` during construction |
 | `useWebRTC` | Selects the hybrid network manager when connecting |
@@ -15,7 +15,7 @@
 | `profiler` | Optional structural action profiler |
 | `checkpointAttester` | Optional `CheckpointAttester` used by `attestCheckpoint()` |
 
-`Engine.attestCheckpoint(request)` accepts a caller-created request with a
+Checkpoint attestation is experimental. `Engine.attestCheckpoint(request)` accepts a caller-created request with a
 lowercase SHA-256 hex `digest`, a `kind` of `checkpoint`, `export`, `result`, or
 `compaction`, and a nonempty `version`. Invalid requests reject with
 `InvalidCheckpointAttestationRequestError`; no configured attester rejects with
@@ -30,9 +30,10 @@ details. Validation and unconfigured failures emit neither event.
 message buffer size, and the optional
 `getAdmissionCredential?: () => Promise<unknown>` callback. The same callback
 is available as `EngineNetworkOptions.getAdmissionCredential`. It is called
-fresh for each socket open/reconnect; credentials are not cached.
+fresh for each socket open/reconnect; credentials are not cached. The callback
+is experimental and belongs to the relay admission seam.
 
-Relay admission is configured on `UniversalRelayServerOptions` with the generic
+Relay admission is experimental. It is configured on `UniversalRelayServerOptions` with the generic
 `admissionProvider?: RelayAdmissionProvider`, plus
 `admissionTimeoutMs?: number` (default `5000`) and
 `maxAdmissionFrameBytes?: number` (default `16 KiB`). A provider authorizes the

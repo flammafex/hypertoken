@@ -6,6 +6,8 @@ the Engine and Chronicle.
 The sync boundary is a typed `SyncTransport` port: adapters validate the V1
 `{ version: 1, kind: "sync", data }` envelope and pass normalized bytes to
 the sync manager (`ConsensusCore`); sync is not routed through `net:message`.
+Application messages are flat objects delivered by `net:message`; see the
+[WebSocket transport](websocket-transport.md).
 
 There are two distinct deployment models:
 

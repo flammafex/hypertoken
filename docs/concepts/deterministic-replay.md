@@ -40,7 +40,7 @@ The record has no Engine history or document bytes. Checkpoints contain
 fingerprints, not copies of positions or private views.
 
 Both [backends](../api/game-api.md#choose-a-backend) produce the same
-record format. For a memory episode, export before closing. Replaying the
+record format. For a memory match, export before closing. Replaying the
 record builds a document-backed match from the accepted prefix, even if
 the simulation stopped before the end of the game.
 

@@ -41,3 +41,30 @@ reservation.
 
 See the [network API](../api/network-api.md#authoritative-room-hooks)
 for the subclass hooks.
+
+## Outbound projection
+
+Every built-in server send passes through
+`projectOutbound(principal, category, payload)`. The principal holds
+`clientId` and, where known, `roomCode` and `playerIndex`. Returning `null` or
+`undefined`, throwing, or failing serialization denies the send. A custom
+message shape is denied unless an override projects it.
+
+`projectHistory(principal, entry, index)` projects each history entry on its
+own. Its default returns `null`, so history responses carry no actions. A
+failure on one entry omits only that entry.
+
+The defaults disclose little. The base server reports history length. Room
+views report the room code and history length. Dispatch acknowledgements and
+errors omit the submitted payload and the handler result. Error text is
+sanitized.
+
+Keep `getStateForClient(clientId)` and `getStateForRoom(roomCode, clientId)` to
+build each player's state. Override `projectOutbound` for the final envelope
+and disclosure rule. Override `projectHistory` only for fields that are safe to
+reveal. Send with `sendToClient()` rather than writing to a WebSocket directly.
+
+## Reconnects
+
+A reconnect creates a new connection identity and gets a freshly computed,
+projected welcome view. There is no durable reconnect or catch-up protocol.

@@ -13,14 +13,15 @@ space and are needed for later remove/move/flip operations.
 | `space:createZone` | `{ name, label?, x?, y? }` | Creates a zone |
 | `space:deleteZone` | `{ name }` | Deletes a zone |
 | `space:clearZone` | `{ zone }` | Removes all placements from one zone |
-| `space:lockZone` | `{ zone, locked? }` | Sets the zone lock |
+| `space:lockZone` | `{ zone, locked? }` | Sets the zone lock. `locked` defaults to `true`. |
 | `space:shuffleZone` | `{ zone, seed? }` | Shuffles zone ranks |
 | `space:fanZone` | `{ zone, ...layout options }` | Applies an arc layout |
-| `space:spreadZone` | `{ zone, pattern?, angleStep?, radius? }` | Applies a layout |
+| `space:spreadZone` | `{ zone, pattern?, angleStep?, radius? }` | Applies a layout. Defaults: `pattern` `linear`, `angleStep` 15, `radius` 100. |
 | `space:stackZone` | `{ zone }` | Places zone items at one coordinate |
 | `space:transferZone` | `{ fromZone, toZone }` | Moves all items and returns a count |
-| `space:clear` | none | Clears all zones |
+| `space:clear` | none | Clears all zones, including their locks |
 
 The implementation validates ordering metadata and records placement snapshots
-in the Chronicle. A locked zone makes operations that honor the lock no-ops or
-returns `null`/`0` as indicated by the underlying facade.
+in the Chronicle. A locked zone blocks writes that honor the lock. `space:place`
+returns `null`. `space:move`, `space:flip` and `space:remove` leave the zone
+unchanged and emit a `space:locked` event; they don't throw.

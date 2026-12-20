@@ -1,6 +1,6 @@
 # Token API
 
-`Token` is an immutable-shaped value object implementing the token schema.
+`Token` is an immutable-shaped value object implementing the token schema. This is part of the advanced Engine API (`hypertoken-monorepo/engine`). Games written with `defineGame()` don't need it; see [what is stable](contracts.md#choose-a-surface).
 
 ```ts
 new Token(props?: Partial<IToken>)

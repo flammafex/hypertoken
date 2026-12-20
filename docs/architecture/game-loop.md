@@ -1,5 +1,7 @@
 # Game Loop
 
+This is part of the advanced Engine API (`hypertoken-monorepo/engine`). Games written with `defineGame()` don't need it; see [what is stable](../api/contracts.md#choose-a-surface).
+
 For a [defined game](../api/game-api.md), `match.status()` is the host's
 canonical schedule and outcome. A player session receives its own projected
 status. [`simulateMatch()`](../examples/custom-game.md#simulate-a-match) reads

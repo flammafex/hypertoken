@@ -1,9 +1,9 @@
 # Virtual Tabletop blueprint
 
-This is a design blueprint, not a shipped example. A tabletop recipe maps
-decks to `Stack`/`Source`, board areas to `Space` zones, characters and pieces
-to immutable `Token`s, and players to seat IDs. Attachments and
-provenance can represent equipment, counters, and transformed pieces.
+This is a design recipe, not a shipped example. Start with the rules: which
+moves are legal, whose turn it is, and what each seat can see. For structured
+turn games, express those rules with [`defineGame()`](custom-game.md) and let
+each seat play through its view and menu of legal moves.
 
 ## Rules to decide first
 
@@ -12,14 +12,21 @@ an object can be edited by more than one player. A face-down placement is a UI
 state, not automatically private: peers may still receive the underlying CRDT
 data. Hidden hands require a deliberate projection or encryption design.
 
-For structured turn games, use [`defineGame()`](custom-game.md) and bind a
-player session to each seat. Read `match.status()` on the host and submit
-player commands through `session.play(move)`. For an advanced shared-document
-tabletop, use validated `engine.dispatch()` actions and `game:setState` for
-game-specific state. Keep derived board views rebuildable. For concurrent
-movement, preserve contested placements or declare an explicit deterministic
-winner; for turn games, add stale-turn guards and choose an authority for
-resolution.
+Read `match.status()` on the host and submit player commands through
+`session.play(move)`. Give each seat only its own player session.
+
+## Optional advanced modeling
+
+For an advanced shared-document tabletop, you can map decks to `Stack`/`Source`,
+board areas to `Space` zones, and characters and pieces to immutable `Token`s.
+Attachments and provenance can represent equipment, counters, and transformed
+pieces. Use validated `engine.dispatch()` actions and `game:setState` for
+game-specific state. These are `/engine` APIs, so the game depends on the
+document backend. The experimental plain-data alternative is
+[`/model`](../api/model.md). Keep derived board views rebuildable. For
+concurrent movement, preserve contested placements or declare an explicit
+deterministic winner; for turn games, add stale-turn guards and choose an
+authority for resolution.
 
 ## When to use it
 

@@ -13,3 +13,9 @@ authoritative server.
 
 The relay has no general authentication. A reconnect receives a new connection
 identity. Do not use relay IDs as durable accounts or as proof of key ownership.
+
+Key exchange must bind the claimed peer ID to the transport that delivered it.
+The standalone `E2EEncryption` helper rejects a key exchange whose `peerId`
+differs from the transport peer ID (`network/E2EEncryption.ts`). That check is
+not wired into the general peer path, so any application key exchange should
+make the same comparison.

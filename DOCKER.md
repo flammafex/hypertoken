@@ -1,298 +1,105 @@
 # HyperToken Docker Quickstart
 
-Get HyperToken running in minutes with Docker! This guide provides everything you need to containerize and run HyperToken's distributed simulation engine.
+Build the image and run the relay or the Blackjack example with Docker Compose.
+For how these services fit the deployment modes, see
+[deployment modes](docs/architecture/deployment-modes.md).
 
 ## Prerequisites
 
 - Docker Engine 20.10 or later
 - Docker Compose V2 (comes with Docker Desktop)
 
-## Quick Start
-
-### 1. Build the Docker Image
+## Build the image
 
 ```bash
 docker build -t hypertoken:latest .
 ```
 
-The build process:
-- Installs Node.js dependencies
-- Compiles TypeScript to JavaScript
-- Creates an optimized runtime image (~400MB)
+The Dockerfile has two stages:
 
-### 2. Run the Relay Server
+- **Builder** (`node:20-bookworm`): runs `npm install` and `npx tsc`.
+- **Runtime** (`node:20-bookworm-slim`): copies the builder's `node_modules`,
+  including development dependencies, plus `dist/` and `examples/`. It runs
+  `node dist/cli/index.js relay` by default.
 
-The relay server enables P2P synchronization between clients:
+## Run the relay
 
 ```bash
 docker compose up relay
 ```
 
-This starts the relay server on `http://localhost:3000`.
+The relay listens on port 3000. `docker compose up` with no profile starts
+the relay only. The relay answers `/health` over HTTP. Other HTTP requests
+receive `426 Upgrade Required`, so use a WebSocket client for relay traffic.
 
-## Using Docker Compose Profiles
+The relay is intentionally unauthenticated. Read
+[relay mode](docs/networking/relay-mode.md) before exposing it beyond a
+trusted network.
 
-Docker Compose profiles let you run different service combinations:
+## Run the example services
 
-### Relay Server Only (Default)
+The `examples` profile adds a Blackjack server on port 9090 and two terminal
+clients:
 
 ```bash
-docker compose up
-```
-
-### Run Example Applications
-
-```bash
-# Start blackjack server and clients
 docker compose --profile examples up
 
-# Or start specific services
+# Or start the services one at a time, in separate shells
 docker compose up blackjack-server
 docker compose run blackjack-alice
 docker compose run blackjack-bob
 ```
 
-## Running Custom Commands
+Inside the Compose network, the clients reach the server at
+`ws://blackjack-server:9090`. From the host, use `ws://localhost:9090`.
 
-### Execute Commands in Container
+## Ports
 
-```bash
-# Run the relay server on custom port
-docker run -p 8080:8080 -e PORT=8080 hypertoken:latest node dist/cli/index.js relay --port 8080
-```
+| Port | Service | Profile |
+| --- | --- | --- |
+| 3000 | `relay` | default |
+| 9090 | `blackjack-server` | `examples` |
 
-### Interactive Shell Access
+The Dockerfile `EXPOSE`s port 3000 only.
 
-```bash
-# Start a bash shell in the container
-docker run -it hypertoken:latest bash
-
-# Now you can run any commands:
-node dist/cli/index.js relay
-node dist/examples/blackjack/server.js
-```
-
-## Development Workflow
-
-### Mount Local Code for Development
+## Rebuild after code changes
 
 ```bash
-docker run -it \
-  -v $(pwd)/dist:/app/dist \
-  -p 3000:3000 \
-  hypertoken:latest \
-  node dist/cli/index.js relay
-```
-
-This mounts your local `dist/` directory so you can rebuild code outside Docker and see changes immediately.
-
-### Rebuild After Code Changes
-
-```bash
-# Rebuild the image
 docker compose build
-
-# Or force rebuild without cache
 docker compose build --no-cache
 ```
 
-## Architecture
+## Health check
 
-### Multi-Stage Build
-
-The Dockerfile uses a multi-stage build for efficiency:
-
-1. **Builder Stage** (`node:20-bookworm`):
-   - Installs Node.js dependencies
-   - Compiles TypeScript
-
-2. **Runtime Stage** (`node:20-bookworm-slim`):
-   - Copies only production dependencies
-   - Copies compiled artifacts
-   - Much smaller final image (~400MB vs ~2GB)
-
-### Exposed Ports
-
-- **3000** - Relay server (P2P synchronization)
-- **8080** - WebRTC test server
-- **9090** - Blackjack example server
-
-## Networking
-
-### Container-to-Container Communication
-
-Containers on the `hypertoken-network` bridge can communicate using service names:
-
-```javascript
-// From within a container:
-const relayUrl = 'ws://relay:3000';
-const blackjackUrl = 'ws://blackjack-server:9090/Alice';
-```
-
-### Host-to-Container Communication
-
-From your host machine:
-
-```javascript
-const relayUrl = 'ws://localhost:3000';
-const blackjackUrl = 'ws://localhost:9090/Alice';
-```
-
-## Troubleshooting
-
-### Build Failures
-
-**Issue**: TypeScript compilation fails
-```bash
-# Solution: Ensure you have enough memory allocated to Docker
-# Docker Desktop: Settings → Resources → Memory (minimum 4GB recommended)
-```
-
-### Runtime Issues
-
-**Issue**: Container exits immediately
-```bash
-# Check logs
-docker compose logs relay
-
-# Run with interactive mode to see errors
-docker run -it hypertoken:latest node dist/cli/index.js relay
-```
-
-**Issue**: Port already in use
-```bash
-# Change port mapping in docker-compose.yml or use:
-docker compose up --scale relay=0
-docker run -p 3001:3000 hypertoken:latest node dist/cli/index.js relay
-```
-
-### Performance Issues
-
-**Issue**: Slow execution
-```bash
-# Ensure you're using the release build
-# Modify Dockerfile to use:
-RUN npm run build
-```
-
-## Advanced Usage
-
-### Custom Environment Variables
-
-```yaml
-# docker-compose.override.yml
-services:
-  relay:
-    environment:
-      - PORT=3000
-      - VERBOSE=true
-      - NODE_ENV=production
-```
-
-### Volume Mounts for Persistence
-
-```yaml
-services:
-  relay:
-    volumes:
-      - ./data:/app/data
-      - ./logs:/app/logs
-```
-
-### Health Checks
+Probe the relay's `/health` endpoint, not its root path, which returns 426.
+Node is available in the runtime image, so no extra tool is needed. Add this
+to a Compose file you control:
 
 ```yaml
 services:
   relay:
     healthcheck:
-      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000', (r) => process.exit(r.statusCode === 200 ? 0 : 1))"]
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1))"]
       interval: 30s
       timeout: 10s
       retries: 3
       start_period: 40s
 ```
 
-## Production Deployment
+## Troubleshooting
 
-### Build for Production
+**Container exits immediately**: check `docker compose logs relay`, or run
+`docker run -it hypertoken:latest` to see the error in the foreground.
 
-```bash
-# Use BuildKit for better caching
-DOCKER_BUILDKIT=1 docker build -t hypertoken:latest .
+**Port already in use**: change the host side of the mapping, for example
+`docker run -p 3001:3000 hypertoken:latest`.
 
-# Tag for registry
-docker tag hypertoken:latest your-registry.com/hypertoken:v1.0.0
+**TypeScript build fails**: give Docker enough memory for `npx tsc`, then
+rebuild.
 
-# Push to registry
-docker push your-registry.com/hypertoken:v1.0.0
-```
+## Next steps
 
-### Security Best Practices
-
-1. **Run as non-root user**: Add to Dockerfile:
-   ```dockerfile
-   RUN useradd -m -u 1001 hypertoken
-   USER hypertoken
-   ```
-
-2. **Scan for vulnerabilities**:
-   ```bash
-   docker scan hypertoken:latest
-   ```
-
-3. **Use specific base image tags**: Instead of `node:20`, use `node:20.11.0-bookworm-slim`
-
-### Orchestration with Kubernetes
-
-Example deployment:
-
-```yaml
-apiVersion: apps/v1
-kind: Deployment
-metadata:
-  name: hypertoken-relay
-spec:
-  replicas: 3
-  selector:
-    matchLabels:
-      app: hypertoken-relay
-  template:
-    metadata:
-      labels:
-        app: hypertoken-relay
-    spec:
-      containers:
-      - name: relay
-        image: hypertoken:latest
-        command: ["node", "dist/cli/index.js", "relay"]
-        ports:
-        - containerPort: 3000
-        env:
-        - name: PORT
-          value: "3000"
----
-apiVersion: v1
-kind: Service
-metadata:
-  name: hypertoken-relay
-spec:
-  selector:
-    app: hypertoken-relay
-  ports:
-  - port: 3000
-    targetPort: 3000
-  type: LoadBalancer
-```
-
-## Next Steps
-
-- Read the main [README.md](./README.md) for HyperToken concepts
-- Explore examples in `examples/` directory
-- Build your own simulations using the [HyperToken API](./docs/)
-- Join the community and share your creations!
-
-## Support
-
-- GitHub Issues: [Report bugs or request features](https://git.carpocratian.org/sibyl/hypertoken/issues)
-- Documentation: [Full HyperToken docs](./docs/)
-- Examples: See `examples/` for complete working applications
+- Read the main [README.md](./README.md) for HyperToken concepts.
+- Read [deployment modes](docs/architecture/deployment-modes.md) before
+  deploying a relay or an authoritative service.
+- Explore examples in the `examples/` directory.

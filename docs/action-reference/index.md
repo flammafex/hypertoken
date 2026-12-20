@@ -1,5 +1,7 @@
 # Action reference
 
+This is part of the advanced Engine API (`hypertoken-monorepo/engine`). Games written with `defineGame()` don't need it; see [what is stable](../api/contracts.md#choose-a-surface).
+
 For player decisions, declare [moves](../examples/custom-game.md#how-a-move-resolves)
 and submit them with `match.play()` or `match.playChecked()`. The match's
 local `game:play` handler is separate from the built-in registry.
@@ -56,10 +58,14 @@ The batch category is implemented by the actual `tokens:*` registry entries:
 `tokens:count`, `tokens:forEach`, `tokens:collect`. These are pure or read-only
 collection operations; they do not call `session.change()`.
 
+See [Batch actions](batch-actions.md).
+
 ### Source
 
 `source:draw`, `source:shuffle`, `source:burn`, `source:addStack`,
 `source:removeStack`, `source:reset`, `source:inspect`.
+
+See [Source actions](source-actions.md).
 
 ### Game
 

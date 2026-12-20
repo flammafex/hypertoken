@@ -8,7 +8,7 @@ family in `engine/actions.ts`.
 
 ```js
 engine.connect("ws://localhost:3000");
-// ... use the session while connected
+// ... use the engine while connected
 engine.disconnect();
 ```
 
@@ -28,9 +28,11 @@ events are forwarded through the Engine emitter, including `net:connected`,
 - `MessageCodec` encodes JSON or MessagePack and can compress binary payloads.
   Its encrypted flag is reserved; setting it currently throws “Encryption not
   yet implemented”.
-- `UniversalRelayServer` is a stateless WebSocket relay. It routes peer
-  messages/signaling and optionally multiplexes rooms; it does not own game
-  state.
+- `UniversalRelayServer` is a WebSocket relay. It routes peer messages and
+  signaling and optionally multiplexes rooms. It keeps connection, room and
+  rate-limit state in memory, but not game state. It is unauthenticated unless
+  an [experimental admission provider](../api/network-api.md#experimental-relay-admission)
+  is configured.
 - `AuthoritativeServer` owns an Engine and exposes a separate JSON command
   protocol for clients. `RoomAuthoritativeServer` adds one Engine per room.
 

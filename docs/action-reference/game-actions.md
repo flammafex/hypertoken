@@ -13,10 +13,15 @@ APIs, not action types.
 | `game:pause` | none | Marks the game paused |
 | `game:resume` | none | Resumes and updates pause duration |
 | `game:nextPhase` | `{ phase }` | Sets phase and increments turn |
-| `game:setProperty` | `{ key, value }` | Sets one `gameState` property |
-| `game:mergeState` | `{ state }` | Assigns fields into `gameState` |
+| `game:setProperty` | `{ key, value }` | Sets one `gameState` property. Throws without `key`. |
+| `game:mergeState` | `{ state }` | Assigns the fields of `state` into `gameState` (shallow). |
 | `game:setState` | `{ key, value?, replace?, reconcile?, patches? }` | Writes game-specific top-level state |
 | `game:getState` | none | Returns materialized game state |
+
+The lifecycle actions also emit events of the same name, except that
+`game:nextPhase` emits `game:phaseChanged`. Start, end, pause and resume emit
+`game:started`, `game:ended`, `game:paused` and `game:resumed`. These are event
+names, not actions.
 
 `game:setState` accepts either `value` or `patches`, never both. A patch is
 `{ path: string[], value }`; missing intermediate objects are created. Values
@@ -29,8 +34,8 @@ deleted. Don't combine `reconcile: true` with `replace: true` or `patches`.
 
 [Defined games](../examples/custom-game.md#how-this-uses-the-engine) store
 their position and random cursor as one immutable value in `doc.game`. Don't
-write that key with `game:setState`; use the match's `game:setPosition`
-action instead.
+write that key with `game:setState`. The match's own `game:setPosition` handler
+(local to the match, not in the built-in registry) replaces it.
 
 ```js
 await engine.dispatch("game:setState", {
@@ -52,18 +57,23 @@ automatically. Attach the facade with `const loop = await engine.enableGameLoop(
 it preserves existing loop state and rejects recorded matches. Defined games
 use `match.status()` instead.
 
-`game:loopInit`, `game:loopStart`, `game:loopStop`, `game:nextTurn`,
-`game:setPhase`, `game:setMaxTurns`, `game:setActiveAgent`.
-
-Payloads are respectively `{ maxTurns? }`, none, `{ phase? }`,
-`{ agentCount? }`, `{ phase }`, `{ maxTurns }`, and `{ index }`.
+| Type | Payload | Result / effect |
+|---|---|---|
+| `game:loopInit` | `{ maxTurns? }` | Replaces `doc.gameLoop` with a fresh loop in phase `setup`. `maxTurns` defaults to 100, and a non-finite value also uses 100. Unlike `enableGameLoop()`, which keeps existing state, this resets it. |
+| `game:loopStart` | none | Sets `running`, resets `turn` to 0, and sets phase `play` and active agent index 0. No-op without a loop. |
+| `game:loopStop` | `{ phase? }` | Clears `running` and sets the phase (default `stopped`). No-op without a loop. |
+| `game:nextTurn` | `{ agentCount? }` | Increments `turn` and advances the active agent index modulo `agentCount`; the index is 0 when `agentCount` is omitted. No-op without a loop. |
+| `game:setPhase` | `{ phase }` | Sets the phase. No-op without a loop. |
+| `game:setMaxTurns` | `{ maxTurns }` | Sets the turn limit. No-op without a loop. |
+| `game:setActiveAgent` | `{ index }` | Sets the active agent index. No-op without a loop. |
 
 ## Auxiliary actions
 
-`rule:initRules` initializes `doc.rules.fired`; `rule:markFired` accepts
-`{ name, timestamp? }` and returns whether this dispatch claimed a previously
-unfired rule. Attaching a [Rule Engine](../architecture/rule-engine.md) does
-not need `rule:initRules`. A successful `once` claim writes to the document
+`rule:initRules` replaces `doc.rules` with an empty `fired` map, which clears
+earlier fired claims. `rule:markFired` accepts `{ name, timestamp? }` and
+returns whether this dispatch claimed a previously unfired rule. Attaching a
+[Rule Engine](../architecture/rule-engine.md) does not need `rule:initRules`.
+A successful `once` claim writes to the document
 and invalidates a defined game's journal. `debug:log` accepts any payload,
 returns it, and logs only when `engine.debug` is enabled. These are registry
 entries, not Engine network or storage operations.

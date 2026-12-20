@@ -62,7 +62,7 @@ seeded hands, basic Poker took 0.89 ms per hand with `SessionAEC`, versus
 two-decision round versus 0.00175 ms for the old in-memory wrapper.
 Blackjack went from 47.94 ms per Gym round to 0.84 ms as it moved from
 many document mutations per deal to one position per decision. See
-`docs/TESTING.md` in the checkout for the workloads and payoff totals.
+`test/BENCHMARKS.md` in the checkout for the workloads and payoff totals.
 
 Cuttle exposed a privacy issue: listing everyone who could respond to a
 Royal identified who held a Nine. The host now has a full schedule while
@@ -76,7 +76,7 @@ same 4,536 decisions through checked play, simulation, recording, verified
 replay and training. In the Phase 7 baseline, the median game spent 41% of
 training CPU samples validating and copying snapshots. Reset alone took
 43% of Poker and 66% of Blackjack training time. See `test/BENCHMARKS.md`
-for reproduction and `docs/TESTING.md` for measurements.
+for reproduction and measurements.
 
 Phase 8.3 reuses seat projections and validated positions, combines setup
 writes and shares the position encoding between storage and replay. In the
@@ -86,14 +86,14 @@ per open, finished match rose by a median 1.3 KiB without recording and
 5.8 KiB with it. Automerge/Wasm accounted for a median 47% of simulation
 samples and 37% of training samples across the seven games.
 
-Phase 8.4 added [in-memory episodes](api/game-api.md#choose-a-backend)
+Phase 8.4 added [memory matches](api/game-api.md#choose-a-backend)
 for simulations and RL. They use the same definitions, dispatch, rules,
 private observations, randomness and replay checkpoints, with a private
 store that retains the current position and optional journal. Removing
 undo history alone gave 1.04× simulation and 1.03× training throughput.
-Memory episodes reached **2.41× simulation** and **1.92× training** over
+Memory matches reached **2.41× simulation** and **1.92× training** over
 the remeasured Phase 8.3 control, with matching records and rewards in
-all seven games. See `docs/TESTING.md` for the matched measurements.
+all seven games. See `test/BENCHMARKS.md` for the matched measurements.
 
 Phase 8.5 makes memory the default for all eight
 [training environments](ai/rl-environments.md#train-in-memory) across the
@@ -115,7 +115,12 @@ an original game outside the seven migrations.
 The release check compares the installed Node and browser modules in real
 Chrome, including IndexedDB recovery. The reference workloads still match
 their independent decision, policy and reward hashes on both backends.
-See `docs/TESTING.md` in the checkout for the Phase 8.5 comparison.
+See `test/BENCHMARKS.md` in the checkout for the Phase 8.5 comparison.
+
+The documentation now starts from [How HyperToken works](concepts/index.md),
+which introduces definitions, decisions, player information, determinism,
+simulation, verified replay, player interfaces and backends in that order.
+Pages for the advanced Engine and the separate integrations say so.
 
 The first stable player interfaces assume a finite, enumerable menu.
 Continuous or very large action spaces need separate investigation.

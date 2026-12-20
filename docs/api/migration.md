@@ -82,7 +82,7 @@ invalidating a recorded match's journal.
 | Game `id` and `version` | Which definition can interpret a position or record. Bump the definition version for incompatible changes to game data or rules. |
 | Record `format` and `version` | `hypertoken.game-record` v2 contains replay evidence. V1 lacks checkpoints and cannot be verified by changing its version number. |
 | Random algorithm | `mulberry32-v1` identifies the match stream. A saved game needs the algorithm, original seed and current cursor. |
-| Storage version | The adapter's saved-document format. It does not identify a game's rules. |
+| Storage version (`STORAGE_VERSION`) | The save format version that adapters stamp on each save. It is the saved-document format and does not identify a game's rules. |
 | Service protocol | A client and its server must agree on their messages independently of these file formats. |
 
 Keep old records paired with the definition that produced them. Run a
@@ -150,7 +150,7 @@ The browser and RL environment never need to finish a partially applied move.
 Choose a priority policy on the host. For a [Coup response window](../examples/coup.md#response-windows),
 a single pass means *everyone declined*. Collect provisional answers before
 submitting that pass. For training, [SessionAEC](../ai/rl-environments.md#host-a-defined-game)
-and `simulateMatch` select the first active seat.
+and `simulateMatch` act for the first active seat that has a legal choice.
 
 If eligibility depends on private cards, set `observations.privateTurns`
 to `true`. Check each seat's `status`, `view`, menu and messages, including

@@ -100,6 +100,13 @@ available via `git log`.
 - Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.
 
 ### Changed
+- The documentation starts from *How HyperToken works*, a conceptual guide
+  that follows a game from definition to verified replay, and labels the
+  Engine pages as advanced. `docs/action-reference/` is now the single
+  Engine action reference, with new batch and source pages. The older
+  uppercase guides in `docs/` and `engine/ACTIONS*.md` were folded into the
+  documentation site; `docs/TESTING.md` remains the contributor guide and
+  benchmark results moved to `test/BENCHMARKS.md`.
 - `release:check` and `test:package` require `CHROME_BIN`. CI installs
   Chrome for Testing. For a local smoke check without a browser, use
   `npm run test:package -- --node-only`.

@@ -25,7 +25,7 @@
  *   liars-dice.bundle.js      - readable dev build with a sourcemap (not loaded)
  *   automerge.wasm      - Automerge's WASM, loaded by the page next to the bundle
  *
- * Uses the same Node shims as core/browser/build.js (see docs/BROWSER.md),
+ * Uses the same Node shims as core/browser/build.js (see docs/browser/index.md),
  * with one difference: instead of Automerge's fullfat_base64 entry point,
  * which inlines the WASM as a 3.6 MB base64 string, it bundles the "slim"
  * entry point and ships the .wasm as its own file. That's about 25% less to

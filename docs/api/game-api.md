@@ -114,8 +114,8 @@ the option only filters `status`.
 
 | Root function | Interaction |
 | --- | --- |
-| `createHumanAdapter(session, label?)` | `observe()` gives numbered choices. Call `await play(menuId, index)`. |
-| `createMcpAdapter(session, label?)` | `listTools()` and `await callTool(name, args)` for [`game_observe` and `game_play`](../ai/mcp.md#serve-a-player-session). Check `isError` before reading the payload. |
+| `createHumanAdapter(session, label?)` | `observe()` gives numbered choices. Call `await play(menuId, index)`. The optional `label` is a callback `(move, observation) => string` that names each choice. The default is the move type, followed by its JSON payload when there is one. |
+| `createMcpAdapter(session, label?)` | `listTools()` and `await callTool(name, args)` for [`game_observe` and `game_play`](../ai/mcp.md#serve-a-player-session). The optional `label` callback has the same signature as the human adapter's. Check `isError` before reading the payload. |
 | `createRLAdapter(session, options, binding?)` | `observe()` gives a [numeric frame and mask](../ai/rl-environments.md#control-one-seat). Pass `{ fromStart: true }` at match creation to include setup in the first reward. Call `await play(menuId, actionId)`. |
 
 Keep each adapter alive between observation and play. After a stale selection,

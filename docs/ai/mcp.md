@@ -1,6 +1,6 @@
 # Play over MCP
 
-The bundled Model Context Protocol (MCP) server lets an LLM client play Blackjack or Cuttle over standard input and output. For a game written with `defineGame()`, [serve one player session](#serve-a-player-session) from your own host.
+The bundled Model Context Protocol (MCP) server lets an LLM client play Blackjack or Cuttle over standard input and output. It is a separate integration, not part of the stable 1.0 game API; see [framework contracts](../api/contracts.md). For a game written with `defineGame()`, [serve one player session](#serve-a-player-session) from your own host.
 
 ## Connect a client
 

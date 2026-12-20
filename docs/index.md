@@ -2,9 +2,15 @@
 
 HyperToken is a framework for defining, executing, simulating and verifying games that humans and artificial intelligence can play using the same rules.
 
+Define the game once. Change who plays it, where it runs, and how it is
+observed without changing what the game means.
+
 Use `defineGame()` in TypeScript or JavaScript to describe the starting
 position, legal moves and rules. Give each player a session that shows only
 what their seat can see.
+
+**New here?** Read [How HyperToken works](concepts/index.md) for the model in
+eight short steps, or jump straight to the [quick start](quick-start.md).
 
 ## Build a game
 
@@ -31,15 +37,18 @@ project? Start with the [migration guide](api/migration.md).
 
 | Player | Start here |
 | --- | --- |
-| **Human** | Run `npm run blackjack`, `npm run cuttle` or `npm run poker` in a terminal, or try the [browser examples](examples/index.md). |
+| **Human** | From a checkout, run `npm run blackjack`, `npm run cuttle` or `npm run poker` in a terminal, or try the [browser examples](examples/index.md). |
 | **LLM** | Start the [Model Context Protocol server](ai/mcp.md) and ask your MCP client to play Blackjack or Cuttle with its tools. |
-| **RL agent** | Use a [Gym- or PettingZoo-style environment](ai/rl-environments.md) with numeric observations, legal-action masks, and rewards. Run in TypeScript or connect [from Python](ai/python-bridge.md) to a supported game. |
+| **RL policy** | Use a [Gym- or PettingZoo-style environment](ai/rl-environments.md) with numeric observations, legal-action masks, and rewards. Run in TypeScript or connect [from Python](ai/python-bridge.md) to a supported game. |
 
 ## Advanced: state, sync & multiplayer
 
-The Engine keeps state in an [Automerge document](concepts/crdt-state.md).
-It supports [saves](persistence/index.md), [branches](concepts/forkable-worlds.md)
-and [relay-assisted sync](networking/peer-sync.md). A peer with the full
-document can inspect hidden hands and recorded decisions. For private games,
-keep the match on an [authoritative server](networking/authoritative-server.md)
-and send each player only their own view.
+By default a match lives in an [Automerge document](concepts/crdt-state.md)
+managed by the Engine. It supports [saves](persistence/index.md),
+[branches](concepts/forkable-worlds.md) and [relay-assisted sync](networking/peer-sync.md).
+Simulations and training can run the same rules [in memory](api/game-api.md#choose-a-backend)
+without a document. A peer with the full document can inspect hidden hands
+and recorded decisions. For private games, keep the match on an
+[authoritative server](networking/authoritative-server.md) and send each
+player only their own view. The [advanced Engine API](api/engine-api.md)
+gives direct access to the document, replicated containers and registry actions.

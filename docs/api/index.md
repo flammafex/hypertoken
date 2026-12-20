@@ -17,7 +17,7 @@ import {
 
 `defineGame()` compiles a `GameDefinition` into a `CompiledGame`. Use its
 `create`, `restore`, `resume`, or `replay` methods to get a host match.
-For disposable simulations, `create` can use an [in-memory episode](game-api.md#choose-a-backend).
+For disposable simulations, `create` can use an [in-memory match](game-api.md#choose-a-backend).
 `debugReplay` gives the host a cursor over a recorded game. A divergence
 identifies the first mismatched checkpoint or rule trace.
 
@@ -56,7 +56,9 @@ with `/storage` and `/mcp`. Internal files, examples, benchmark helpers and
 CLI modules aren't package imports. The installed `hypertoken` command
 provides the CLI. The `exports` map in `package.json` defines these boundaries.
 
-## Working directly with the Engine
+## Advanced: working directly with the Engine
+
+This is part of the advanced Engine API (`hypertoken-monorepo/engine`). Games written with `defineGame()` don't need it; see [what is stable](contracts.md#choose-a-surface).
 
 1. Create the game document (`Chronicle`).
 2. Attach a deck (`Stack`), board (`Space`), or combined draw pool (`Source`) to that same document.

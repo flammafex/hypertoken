@@ -2,6 +2,8 @@
 
 `engine/Engine.ts` is the application-facing coordinator. It resolves one canonical `IChronicle` session for supplied `Stack`, `Space`, and `Source` instances, rejects mismatched sessions, and exposes dispatch, event, networking, storage, history, compaction, fork, and merge operations.
 
+An explicit `session` takes precedence. Otherwise the Engine uses the first supplied Stack, Space, or Source session, and creates a Chronicle when none is supplied. Every supplied component must reference that exact session. The Engine rejects a mismatch before it initializes missing state. `engine.fork()` binds no-write Stack, Space, and Source facades to the forked session before it constructs the child Engine.
+
 `engine/actions.ts` contains the shared TypeScript `ActionRegistry`. Built-in handlers cover stack, space, source, agent, token, batch, game, rule, and debug operations. The Engine resolves [local handlers](../action-reference/custom-actions.md) before this registry. `registerAction()` changes the shared registry.
 
 [`defineGame()`](../examples/custom-game.md) creates independent matches. Both backends use `DispatchLane` to isolate commands and prevent overlapping decisions. `GameDefinition` validates each move and settles the definition's rules on detached data. The position store checks the original identity before publishing the position, cursor and optional decision together.
@@ -28,12 +30,12 @@ the same canonical position text for storage and its v2 fingerprint. Replay
 creates a fresh match, uses normal move dispatch, and compares semantic checkpoints.
 
 `DocumentGame` owns reconstruction, reinstallation and journal invalidation.
-For [memory episodes](../api/game-api.md#choose-a-backend), `GameRuntime`
+For [memory matches](../api/game-api.md#choose-a-backend), `GameRuntime`
 binds the same player and host functions to a private store that holds a
 validated position and cursor directly. It allocates no Engine, Chronicle,
 network services, containers, action history or undo checkpoints. A
 recording computes the same v2 checkpoints and appends decisions to a
-private list. Closing releases the position and list. The episode exposes
+private list. Closing releases the position and list. The memory match exposes
 only the common host operations, so neither callers nor an `install` hook
 can treat this session as a persistent or synchronized document.
 
@@ -52,3 +54,32 @@ The [optional registry GameLoop](game-loop.md) follows
 play. The host reads `match.status()` for the schedule and outcome.
 
 Action profiling is opt-in through `EngineOptions.profiler`; ordinary engines do not profile implicitly.
+
+## Dispatch outcomes and failures
+
+`dispatchChecked()` resolves to an outcome instead of throwing:
+
+```ts
+type DispatchOutcome<T> =
+  | { ok: true; result: T }
+  | {
+      ok: false;
+      error: {
+        code: DispatchErrorCode;
+        message: string;
+        stateMayHaveChanged: boolean;
+      };
+    };
+```
+
+Narrow on `outcome.ok` before reading `result` or `error`. The codes are `UNKNOWN_ACTION` and `ACTION_HANDLER_ERROR`.
+
+`dispatch()` resolves to the handler result. On failure it rejects with `DispatchError`, which carries the same `code` and `stateMayHaveChanged` fields. A handler that returns no value resolves to `undefined`, which is not a failure.
+
+Promise-returning handlers are awaited before the Engine records history, emits `engine:action`, or notifies observers. A rejected handler is a failure and is never recorded as a successful action. Each failure emits exactly one `engine:dispatchFailed` event.
+
+`stateMayHaveChanged` is `true` when the document changed before the failure. The Engine then invalidates undo checkpoints. Successful history is kept.
+
+Dispatch is **not transactional**. The Engine does not roll back a handler's earlier writes. Validate before mutating, and make multi-step handlers atomic where the game needs it.
+
+`apply()` is a protected subclass hook. It runs only inside a dispatch, and a direct call throws before the handler runs. Use `dispatch()` or `dispatchChecked()`. Handlers that run other registry actions use `context.mutate()`; see [custom actions](../action-reference/custom-actions.md).

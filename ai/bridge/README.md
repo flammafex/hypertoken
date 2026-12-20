@@ -1,17 +1,38 @@
 # HyperToken environment bridge
 
-Start from the repository root with `npm run bridge -- --env blackjack --agents 2`, or use the installed CLI: `hypertoken bridge --help`. The bridge serves one game configuration per server and a separate turn-based environment per WebSocket connection.
+The bridge serves one game configuration per server, with a separate
+turn-based environment for each WebSocket connection. It is a separate
+integration, not part of the stable 1.0 game API. The
+[Python bridge guide](../../docs/ai/python-bridge.md) is the authoritative
+reference for the protocol, training and deployment.
 
-Supported environment names are `blackjack`, `poker`, `hanabi`, `coup`, `cuttle`, and `liars-dice` (`liarsdice` is an alias). Examples:
+From the repository root:
 
 ```bash
-npm run bridge -- --env poker --rich --extended --shaped
-npm run bridge -- --env hanabi --players 4 --port 9998
-npm run bridge -- --env liars-dice --players 3 --dice 4
+npm run bridge -- --env blackjack --agents 2
+hypertoken bridge --help        # installed CLI
 ```
 
-Training episodes use `memory` by default. Pass `--backend document` on the command line or `envOptions: { backend: "document" }` to `EnvServer` for document-backed episodes on every connection.
+Supported environment names are `blackjack`, `poker`, `hanabi`, `coup`,
+`cuttle`, and `liars-dice` (`liarsdice` is an alias). Game-specific flags
+include `--players` (Hanabi, Coup, Liar's Dice), `--dice` (Liar's Dice) and
+`--rich`, `--extended` and `--shaped` (Poker).
 
-By default the server listens on `127.0.0.1:9999`. `/health` and `/ready` are HTTP endpoints; use a WebSocket for game commands. Use `--api-token` or `HYPERTOKEN_API_KEY` to require `X-API-Token` or `?token=...`. Deploy behind a trusted TLS proxy if access extends beyond loopback. An authenticated client controls the entire episode, including querying every seat. `--no-rate-limit` is for trusted local training only.
+| Option | Default | Notes |
+| --- | --- | --- |
+| `--env`, `-e` | `blackjack` | Environment name, as above |
+| `--port`, `-p` | `9999` | Use `0` to choose a free port programmatically |
+| `--host` | `127.0.0.1` | Bind address |
+| `--backend` | `memory` | `memory` or `document`, for every connection |
+| `--api-token`, `--token` | none | Or set `HYPERTOKEN_API_KEY` |
+| `--max-connections`, `--max-conn` | `10` | Concurrent WebSocket connections |
+| `--no-rate-limit` | rate limit on | For trusted local training only |
 
-The newline-free JSON request/response objects are documented in the [bridge guide](../../docs/ai/python-bridge.md) and typed in [`protocol.ts`](protocol.ts). Environment factories are registered in [`server.ts`](server.ts); the public `EnvServer` API supports `start()`, `stop()`, and an actual bound `port` (including `port: 0`).
+An API token is sent as an `X-API-Token` header or a `?token=...` query
+parameter. `/health` and `/ready` are HTTP endpoints; game commands use a
+WebSocket. Deploy behind a trusted TLS proxy if access extends beyond loopback.
+An authenticated client controls the whole episode, including every seat.
+
+Environment factories are registered in [`server.ts`](server.ts). The command
+types are in [`protocol.ts`](protocol.ts). The public `EnvServer` class exposes
+`start()`, `stop()` and the bound `port`.

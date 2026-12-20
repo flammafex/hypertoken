@@ -5,6 +5,11 @@ metadata enter a shared Chronicle, peers that receive the document may inspect
 them. Server projection can reduce disclosure in an authoritative room, but
 raw P2P CRDT sync is not protected by that projection.
 
+Projection is view-only. It does not authenticate peer-authored state or make a
+CRDT update trustworthy. `UniversalRelayServer` is an opaque relay, not a
+projection boundary. Saves are not encrypted at rest; see
+[import and export](../persistence/import-export.md).
+
 For a [defined game](../examples/custom-game.md#player-sessions), bind each
 connection to its authenticated seat on the host. Send that player's menu
 and outcome. Keep the match, seed, records, saves and simulation reports on

@@ -55,6 +55,9 @@ match. `apply` returns the complete next position as [plain JSON data](docs/exam
 
 ### Build your game
 
+New here? Read [How HyperToken works](docs/concepts/index.md) for the model
+in eight short steps, or jump straight to the [quick start](docs/quick-start.md#build-a-game).
+
 | Goal | Start here |
 | --- | --- |
 | Give a human and a bot a turn, then verify the result | [One-file quick start](docs/quick-start.md#build-a-game) |
@@ -89,13 +92,13 @@ Use [player adapters](docs/examples/custom-game.md#player-adapters) to mix a hum
 
 The [package guide](docs/api/index.md) lists the supported imports. Use `hypertoken-monorepo/engine` for `Engine`, `Token`, `Stack`, `Space`, and `Chronicle`, `/storage` for in-memory saves, and `/network` for sync and servers. Browser apps can import the self-contained [game module](docs/browser/index.md) from `hypertoken-monorepo/browser`.
 
-Engine-backed games keep their state in an [Automerge document](docs/concepts/crdt-state.md). This supports [save and resume](docs/persistence/index.md), [branching](docs/concepts/forkable-worlds.md) for what-if analysis or AI lookahead, and optional [relay-assisted peer sync](docs/networking/peer-sync.md). Recorded matches keep their decision prefix across saves and forks.
+Document matches, the default, keep their state in an [Automerge document](docs/concepts/crdt-state.md). This supports [save and resume](docs/persistence/index.md), [branching](docs/concepts/forkable-worlds.md) for what-if analysis or AI lookahead, and optional [relay-assisted peer sync](docs/networking/peer-sync.md). Recorded matches keep their decision prefix across saves and forks.
 
 CRDT merge makes replicas converge; it does not make the result legal. For competitive moves or hidden information, use an [authoritative server](docs/networking/authoritative-server.md) that validates moves and sends each player only what they can see.
 
 ## Documentation
 
-[Home](docs/index.md) · [Quick start](docs/quick-start.md) · [Concepts](docs/concepts/index.md) · [Examples](docs/examples/index.md) · [Architecture](docs/architecture/index.md) · [Action reference](docs/action-reference/index.md) · [Security](docs/security/index.md)
+[Home](docs/index.md) · [Quick start](docs/quick-start.md) · [How HyperToken works](docs/concepts/index.md) · [1.0 contracts](docs/api/contracts.md) · [Examples](docs/examples/index.md) · [Architecture](docs/architecture/index.md) · [Security](docs/security/index.md)
 
 ### Build the documentation locally
 

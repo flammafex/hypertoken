@@ -7,15 +7,15 @@ implementation, which is useful for reproducible tests and replays.
 | Type | Payload | Result / effect |
 |---|---|---|
 | `stack:draw` | `{ count? }` | Array of up to `count` tokens, top first. Defaults to one; an empty deck returns `[]`. |
-| `stack:peek` | `{ count? }` | Materialized top tokens, newest first |
+| `stack:peek` | `{ count? }` | Copies of up to `count` top tokens, top first. Doesn't remove them; an empty stack returns `[]`. |
 | `stack:shuffle` | `{ seed? }` | Reorders stack ranks |
-| `stack:burn` | `{ count? }` | Moves top tokens to discards and returns them |
+| `stack:burn` | `{ count? }` | Moves up to `count` top tokens to discards and returns them |
 | `stack:reset` | none | Restores the document's reset template |
 | `stack:cut` | `{ position? }` | Rotates logical order |
-| `stack:insertAt` | `{ position?, card }` | Inserts a token |
-| `stack:removeAt` | `{ position? }` | Removes and returns a token |
-| `stack:swap` | `{ i, j }` | Swaps two positions |
-| `stack:reverse` | none | Reverses the full stack |
+| `stack:insertAt` | `{ position?, card }` | Inserts `card` at `position`, from 0 through the current size. Throws without `card` or outside that range. |
+| `stack:removeAt` | `{ position? }` | Removes and returns the token at `position`. Throws outside the stack. |
+| `stack:swap` | `{ i, j }` | Swaps two positions. Throws if either index is out of range. |
+| `stack:reverse` | none | Reverses the full stack. Throws on an empty stack. |
 | `stack:discard` | `{ card }` | Adds a token to discards and returns it |
 
 All state-changing operations are Chronicle transactions. Concurrent ordering

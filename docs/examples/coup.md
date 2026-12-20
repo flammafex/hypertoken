@@ -14,7 +14,7 @@ node examples/coup/web/build.js
 python3 -m http.server 8080 --bind 127.0.0.1 --directory examples/coup/web
 ```
 
-Open [Ouster](http://127.0.0.1:8080/?seed=7), the browser version, and
+Open [Ouster](http://127.0.0.1:8080/?seed=7), the Coup browser app, and
 choose one to five opponents. `?seed=7` puts you in seat zero with an
 Assassin and a Captain. Omit the seed for a fresh deal and a random seat.
 
@@ -123,7 +123,7 @@ agent has a nonempty mask. `getActionNames()` lists the slots.
 | 24–27 | Block as Duke, Contessa, Captain, Ambassador |
 | 28–29 | Reveal card 0 or 1 |
 | 30–35 | Keep `0,1`, `0,2`, `0,3`, `1,2`, `1,3` or `2,3` |
-| 36–39 | Keep one card by index; slot 39 is reserved |
+| 36–39 | Keep one card by index; a one-card exchange offers three cards, so slot 39 (`keep:3`) is reserved |
 
 Features encode your cards and coins, five padded opponent slots, phase,
 turn owner, pending action and block, then four private exchange slots.

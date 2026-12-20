@@ -8,7 +8,7 @@ Pick a game to play in the terminal or browser, hand to an LLM, or use for agent
 | [Cuttle](cuttle.md) | Terminal and browser, local or in [authoritative rooms](cuttle.md#authoritative-rooms) | Classic MCP and AEC, seeded simulation and replay in four variants |
 | [Poker](poker.md) | Heads-up Hold’em against a bot in the terminal or browser | Per-seat MCP and RL adapters, AEC with chip rewards, seeded simulation and replay |
 | [Hanabi](hanabi.md) | Seat sessions in TypeScript | Per-seat MCP and RL adapters, AEC with shared rewards, seeded simulation and replay |
-| [Coup](coup.md) | Ouster in the browser against 1–5 bots | Per-seat MCP and RL adapters, AEC, seeded simulation and replay |
+| [Coup](coup.md) | [Ouster](coup.md#play-in-the-browser), the Coup browser app, against 1–5 bots | Per-seat MCP and RL adapters, AEC, seeded simulation and replay |
 | [Liar’s Dice](liars-dice.md) | Browser against 1–5 bots | Per-seat MCP and RL adapters, AEC, seeded simulation and replay |
 | [Prisoner’s Dilemma](prisoners-dilemma.md) | Demo and seeded tournament with 14 strategies | Per-seat MCP and RL adapters, simultaneous rounds in TypeScript, simulation and replay |
 

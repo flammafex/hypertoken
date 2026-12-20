@@ -5,7 +5,7 @@ human, MCP and RL seats, bots, simulations and verified replay.
 The [worked example](../../docs/examples/coup.md) follows a private
 exchange through to a verified win.
 
-## Play Ouster
+## Play the Coup browser app (Ouster)
 
 From the repository root after `npm install`:
 

@@ -8,7 +8,7 @@ need a global handler.
 
 ## Engine actions
 
-Actions are commands named with `category:verb`, for example `stack:draw`, `space:place`, `agent:create`, and `game:setState`. `engine.dispatch()` constructs the action, runs the TypeScript `ActionRegistry` handler, records the successful action, emits lifecycle events, and [notifies observers](../api/engine-api.md#observe-committed-actions).
+This is part of the advanced Engine API (`hypertoken-monorepo/engine`). Games written with `defineGame()` don't need it; see [what is stable](../api/contracts.md#choose-a-surface). Actions are commands named with `category:verb`, for example `stack:draw`, `space:place`, `agent:create`, and `game:setState`. `engine.dispatch()` constructs the action, runs the TypeScript `ActionRegistry` handler, records the successful action, emits lifecycle events, and [notifies observers](../api/engine-api.md#observe-committed-actions).
 
 Dispatch is asynchronous:
 
@@ -16,9 +16,11 @@ Dispatch is asynchronous:
 await engine.dispatch("stack:shuffle", { seed: 12345 });
 const [card] = await engine.dispatch("stack:draw", { count: 1 });
 await engine.dispatch("game:setState", {
-  key: "game",
-  patches: [{ path: ["turn"], value: 1 }],
+  key: "scoreboard",
+  patches: [{ path: ["score", "red"], value: 1 }],
 });
 ```
+
+`game:setState` must not write `doc.game`. A defined match stores its position and random cursor there, and only `game:play` or the match's own `game:setPosition` replaces it.
 
 Handlers mutate the Chronicle through their execution context. Caller code must not bypass dispatch with a direct document transaction. An unknown action or handler failure is reported as a dispatch error; post-commit observer failures do not turn a committed state change into a different mutation path.

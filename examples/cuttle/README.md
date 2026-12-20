@@ -122,8 +122,9 @@ Run the real WebSocket privacy regression suite with `npm run test:cuttle:privac
 The former encrypted two-way Cuttle CRDT mode is unavailable. The
 `cuttle:crdt:host` and `cuttle:crdt:client` npm scripts were removed, and
 direct execution of `crdt-client.ts` fails closed before Engine, relay, or E2E
-setup. The retired [design notes](CRDT_SYNC_SCOPE.md) describe the
-historical protocol. Only tests use the snapshot actions.
+setup. The historical protocol is no longer documented in this repository,
+and E2E encryption is not wired into any sync path. Only tests use the snapshot
+actions.
 
 ## Run a recorded match
 

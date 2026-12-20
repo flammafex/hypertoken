@@ -1,6 +1,6 @@
 # Deployment Modes
 
-HyperToken can run as a local Node process, a browser client, a relay-assisted peer network, or an application with a server-side authority. Use the default document backend for persistence and networking. Local simulations and training can also use [memory episodes](../api/game-api.md#choose-a-backend).
+HyperToken can run as a local Node process, a browser client, a relay-assisted peer network, or an application with a server-side authority. Use the default document backend for persistence and networking. Local simulations and training can also use [memory matches](../api/game-api.md#choose-a-backend).
 
 | Mode | Use | Boundary |
 | --- | --- | --- |

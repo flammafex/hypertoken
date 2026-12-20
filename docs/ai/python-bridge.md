@@ -1,6 +1,6 @@
 # Python bridge
 
-The HyperToken bridge runs a turn-based game in Node.js and exposes it to a Python policy over WebSocket. Each connection owns a separate environment; reset it to start a new episode. In the checkout, the Node server is under `ai/bridge`, and the Python package and examples live under `ai/python`.
+The HyperToken bridge runs a turn-based game in Node.js and exposes it to a Python policy over WebSocket. It is a separate integration, not part of the stable 1.0 game API; see [framework contracts](../api/contracts.md). Each connection owns a separate environment; reset it to start a new episode. In the checkout, the Node server is under `ai/bridge`, and the Python package and examples live under `ai/python`.
 
 ## Install and connect
 

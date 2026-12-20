@@ -638,7 +638,7 @@ if (entry.record) {
 ```
 
 For one disposable trial, use `auction.create(undefined, { seed: 42, backend: "memory" })`
-and pass the result to `simulateMatch()`. A memory episode has no Engine
+and pass the result to `simulateMatch()`. A memory match has no Engine
 handle or undo history. Enable recording to move an interesting run into
 the debugger or a document match. In the example, `auction.replay()`
 verifies the in-memory record and returns a match you can fork or save.
@@ -773,8 +773,10 @@ optional registry `GameLoop` does not govern defined-game turns and cannot
 be enabled on a recorded match.
 
 This whole-position model suits local or server-ordered play. If two
-branches move concurrently, a merge keeps one branch's position and cursor
-and discards the other move; it does not combine or recheck them. For
+branches move concurrently, merging their document changes keeps one branch's
+position and cursor and discards the other move; it does not combine or recheck
+them. Merging two document branches with the advanced `match.engine.mergeFrom(branch.engine)`,
+or with peer sync, behaves this way. The match API has no merge. For
 lower-level operations on `Stack`, `Source`, and `Space`, or field-level
 updates to shared documents, see [custom actions](../action-reference/custom-actions.md)
 and [game actions](../action-reference/game-actions.md).

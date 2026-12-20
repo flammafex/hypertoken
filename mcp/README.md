@@ -1,6 +1,9 @@
 # HyperToken MCP Server
 
-Play HyperToken games through any MCP-compatible LLM (Claude, etc.).
+Play HyperToken games through any MCP-compatible LLM client. The server is a
+separate integration: it is not part of the stable 1.0 game API. The
+[Play over MCP guide](../docs/ai/mcp.md) is the authoritative reference for
+launching the server and configuring clients.
 
 ## What is MCP?
 
@@ -20,45 +23,19 @@ Model Context Protocol (MCP) is Anthropic's open standard for connecting AI mode
                                            +----------------+
 ```
 
-## Setup
+## Launch
 
-### Install dependencies
-
-```bash
-npm install
-```
-
-This will install `@modelcontextprotocol/sdk` and other required dependencies.
-
-### Configure Claude Desktop
-
-Add to your Claude Desktop config:
-
-**macOS:** `~/Library/Application Support/Claude/claude_desktop_config.json`
-**Windows:** `%APPDATA%\Claude\claude_desktop_config.json`
-
-```json
-{
-  "mcpServers": {
-    "hypertoken": {
-      "command": "npx",
-      "args": ["hypertoken", "mcp"]
-    }
-  }
-}
-```
-
-Replace `/path/to/hypertoken` with the actual path to your HyperToken installation, or use `npm run mcp` to launch directly.
-
-Restart Claude Desktop after adding the configuration.
-
-### Run Manually
-
-You can also run the server directly:
+The server is a stdio process that waits for MCP messages, so starting it by
+hand shows no game prompt. From a checkout after `npm install`:
 
 ```bash
-npm run mcp
+npm --prefix /absolute/path/to/hypertoken run --silent mcp
 ```
+
+`--silent` keeps npm's banner off the protocol stream. The installed
+`hypertoken mcp` bin from package `hypertoken-monorepo` launches the same
+server. For a client configuration example, see
+[connect a client](../docs/ai/mcp.md#connect-a-client).
 
 ## Usage
 
@@ -158,13 +135,18 @@ Pre-built conversation starters:
 
 ```
 mcp/
+├── index.ts              # Package entry: createMcpAdapter, createPlayerMcpServer
+├── PlayerTools.ts        # Transport-independent game_observe and game_play handlers
+├── PlayerServer.ts       # MCP server for one player session
 ├── games/
-│   ├── blackjack-mcp.ts    # Blackjack adapter (examples/blackjack/BlackjackGame.ts)
-│   └── cuttle-mcp.ts        # Cuttle adapter (wraps examples/cuttle/CuttleGame.ts)
-└── README.md                # This file
+│   ├── blackjack-mcp.ts  # Blackjack wrapper (examples/blackjack/BlackjackGame.ts)
+│   └── cuttle-mcp.ts     # Cuttle wrapper (examples/cuttle/CuttleGame.ts)
+└── README.md             # This file
 ```
 
 The server entrypoint lives at `cli/commands/mcp.ts`, launched via `npm run mcp`.
+It registers the two wrappers below and the `list_games`, resource and prompt
+handlers.
 
 - `BlackjackMCPGame` owns a `blackjack` match and exposes only its seat menu.
 - `CuttleMCPGame` owns a `cuttle` match and uses `createMcpAdapter` for
@@ -172,49 +154,58 @@ The server entrypoint lives at `cli/commands/mcp.ts`, launched via `npm run mcp`
 
 ## Development
 
-### Testing with MCP Inspector
+### Add a game
 
-You can test the server using the MCP Inspector:
+1. Create a wrapper in `mcp/games/` that owns a match from your definition and
+   binds one seat with `createMcpAdapter`, as `blackjack-mcp.ts` and
+   `cuttle-mcp.ts` do:
+
+   ```ts
+   import { createMcpAdapter } from "hypertoken-monorepo";
+
+   const match = await game.create({}, { seed });
+   const adapter = createMcpAdapter(match.forPlayer("Player"));
+   const observed = await adapter.callTool("game_observe");
+   if (observed.isError) throw new Error("Unable to read this seat");
+   ```
+
+   The adapter's tools are `game_observe` and `game_play`. Your wrapper maps
+   its own tool names to those menu choices.
+
+2. Register it in `cli/commands/mcp.ts`: add tool definitions to the
+   `ListToolsRequestSchema` handler, route the calls in the
+   `CallToolRequestSchema` handler, create the session in `getOrCreateSession()`,
+   and add the wrapper to the `GameSession.game` union.
+
+3. To serve one seat of your own defined game without this server, use
+   `createPlayerMcpServer(session, label?)` from `hypertoken-monorepo/mcp`. See
+   [serve a player session](../docs/ai/mcp.md#serve-a-player-session).
+
+4. Update this README and the [MCP guide](../docs/ai/mcp.md) with the new
+   game's tools and rules.
+
+### Test with the MCP Inspector
+
+The [MCP Inspector](https://www.npmjs.com/package/@modelcontextprotocol/inspector)
+(`@modelcontextprotocol/inspector`) runs a server command for you to test:
 
 ```bash
-npx @anthropic-ai/mcp-inspector npm run mcp
+npx @modelcontextprotocol/inspector npm --prefix /absolute/path/to/hypertoken run --silent mcp
 ```
-
-### Adding New Games
-
-1. Create a new game wrapper in `mcp/games/`:
-
-```typescript
-export class MyGame {
-  constructor(_engine?: any) {}
-
-  reset(): string { /* ... */ }
-  makeMove(/* params */): string { /* ... */ }
-  describe(): string { /* ... */ }
-}
-```
-
-2. Import and register in `cli/commands/mcp.ts`:
-   - Add tools in `ListToolsRequestSchema` handler
-   - Add tool handling in `CallToolRequestSchema` handler
-   - Update `getOrCreateSession()` to support the new game type
-   - Update the `GameSession.game` type union
-
-3. Update this README with the new game's tools and rules
 
 ## Troubleshooting
 
 ### Server won't start
 
 - Ensure all dependencies are installed: `npm install`
-- Check that the path in Claude Desktop config is correct
-- Try running manually to see error messages: `npm run mcp`
+- Check that the command in your client configuration uses an absolute checkout path
+- Try running the launch command manually to see error messages
 
-### Tools not showing in Claude
+### Tools not showing in the client
 
-- Restart Claude Desktop after config changes
+- Restart the client after configuration changes
 - Verify the config JSON is valid
-- Check Claude Desktop logs for MCP connection errors
+- Check the client's MCP logs for connection errors
 
 ### Game state resets unexpectedly
 

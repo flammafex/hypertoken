@@ -3,6 +3,7 @@
 Define the game once. Change who plays it, where it runs, and how it is
 observed without changing what the game means.
 
+For the ideas behind these contracts, read [How HyperToken works](../concepts/index.md).
 This is the compatibility target for 1.0. During 1.x, changes to the stable
 interfaces should preserve existing calls and documented game behavior.
 Incompatible changes require a new major version. The
@@ -63,7 +64,7 @@ stall if nobody can act. An absolute batch index can be rerun on its own.
 
 | Goal | Host operation |
 | --- | --- |
-| Play, inspect or train | `GameEpisode` is the common interface. `game.create()` and `simulateBatch()` default to `"document"`. Disposable `"memory"` episodes reject `install` before setup. A custom training host's factory picks its backend; all eight reference environments default to memory. |
+| Play, inspect or train | `GameEpisode` is the common interface. `game.create()` and `simulateBatch()` default to `"document"`. Disposable memory matches reject `install` before setup. A custom training host's factory picks its backend; all eight reference environments default to memory. |
 | Branch or save | A document `GameInstance` adds `fork()`, `snapshot()`, `persist()` and `compact()`. Wait for `whenIdle()`. Restore a snapshot or resume a save with a compatible definition, then bind new sessions. A fork, restore, resume or content-preserving compaction keeps the cursor and recorded prefix. |
 | Verify a history | Opt into `record: true`, export before closing, then use `game.replay()` or `game.debugReplay()`. Both accept records from either backend and reconstruct document matches. Replay verifies setup and accepted decisions, including no-ops, against semantic checkpoints and the ordered rule trace. |
 

@@ -39,6 +39,28 @@ Resume requires a disconnected, idle Engine. If the document changes or an
 action completes while storage is loading, `resume()` rejects the stale load
 and keeps the newer timeline. Even an accepted no-op advances action history.
 
+`restore()` and `resume()` reject while network or sync is attached. After a
+successful load they rebind the Stack, Source, and Space facades. `resume()`
+also clears stale action history and checkpoints.
+
+Saves made before container ordering version `1` need migration. Ordered Stack,
+Source, and Space operations fail closed on those documents. Draws, shuffles,
+and placements don't rewrite them. After disconnecting all network and sync
+attachments, migrate the Engine once:
+
+```ts
+engine.migrateLegacyContainers({
+  sourceBindings: [
+    { stackId: "persisted-stack-id", stack: sourceStack },
+  ],
+});
+```
+
+A legacy Source needs one binding for each persisted `stackIds` entry. Each
+binding passes the matching Stack facade. Missing, duplicate, unmatched, or
+inconsistent bindings abort before anything changes. The migration is one
+Chronicle change, and the Source facade is rebound only after it succeeds.
+
 Auto-save can be enabled with `engine.enableAutoSave(intervalMs, name)` and
 stopped with `disableAutoSave()`. Auto-save failures are reported through the
 Engine's debug path; choose an interval and backup policy that tolerate a

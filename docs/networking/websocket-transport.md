@@ -4,7 +4,10 @@
 relay-assigned peer ID, emits `net:ready`, and routes application messages as
 `{ type: "p2p", targetPeerId, payload }`. The receiver removes the transport
 wrapper and emits the flat payload through `net:message`, adding the local
-transport's `fromPeerId`.
+transport's `fromPeerId`. That field overwrites any field of the same name in
+the payload. An application record must be a non-null, non-array object. The
+transport imposes no other schema. The relay sets `fromPeerId` from the
+sending connection.
 
 CRDT synchronization uses a separate typed port. Its V1 payload is
 `{ version: 1, kind: "sync", data }` inside the p2p wrapper. JSON transports

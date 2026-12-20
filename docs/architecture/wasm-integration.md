@@ -1,8 +1,13 @@
-# Automerge WASM and Browser Builds
+# Automerge in the browser
 
-HyperToken's Engine and action registry are TypeScript. The browser bundler
-aliases `@automerge/automerge` to Automerge's `fullfat_base64` entry point,
-which packages Automerge's own WASM implementation into the JavaScript bundle.
+HyperToken has no separate WASM backend. The Engine and action registry are
+TypeScript, and the Chronicle uses Automerge. The browser build embeds
+Automerge's own WASM. The bundler aliases `@automerge/automerge` to its
+`fullfat_base64` entry point, which inlines the WASM as base64 and calls
+`initSync` when the module loads. No separate `.wasm` file is requested.
+
+The optional Rust-to-WASM acceleration layer was removed earlier and is not
+part of this build.
 
 Build a browser entry with the shared script:
 

@@ -27,8 +27,11 @@ that require a detached document.
 - `SyncTransport`: core-owned typed CRDT port. `PeerConnection` and
   `HybridPeerManager` implement its peer-open, peer-close, frame, and accepted
   send operations; sync wire envelopes are V1 and are not `net:message`.
-- `UniversalRelayServer(options?)`: stateless relay with `start()`, `stop()`,
-  room routing, health endpoints, and rate limiting.
+- `UniversalRelayServer(options?)`: WebSocket relay with `start()`, `stop()`,
+  peer and signaling routing, optional room multiplexing, health endpoints, and
+  rate limiting. It keeps connection, room-membership and rate-limit state in
+  memory, but no game state. It is unauthenticated unless an
+  [experimental admission provider](#experimental-relay-admission) is configured.
 - `AuthoritativeServer(engine, options?)`: server-owned Engine and JSON
   `describe`/`dispatch`/`history` protocol. `RoomAuthoritativeServer` extends
   this model with room Engines.

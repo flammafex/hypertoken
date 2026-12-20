@@ -1,7 +1,9 @@
 # Engine API
 
 `Engine` extends `Emitter` and coordinates dispatch, CRDT-backed containers,
-history, rules, networking, persistence, compaction, and forks.
+history, rules, networking, persistence, compaction, and forks. This is part of
+the advanced Engine API (`hypertoken-monorepo/engine`). Games written with
+`defineGame()` don't need it; see [what is stable](contracts.md#choose-a-surface).
 
 ## Construction
 
@@ -15,10 +17,10 @@ const engine = new Engine(options);
 `EngineOptions` supports `session`, `stack`, `space`, `source`, `autoConnect`,
 `useWebRTC`, `networkOptions`, [local actions](../action-reference/custom-actions.md),
 an optional profiler, and an optional `checkpointAttester`. Supplied containers
-must share the exact same Chronicle session. Construction does not initialize
+must share the exact same game document (Chronicle). Construction does not initialize
 `doc.gameLoop`.
 
-`CheckpointAttester` receives an already-created
+Checkpoint attestation is experimental. `CheckpointAttester` receives an already-created
 `CheckpointAttestationRequest` and returns a `CheckpointAttestationResult`.
 `Engine.attestCheckpoint(request)` validates the caller-supplied digest, kind,
 and version, then delegates to that attester. It does not create or hash state,
@@ -28,9 +30,10 @@ commitment, or Automerge bytes, and it does not persist the returned proof.
 
 - `dispatch(type, payload?, opts?) => Promise<any>` executes a registry action.
 - `dispatchChecked(...) => Promise<DispatchOutcome>` returns `{ ok: true,
-  result }` or a structured failure with `UNKNOWN_ACTION` or
-  `ACTION_HANDLER_ERROR`. For defined-game moves, use `match.playChecked()`
-  on the host or `session.play()` for a seat instead.
+  result }` or a structured failure. For failure semantics, see
+  [dispatch outcomes and failures](../architecture/engine.md#dispatch-outcomes-and-failures).
+  For defined-game moves, use `match.playChecked()` on the host or
+  `session.play()` for a seat instead.
 - `apply(action)` is a protected execution hook for subclasses. Direct calls
   outside dispatch throw before the handler runs.
 - `on/off/once` come from `Emitter`; useful events include `engine:action`,
@@ -42,8 +45,9 @@ commitment, or Automerge bytes, and it does not persist the returned proof.
   `checkpoint:attestationFailed` when the provider fails. Both events expose
   only `{ digest, kind, version }`. Validation failures and an unconfigured
   attester throw without emitting either event; see [checkpoint attestation](../security/checkpoint-attestation.md).
-- `state`, `describe({ detail? })`, `_gameState`, and `_agents` expose
-  materialized views where implemented by the source.
+- `state` and `describe({ detail? })` expose materialized views. The
+  underscore getters `_gameState` and `_agents` are internal. The registry
+  uses them, so don't depend on them.
 
 ## Observe committed actions
 
@@ -108,8 +112,8 @@ not replay the fork's actions as a sequential log.
 `disableAutoSave()` are operational APIs, not registry action names.
 
 `networkOptions.getAdmissionCredential?: () => Promise<unknown>` is an
-application callback for a future/experimental relay admission provider. It is
-called afresh for each WebSocket connection, including reconnects, and its
-opaque result is sent only as the reserved admission frame. It is not a player
-identity or transport-encryption mechanism. With no callback and no configured
-relay admission provider, the relay retains its exact open legacy behavior.
+application callback for the experimental [relay admission](network-api.md#experimental-relay-admission)
+provider. It is called afresh for each WebSocket connection, including reconnects,
+and its opaque result is sent only as the reserved admission frame. It is not a
+player identity or transport-encryption mechanism. With no callback and no
+configured relay admission provider, the relay keeps its open legacy behavior.

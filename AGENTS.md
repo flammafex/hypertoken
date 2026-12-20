@@ -4,7 +4,7 @@ Guidance for Codex / AI agents working in this repository. Read this before maki
 
 ## Repository at a glance
 
-HyperToken is a framework for defining, executing, simulating and verifying games that humans and artificial intelligence can play using the same rules. Use `defineGame()` and player sessions for gameplay. Document matches support saving, branching and optional sync through Automerge. Memory episodes share the decision runtime without constructing an Engine.
+HyperToken is a framework for defining, executing, simulating and verifying games that humans and artificial intelligence can play using the same rules. Use `defineGame()` and player sessions for gameplay. Document matches support saving, branching and optional sync through Automerge. Memory matches share the decision runtime without constructing an Engine.
 
 - **Runtime:** Node.js 18+ (server/CLI), browser (examples); optional Python client for training
 - **Language:** TypeScript (ESM, strict)
@@ -100,7 +100,7 @@ npm run bridge           # Local WebSocket bridge for RL environments
 
 ## Testing expectations
 
-- **Custom test runner** — no Jest/Vitest. Tests use hand-rolled `test()` / `assert()` helpers with pass/fail summary and `process.exit(1)` on failure (pattern documented in `docs/TESTING.md:103-153`).
+- **Custom test runner** — no Jest/Vitest. Tests use hand-rolled `test()` / `assert()` helpers with pass/fail summary and `process.exit(1)` on failure (pattern documented under "Writing Tests" in `docs/TESTING.md`).
 - **ESM loader required** for `.ts` test files: `node --loader ./test/ts-esm-loader.js test/<file>`.
 - **Use fixed seeds** for any randomness in tests (e.g., `stack.shuffle(123)`).
 - **Test categories:** core, engine, exporters, script, agent, policy, crypto, random, integration, sync, rule-sync, stress.
@@ -132,7 +132,7 @@ A change is complete when **all** of the following hold:
 - [ ] Relevant test category passes: `npm run test:quick` minimum; `npm run test:unit` for engine/core changes; `npm run test` for network/integration changes
 - [ ] If you touched storage/persistence code: `npm run test:persistence` passes
 - [ ] No new `console.log` left in production code (use `Emitter` events or `engine.debug = true`)
-- [ ] Docs updated if behavior changed (README, `docs/`, `engine/ACTIONS.md` as relevant)
+- [ ] Docs updated if behavior changed (README, `docs/`, `docs/action-reference/` as relevant)
 - [ ] No secrets, no `.env` files, no large binary artifacts committed
 - [ ] Commit message follows conventional-commits style
 - [ ] Working tree clean (or only intended files staged)
@@ -147,16 +147,17 @@ A change is complete when **all** of the following hold:
 1. Start with this guide and [the architecture overview](docs/architecture/index.md).
 2. Run `npm run test:quick` to confirm the environment works.
 3. Follow the [Quick Start](docs/quick-start.md) to play a game. For AI adapters, see [MCP](docs/ai/mcp.md), [RL environments](docs/ai/rl-environments.md), and the [Python bridge](docs/ai/python-bridge.md).
-4. For action questions: `engine/ACTIONS.md` + per-category docs in `engine/actions/`.
+4. For game concepts: [How HyperToken works](docs/concepts/index.md). For Engine action questions: `docs/action-reference/` (its index is checked against the registry).
 5. For networking questions: `network/` source.
 
 ## Repository Map
 
-A full codemap is available at `codemap.md` in the project root.
-
-Before working on any task, read `codemap.md` to understand:
+Generated codemaps (`codemap.md`) are git-ignored, so a fresh clone has none.
+When a local root `codemap.md` exists, read it before working on any task to understand:
 - Project architecture and entry points
 - Directory responsibilities and design patterns
 - Data flow and integration points between modules
 
-For deep work on a specific folder, also read that folder's `codemap.md`.
+For deep work on a specific folder, also read that folder's `codemap.md` if present.
+Codemaps can lag behind the code; the maintained references are
+[the architecture overview](docs/architecture/index.md) and the documentation site.
