@@ -12,6 +12,7 @@ Relative imports between your own compiled modules still use `.js`.
 | Previous use | Import from |
 | --- | --- |
 | Game definition, player adapters, simulation and replay types | `hypertoken-monorepo` |
+| Experimental plain-data tokens, ordered collections, zones and draw pools | `hypertoken-monorepo/model` |
 | `Engine`, `Token`, `Stack`, `Space`, `Source`, `Chronicle`, `Emitter`, `RuleEngine`, action helpers and seeded utilities | `hypertoken-monorepo/engine` |
 | `ConsensusCore`, transports, servers and codecs | `hypertoken-monorepo/network` |
 | `StorageAdapter`, `MemoryAdapter` | `hypertoken-monorepo/storage` |

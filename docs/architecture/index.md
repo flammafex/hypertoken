@@ -1,14 +1,16 @@
 # Architecture
 
 `core/index.ts` exports the [game API](../api/game-api.md) for Node.js and
-the browser build. `engine/GameDefinition.ts` compiles the definition and
-coordinates moves through [Engine dispatch](engine.md). HyperToken owns game
-randomness, player projections, simulation and replay verification. The
-[Chronicle](chronicle.md) uses Automerge to store, serialize, branch and sync
-the document.
+the browser build. `engine/GameDefinition.ts` compiles the definition.
+Both [backends](../api/game-api.md#choose-a-backend) share checked dispatch
+and decision resolution. HyperToken owns game randomness, player projections,
+simulation and semantic replay verification. On the document backend the
+[Engine](engine.md) hosts a [Chronicle](chronicle.md), which uses Automerge
+to store, serialize, branch and sync the document. Memory episodes keep the
+position, cursor and optional journal directly, without an Engine.
 
-The [advanced package imports](../api/index.md#package-imports) expose the
-Engine, storage, network and service interfaces.
+See the [framework contracts](../api/contracts.md) for the boundary between
+the game API and optional services.
 
 | Area | Source responsibility |
 | --- | --- |

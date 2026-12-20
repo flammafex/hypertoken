@@ -57,7 +57,7 @@ npm run test:poker                        # Betting, privacy and 960 recorded bo
 npm run test:pd                           # Sealed choices, 64 parallel episodes and 91 tournament matches
 node test/run-all.js --only cuttle         # Four variants, AEC, rooms and retained sync helpers
 npm run test:cuttle:privacy                # Real WebSocket connections, stale menus and rematches
-npm run release:check                      # Strict types, full suite and isolated package consumer
+CHROME_BIN=chromium npm run release:check  # Strict types, full suite and isolated Node + Chrome consumer
 ```
 
 The batch tests reproduce a failing case by its absolute index. They compare
@@ -203,7 +203,8 @@ retention limit. Timing, heap use and base64 sizes are diagnostic only.
 #### Integration
 ```bash
 npm run test:integration   # End-to-end tests
-npm run test:package       # Build, pack and install in an isolated directory
+npm run test:package -- --node-only  # Local smoke test in an isolated directory
+CHROME_BIN=chromium npm run test:package  # Include a real browser and IndexedDB
 ```
 
 The package check seeds dependency resolution from `package-lock.json` so
@@ -218,7 +219,7 @@ It also bundles a browser consumer without custom aliases
 and exchanges a replay and save with the Node.js entry point.
 
 `test/packageGuides.js` extracts the JavaScript and TypeScript blocks from
-the README, [quick start](quick-start.md), [TypeScript tutorial](examples/custom-game.md),
+the README, [quick start](quick-start.md), [TypeScript tutorial](examples/custom-game.md), [modeling guide](api/model.md),
 [Liar’s Dice](examples/liars-dice.md), [Coup](examples/coup.md), [Hanabi](examples/hanabi.md), [Poker](examples/poker.md),
 [Prisoner’s Dilemma](examples/prisoners-dilemma.md), [Blackjack](examples/blackjack.md), [Cuttle](examples/cuttle.md),
 [replay](concepts/deterministic-replay.md), [testing](testing-games.md) and
@@ -234,8 +235,9 @@ first line of each program block. Use `// filename.ts (continued)` to append
 to an existing file. Keep imports in the snippets and add the expected
 outcome for a new program to the guide check.
 
-By default Node executes the standalone `/browser` module with memory storage.
-For a real browser check, set `CHROME_BIN` to the Chrome or Chromium executable:
+The unflagged package check and `release:check` require `CHROME_BIN`.
+Set it to the Chrome or Chromium executable, including the full path when
+necessary. A missing path or wrong executable fails before packaging.
 
 ```bash
 CHROME_BIN=chromium npm run test:package
@@ -251,8 +253,11 @@ start](browser/index.md#run-the-quick-start-in-a-browser) and the compiled
 [Prisoner’s Dilemma](examples/prisoners-dilemma.md#follow-a-sealed-choice),
 [Blackjack](examples/blackjack.md#carry-a-bankroll-across-rounds) and
 [Cuttle](examples/cuttle.md#follow-a-private-seven) guides against Node's
-results and runs conformance with IndexedDB. An invalid executable, early exit,
-timeout or mismatch fails the check.
+results and runs conformance with IndexedDB. The game is saved and resumed
+through separate adapter connections. Early exit, timeout, failed deletion
+or a mismatch fails the check. Only `npm run test:package -- --node-only`
+selects Node and memory storage for `/browser`. This local smoke test is
+rejected in CI and does not print a verified release artifact digest.
 
 ### Composite Commands
 
@@ -680,6 +685,41 @@ during this interval, then leveled off near 261 MiB, below the document
 process's 298 MiB. These samples don't bound peak memory. Keeping a whole
 batch report also retains its cases and any exported records.
 
+### Phase 9 qualification
+
+The control was Phase 8.5 (`c8e3c4a`, tree `9a5dbc6f`). The candidate
+runtime was `38cb5dc` (tree `c3dfa5a1`). The qualification changes after
+that commit concern the tests, CI, help and documentation. The two
+checkouts shared dependencies and identical benchmark sources. All 84
+game processes matched the [Phase 7 hashes](#seven-game-baseline):
+**684 matches and 4,536 decisions** per configuration, including identical
+policy frames, masks, rewards and portable record sizes.
+
+Decisions per second, Apple M2, macOS arm64, Node 26.14.0. Each cell uses
+the [three-pass comparison](../test/BENCHMARKS.md#phase-9-qualification)
+with setup and cleanup included. Replay always reconstructs a document,
+including when the source record came from memory.
+
+| Revision and backend | Checked | Simulate | Record + export | Verify replay | Train |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 8.5 document | 5,552 | 5,396 | 2,842 | 2,851 | 4,117 |
+| 9 document | 5,676 | 5,598 | 2,866 | 2,886 | 4,201 |
+| 8.5 memory | 12,979 | 12,617 | 5,201 | 2,662 | 7,567 |
+| 9 memory | 13,542 | 13,009 | 5,253 | 2,721 | 7,715 |
+
+Median retained JS heap per open finished match fell from 47.3 to 44.4 KiB
+on documents and 8.0 to 5.5 KiB in memory. With recording the corresponding
+figures were 66.8 to 63.4 and 29.0 to 25.9 KiB. These are medians across
+games of the three per-process medians, not peak memory.
+
+Treat the small timing differences as estimates. The first pass had outliers
+in document Hanabi and memory Poker; the next two did not reproduce them.
+Across three passes no game/mode median took more than 4.6% longer than its
+control. The independent `benchmarkGames.ts --compare` check flagged no
+regressions in either fixture. The remeasured document control was about
+20–21% slower in simulation and training than the earlier Phase 8.4 document
+measurement. Compare revisions within this run, not across machines or dates.
+
 ### Poker training comparison
 
 The Poker migration compared the standalone `PokerAEC` at `f539ba7` with
@@ -768,7 +808,11 @@ test/
 
 ## Release candidate verification
 
-Gitea runs `npm ci` and `npm run release:check` on pushes and pull requests.
+Gitea runs `npm ci`, installs Chrome for Testing and passes its path to
+`npm run release:check` on pushes and pull requests. Use an isolated,
+disposable job container for root Docker runners: only there does the
+headless launch rely on container isolation instead of Chrome's sandbox.
+The [1.0 contracts](api/contracts.md) define the surfaces this gate qualifies.
 For a candidate, start in a clean checkout with a new npm cache, Chrome or
 Chromium, and the dependencies from `requirements-docs.txt`:
 
@@ -786,7 +830,8 @@ tested tarball's SHA-512 digest. The package check removes the temporary
 consumer and tarball on exit. Treat a different digest as a new artifact.
 
 Run the [paired game comparison](../test/BENCHMARKS.md#game-api-comparison)
-separately on an idle machine. For 0.9, use `5f437e3` as the 0.8 reference.
+and [seven-game comparison](../test/BENCHMARKS.md#phase-9-qualification)
+separately on an idle machine. Use `c8e3c4a` for the Phase 8.5 control.
 Resolve any semantic mismatch or confirmed regression before accepting
 the candidate.
 

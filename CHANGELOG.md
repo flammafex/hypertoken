@@ -45,10 +45,10 @@ available via `git log`.
 - A one-file Node and browser quick start, game API reference, migration
   guide and worked examples for testing privacy and recovering a failed
   simulation. Package checks now compile and run the tutorials, play an MCP
-  seat over stdio and check the browser quick start when `CHROME_BIN` is set.
+  seat over stdio and check the browser quick start.
 - A seeded conformance suite checks gameplay, private player views, continuation
   and verified replay against a record from 0.8. Package checks compare Node
-  with the browser module and support headless Chrome via `CHROME_BIN`.
+  with the browser module in headless Chrome with IndexedDB.
 - Game benchmarks compare simulation, recording, replay and debugger timings
   across revisions while checking that every recorded decision agrees.
 - `hypertoken-monorepo/browser` ships the game API as a standalone ES module
@@ -100,6 +100,9 @@ available via `git log`.
 - Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.
 
 ### Changed
+- `release:check` and `test:package` require `CHROME_BIN`. CI installs
+  Chrome for Testing. For a local smoke check without a browser, use
+  `npm run test:package -- --node-only`.
 - Memory episodes run the shared decision lifecycle without allocating
   a document Engine. Async agent choices track accepted decisions and
   external changes independently of undo history.

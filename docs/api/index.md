@@ -3,6 +3,8 @@
 The [Game API](game-api.md) is the starting point for game authors. See
 [the TypeScript tutorial](../examples/custom-game.md) for runnable examples
 or [migration](migration.md) for changes to imports, data and saved games.
+The [1.0 contracts](contracts.md) identify stable interfaces and the
+advanced, experimental and independently versioned integrations.
 The package is ESM. In a checkout, run `npm run build` before using the package name.
 
 ```ts

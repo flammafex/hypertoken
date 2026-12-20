@@ -78,6 +78,7 @@ nav:
       - Migrate an Existing Game: api/migration.md
   - API:
       - Overview: api/index.md
+      - Framework contracts for 1.0: api/contracts.md
       - Game API: api/game-api.md
       - Modeling tools: api/model.md
       - Engine API: api/engine-api.md

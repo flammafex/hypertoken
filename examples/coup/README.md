@@ -84,5 +84,5 @@ npm run bridge -- --env coup --players 4
 node test/run-all.js --filter Coup     # Historical traces, privacy, continuation and replay
 npm run test:coup                      # Resolution checks and 200 seeded bot games
 npm run test:rl:bridge                 # WebSocket episodes
-npm run test:package                   # Installed consumer and executable guide
+npm run test:package -- --node-only     # Local installed consumer and executable guide
 ```

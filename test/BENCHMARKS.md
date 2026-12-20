@@ -106,6 +106,38 @@ overlap; `snapshotsByStage` and `observationsByCaller` explain the overlap.
 boundaries limit attribution. Review the frame names if the runtime or code
 layout changes. Keep these machine-specific measurements outside CI gates.
 
+### Phase 9 qualification
+
+Use Phase 8.5 (`c8e3c4a`) as the control. The [qualification results](../docs/TESTING.md#phase-9-qualification)
+used the runtime at `38cb5dc`. Extract the control under the checkout so
+both resolve the same installed dependencies. Check that the lockfile,
+workloads, reference helpers, loader and benchmark agree before timing:
+
+```bash
+mkdir -p .cache
+base=$(mktemp -d .cache/phase9-XXXXXXXX)
+git archive c8e3c4a | tar -xf - -C "$base"
+git diff --exit-code c8e3c4a HEAD -- package-lock.json test/benchmarkReferenceGames.ts \
+  test/referenceWorkloads.ts test/referenceGame.ts test/referenceProfile.ts test/ts-esm-loader.js
+node --loader ./test/ts-esm-loader.js test/benchmarkGames.ts --compare "$base/core/index.ts"
+```
+
+For each game, run `test/benchmarkReferenceGames.ts` as above from each
+checkout, with and without `--memory`. Keep each JSON output separately.
+Use the seven games in the order listed above, numbered 0–6. Start with
+control document, candidate document, control memory, candidate memory;
+rotate left by the game number modulo four. For the second pass reverse
+both the game order and each game's configuration order. For the third,
+use games 3, 6, 2, 5, 1, 4, 0 and rotate the original configuration order
+left by the game number plus two. Run one process at a time.
+
+Require the original Phase 7 hash on every run. For each game, mode and
+configuration, take the median of the three `msPerMatch` values (each a
+five-round median). Multiply by the game's match count and sum those times
+across games. Divide `4,536 × 1,000` by that total in milliseconds to get
+decisions per second. This weights games by actual work rather than
+averaging per-game rates. Retain outliers in the raw samples.
+
 ## Game API comparison
 
 From the repository root with dependencies installed, run:

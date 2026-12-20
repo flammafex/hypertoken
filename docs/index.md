@@ -1,6 +1,10 @@
 # HyperToken
 
-HyperToken is a **TypeScript toolkit for card and board games that humans, LLMs, and reinforcement-learning agents can all play**. Use `defineGame()` to describe the starting position, legal moves, and rules once. Give each player a session that shows only what their seat can see.
+HyperToken is a framework for defining, executing, simulating and verifying games that humans and artificial intelligence can play using the same rules.
+
+Use `defineGame()` in TypeScript or JavaScript to describe the starting
+position, legal moves and rules. Give each player a session that shows only
+what their seat can see.
 
 ## Build a game
 
@@ -19,8 +23,8 @@ You can run the same file in [a browser](browser/index.md#run-the-quick-start-in
 | Compare strategies | [Simulate one match](examples/custom-game.md#simulate-a-match) or [a seeded batch](examples/custom-game.md#simulate-a-batch) |
 | Investigate a failed run | [Rerun one case](testing-games.md#reproduce-an-interrupted-simulation) or [step through a record](concepts/deterministic-replay.md#step-through-a-record) |
 
-For signatures, return values and imports, see the [Game API](api/game-api.md)
-and [package paths](api/index.md#package-imports). Updating an existing
+For signatures, return values and imports, see the [Game API](api/game-api.md),
+[1.0 contracts](api/contracts.md) and [package paths](api/index.md#package-imports). Updating an existing
 project? Start with the [migration guide](api/migration.md).
 
 ## Three ways to play

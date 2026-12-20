@@ -16,7 +16,7 @@ framework work; they are independent of the [versions inside saved data](api/mig
 | 0.8 | [Simulation](examples/custom-game.md#simulate-a-match), reproducible batches and interactive replay debugging |
 | 0.9 | State integrity, a focused [game API](api/game-api.md), Node/browser packaging, conformance, performance checks and executable guides |
 | 0.10 | Validate the public API by migrating the existing games to `defineGame()` |
-| 1.0 | Stable game-author contracts after release candidate verification |
+| 1.0 | [Stable game-author contracts](api/contracts.md) and release candidate verification |
 
 ## 0.10: Reference games
 
@@ -56,7 +56,7 @@ blinds are posted, so a seat bound at creation must receive that result
 while one joining later must not. The host also counts each visible reward
 once, even when a private move leaves a waiting seat's frame unchanged.
 
-Training throughput remains an open issue. In a local comparison over 400
+The initial migrations showed a training cost. In a local comparison over 400
 seeded hands, basic Poker took 0.89 ms per hand with `SessionAEC`, versus
 0.03 ms in the standalone game. Prisoner’s Dilemma took 0.166 ms per
 two-decision round versus 0.00175 ms for the old in-memory wrapper.
@@ -89,7 +89,7 @@ samples and 37% of training samples across the seven games.
 Phase 8.4 added [in-memory episodes](api/game-api.md#choose-a-backend)
 for simulations and RL. They use the same definitions, dispatch, rules,
 private observations, randomness and replay checkpoints, with a private
-session that retains the current position and optional journal. Removing
+store that retains the current position and optional journal. Removing
 undo history alone gave 1.04× simulation and 1.03× training throughput.
 Memory episodes reached **2.41× simulation** and **1.92× training** over
 the remeasured Phase 8.3 control, with matching records and rewards in
@@ -102,6 +102,25 @@ Each accepts an explicit document override. `game.create()` and
 `simulateBatch()` default to document matches. Replaying a memory record
 creates a verified document match. Both backends must pass the same game
 and batch conformance checks before release.
+
+## 1.0: Framework qualification
+
+The [compatibility target](api/contracts.md) covers one definition from
+setup through checked play, player sessions, simulation, training, storage
+and verified replay. Phase 9 made turn selection consistent, made failed RL
+transitions recoverable by resetting, and separated memory execution from
+the document Engine. The [Beacon example](examples/custom-game.md) exercises
+an original game outside the seven migrations.
+
+The release check compares the installed Node and browser modules in real
+Chrome, including IndexedDB recovery. The reference workloads still match
+their independent decision, policy and reward hashes on both backends.
+See `docs/TESTING.md` in the checkout for the Phase 8.5 comparison.
+
+The first stable player interfaces assume a finite, enumerable menu.
+Continuous or very large action spaces need separate investigation.
+Additional [modeling tools](api/model.md) and [ONNX policies](ai/onnx-export.md)
+can evolve independently of the stable contracts.
 
 ## Longer-term work
 

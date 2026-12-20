@@ -18,6 +18,7 @@ import { deepStrictEqual } from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { webcrypto } from "node:crypto";
 import { once } from "node:events";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -37,7 +38,15 @@ try {
   const { outcome: cuttle } = await import("./play-cuttle.js");
   const api = await import("/browser.js");
   const { runConformance, historical, IndexedDBAdapter } = await import("/suite.mjs");
-  const result = await runConformance(api, new IndexedDBAdapter(), historical);
+  if (!globalThis.indexedDB) throw new Error("Chrome has no IndexedDB.");
+  // Read the saved game through another connection, not the writing adapter.
+  const writer = new IndexedDBAdapter();
+  const reader = new IndexedDBAdapter();
+  const result = await runConformance(api, {
+    save: writer.save.bind(writer), delete: writer.delete.bind(writer),
+    load: reader.load.bind(reader), list: reader.list.bind(reader),
+  }, historical);
+  if ((await reader.list()).length) throw new Error("IndexedDB save survived deletion.");
   const outcome = document.querySelector("#result")?.textContent;
   await fetch("/result", { method: "POST", body: JSON.stringify({ result, outcome, hanabi, poker, dilemma, blackjack, cuttle }) });
 } catch (error) {
@@ -69,8 +78,12 @@ async function inChrome(binary, directory, browserPath, suitePath, quickStart) {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
+  // Chrome refuses to start as uid 0. Only the disposable Gitea Docker job
+  // uses container isolation for this loopback-only test.
+  const containerRoot = process.env.GITEA_ACTIONS === "true" && process.getuid?.() === 0 && existsSync("/.dockerenv");
   const chrome = spawn(binary, [
     "--headless", "--no-first-run", `--user-data-dir=${join(directory, "chrome-profile")}`,
+    ...(containerRoot ? ["--no-sandbox"] : []),
     `http://127.0.0.1:${server.address().port}/`,
   ], { stdio: ["ignore", "ignore", "pipe"] });
   let diagnostics = "";
@@ -107,7 +120,7 @@ async function inChrome(binary, directory, browserPath, suitePath, quickStart) {
   }
 }
 
-export async function checkPackageConformance(directory, name, quickStart) {
+export async function checkPackageConformance(directory, name, quickStart, chrome) {
   // Bundle only the test and storage adapter. Load the installed /browser file
   // verbatim, so a bundler cannot repair missing imports in the shipped module.
   const resolve = createRequire(join(directory, "package.json")).resolve;
@@ -129,13 +142,12 @@ export async function checkPackageConformance(directory, name, quickStart) {
   const api = await import(pathToFileURL(resolve(name)));
   const { MemoryAdapter } = await import(pathToFileURL(resolve(`${name}/storage`)));
   const expected = await runConformance(api, new MemoryAdapter(), historical);
-  const chrome = process.env.CHROME_BIN;
   globalThis.crypto ??= webcrypto;
-  const actual = chrome
-    ? await inChrome(chrome, directory, browserPath, suitePath, quickStart)
-    : await runConformance(await import(pathToFileURL(browserPath)), new MemoryAdapter(), historical);
+  const actual = chrome === null
+    ? await runConformance(await import(pathToFileURL(browserPath)), new MemoryAdapter(), historical)
+    : await inChrome(chrome, directory, browserPath, suitePath, quickStart);
   deepStrictEqual(actual, expected);
   const { count, totalDecisions } = actual.batch.summary;
-  console.log(`Package conformance passed: Node and /browser (${chrome ? "Chrome + IndexedDB" : "Node + memory"}), ` +
+  console.log(`Package conformance passed: Node and /browser (${chrome ? "Chrome + IndexedDB" : "Node-only smoke, memory"}), ` +
     `${count} cases, ${totalDecisions} accepted decisions per backend and retention mode.`);
 }

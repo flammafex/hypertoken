@@ -60,7 +60,8 @@ npm run test:quick
 ```
 
 For the installed-package check, including the runnable guides, run
-`npm run test:package`. See [Testing](TESTING.md) for browser verification.
+`npm run test:package -- --node-only` locally. See [Testing](TESTING.md)
+to include Chrome and IndexedDB.
 
 ## What's Next?
 

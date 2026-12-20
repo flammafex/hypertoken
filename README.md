@@ -1,8 +1,10 @@
 # 🧩 HyperToken
 
-HyperToken is a **TypeScript toolkit for card and board games that humans, LLMs, and reinforcement-learning agents can all play**. Define the starting position, legal moves, and rules once. Then write a terminal or browser UI, expose moves to a language model over MCP, or wrap the game for training with Gym- and PettingZoo-style interfaces and a Python bridge.
+HyperToken is a framework for defining, executing, simulating and verifying games that humans and artificial intelligence can play using the same rules.
 
-Stacks and cards are a nod to HyperCard, the original inspiration. You write games in TypeScript or JavaScript; HyperToken does not include a visual editor or renderer.
+Define the game once. Change who plays it, where it runs, and how it is observed without changing what the game means.
+
+Write your rules in TypeScript or JavaScript. Use the same definition in a terminal or browser, expose a seat to a language model over MCP, or train a policy with the TypeScript environments or Python bridge.
 
 ## Quick start
 
@@ -57,12 +59,13 @@ match. `apply` returns the complete next position as [plain JSON data](docs/exam
 | --- | --- |
 | Give a human and a bot a turn, then verify the result | [One-file quick start](docs/quick-start.md#build-a-game) |
 | Define typed moves, validation and automatic rules | [Custom game tutorial](docs/examples/custom-game.md) |
+| Model cards, decks and zones with plain data | [Experimental modeling helpers](docs/api/model.md) |
 | Keep hidden cards private | [Player sessions](docs/examples/custom-game.md#player-sessions) and [tests](docs/testing-games.md) |
 | Explore a branch or continue a save | [`fork`, `restore` and `resume`](docs/examples/custom-game.md#continue-a-match) |
 | Compare strategies across seeded games | [`simulateMatch` and `simulateBatch`](docs/examples/custom-game.md#simulate-a-match) |
 | Run in memory | [Training environments](docs/ai/rl-environments.md#train-in-memory) use memory by default. For simulations, set [`backend: "memory"`](docs/api/game-api.md#choose-a-backend). |
 | Inspect an unexpected decision | [Recording and verified replay](docs/concepts/deterministic-replay.md) |
-| Look up a method or update existing code | [Game API](docs/api/game-api.md) · [Migration guide](docs/api/migration.md) |
+| Look up a method or update existing code | [Game API](docs/api/game-api.md) · [1.0 contracts](docs/api/contracts.md) · [Migration guide](docs/api/migration.md) |
 
 ## Three ways to play
 
@@ -118,12 +121,13 @@ and the [benchmark guide](test/BENCHMARKS.md) for comparisons between revisions.
 npm run test:quick
 npm run test:unit
 npm run test
-npm run release:check
+npm run test:package -- --node-only
+CHROME_BIN=chromium npm run release:check
 ```
 
-Set `CHROME_BIN` to a Chrome or Chromium executable when running
-`npm run release:check` to compare the installed package with a real browser
-and exercise IndexedDB.
+Set `CHROME_BIN` to your Chrome or Chromium executable. Release checks
+require the installed package to pass in Node and real Chrome with IndexedDB.
+The local `--node-only` smoke check runs the browser module in Node.
 
 ## License
 
@@ -132,6 +136,8 @@ HyperToken is licensed under the [Apache License 2.0](docs/license.md). Copyrigh
 ---
 
 ## 👥 Credits
+
+Stacks and cards are a nod to HyperCard, the original inspiration.
 
 **Created by Marcellina II (she/her)**
 

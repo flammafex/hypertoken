@@ -57,6 +57,20 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+// release:check runs the unflagged package check. A local smoke run must
+// explicitly opt out; an absent or broken CI browser cannot select Node.
+const args = process.argv.slice(2);
+const nodeOnly = args.length === 1 && args[0] === "--node-only";
+assert(!args.length || nodeOnly, "Usage: npm run test:package [-- --node-only]");
+assert(!nodeOnly || !process.env.CI, "CI requires Chrome and IndexedDB.");
+const chrome = nodeOnly ? null : process.env.CHROME_BIN?.trim();
+if (!nodeOnly) {
+  assert(chrome, "Set CHROME_BIN to Chrome or Chromium. For a local smoke test only: npm run test:package -- --node-only");
+  const version = run(chrome, ["--version"], root, 10_000).trim();
+  assert(/\b(Chrome|Chromium)\b/.test(version), `Expected CHROME_BIN to run Chrome or Chromium, got: ${version}`);
+  console.log(`Browser conformance: ${version}`);
+}
+
 const requiredFiles = [
   "package/dist/core/index.js",
   "package/dist/core/index.d.ts",
@@ -998,9 +1012,9 @@ if (profileCalls < 1) throw new Error("explicit profiler injection was not used"
   }
 
   const quickStart = await checkPackageGuides(root, temporaryDirectory, run);
-  await checkPackageConformance(temporaryDirectory, packageJson.name, quickStart);
-  console.log(`Package smoke passed: ${entries.length} tarball entries; offline install, CLI, exports, NodeNext and Bundler types, and browser replay verified.`);
-  console.log(`Verified ${packMetadata.filename}: ${integrity}`);
+  await checkPackageConformance(temporaryDirectory, packageJson.name, quickStart, chrome);
+  console.log(`Package smoke passed: ${entries.length} tarball entries; offline install, CLI, exports, NodeNext and Bundler types, and browser module replay verified.`);
+  if (!nodeOnly) console.log(`Verified ${packMetadata.filename}: ${integrity}`);
 } finally {
   await rm(staleSentinel, { force: true });
   if (temporaryDirectory) await rm(temporaryDirectory, { recursive: true, force: true });

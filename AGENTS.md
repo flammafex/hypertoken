@@ -4,7 +4,7 @@ Guidance for Codex / AI agents working in this repository. Read this before maki
 
 ## Repository at a glance
 
-HyperToken is a TypeScript toolkit for card and board games that humans, LLMs, and reinforcement-learning agents can play. Write game rules with tokens, stacks (decks or piles), spaces (boards or zones), and actions; add a human UI, MCP tools, or an RL environment. Engine-managed state lives in an Automerge document for saving, branching, and optional sync.
+HyperToken is a framework for defining, executing, simulating and verifying games that humans and artificial intelligence can play using the same rules. Use `defineGame()` and player sessions for gameplay. Document matches support saving, branching and optional sync through Automerge. Memory episodes share the decision runtime without constructing an Engine.
 
 - **Runtime:** Node.js 18+ (server/CLI), browser (examples); optional Python client for training
 - **Language:** TypeScript (ESM, strict)
@@ -17,7 +17,7 @@ core/          Game pieces and containers, game document (Chronicle), sync manag
 core/browser/  Browser build infrastructure (shims.js, build.js)
 core/storage/  Storage adapters (MemoryAdapter, FilesystemAdapter, IndexedDBAdapter)
 core/StorageAdapter.ts  Storage adapter interface
-engine/        Game coordination (Engine, actions.ts, Action, GameLoop, RuleEngine, Agent, Policy, Script)
+engine/        Definitions, sessions, dispatch, simulation, replay, document host and optional Engine services
 network/       P2P & server (PeerConnection, AuthoritativeServer, HybridPeerManager, MessageCodec, E2EEncryption)
 cli/           CLI entrypoint (index.ts → commands/{relay,mcp,bridge}.ts)
 examples/      Blackjack, Cuttle, Poker, Hanabi, Coup, Liar's Dice, Prisoner's Dilemma
@@ -29,15 +29,15 @@ benchmark/     Benchmark scripts
 test/          Custom test runner (no Jest/Vitest)
 ```
 
-**Library entrypoint:** source `core/index.ts` publishes `Token, Stack, Space, Source, Chronicle, ConsensusCore, Engine, Emitter, random helpers, and token-set loaders` at `dist/core/index.js`. The package root and documented deep `.js` imports are exported explicitly.
+**Library entrypoint:** `core/index.ts` publishes the seven game runtime exports and their types. See [framework contracts](docs/api/contracts.md) and [package imports](docs/api/index.md#package-imports) for `/engine`, `/model`, `/rl`, storage and other subpaths. Deep `.js` imports are private.
 
 ## Setup, run, test, lint, build
 
 ```bash
 npm install              # install deps
 npm run build            # clean + shipping tsc build + copy required examples
-npm run test:package     # isolated npm pack/install smoke test
-npm run release:check    # verify + package smoke
+npm run test:package -- --node-only # local isolated package smoke without Chrome
+CHROME_BIN=chromium npm run release:check # verify + installed Node and Chrome/IndexedDB
 npm run build:browser    # Shared esbuild script; pass --entry and --out for your game
 npm run clean            # rm -rf dist
 

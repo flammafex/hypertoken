@@ -36,8 +36,8 @@ const COMMANDS = {
     'test:quick': 'Check core and Engine basics',
     'test:unit': 'Check core, Engine and exporters',
     'test:network': 'Run network/sync tests',
-    'test:package': 'Install the tarball and run the guides and conformance checks',
-    'release:check': 'Check types, functional tests and the installed package',
+    'test:package': 'Check the installed tarball with CHROME_BIN or use -- --node-only locally',
+    'release:check': 'Check types, functional tests, and the package in Node and Chrome (requires CHROME_BIN)',
   },
 
   'Benchmarks': {

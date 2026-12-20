@@ -80,5 +80,5 @@ npm run bridge -- --env liars-dice --players 3 --dice 5
 node test/run-all.js --filter LiarsDice   # Historical traces, adapters, continuation and replay
 npm run test:liars-dice                   # Privacy, challenge resolution and 420 seeded bot games
 npm run test:rl:bridge                    # WebSocket episode lifecycle
-npm run test:package                      # Compile and run against an isolated installation
+npm run test:package -- --node-only        # Local installed-package smoke test
 ```
