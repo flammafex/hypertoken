@@ -609,6 +609,11 @@ const GameActions: ActionRegistryType = {
    */
   "game:setState": (engine, { key, value, replace, reconcile, patches } = {} as GameSetStatePayload) => {
     if (typeof key !== "string" || !key) throw new Error("key required");
+    // The definition tag travels with the document through forks, restores and resumes.
+    if ((key === "game" || key === "gameDefinition" || key === "gameRecord") &&
+        Object.hasOwn(engine.session.state, "gameDefinition")) {
+      throw new Error(`game:setState cannot write match-owned key "${key}"`);
+    }
     if (reconcile && (replace || patches !== undefined)) throw new Error("reconcile cannot be combined with replace or patches");
     if (value === undefined && !patches) throw new Error("value or patches required");
     if (value !== undefined && patches) throw new Error("use either value or patches, not both");

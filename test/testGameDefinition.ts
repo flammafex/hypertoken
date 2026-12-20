@@ -567,8 +567,13 @@ await test("incompatible saves and malformed positions fail before runtime insta
   await expectError(() => original.restore({ ...saved, engine: { ...saved.engine, history: [{}] } }), /Invalid game snapshot/);
   await new Engine().useStorage(storage).persist("untagged");
   await expectError(() => original.resume(storage, "untagged"), /Incompatible game document/);
-  await match.engine.dispatch("game:setState", { key: "game", value: [], replace: true });
-  await expectError(() => original.restore({ ...saved, engine: match.engine.snapshot() }), /valid position/);
+  // Model a damaged save independently of the match's write guards.
+  const damaged = new Engine({
+    localActions: { "test:damage": engine => engine.session.change("test:damage", doc => { doc.game = []; }) },
+  }).restore(saved.engine);
+  await damaged.dispatch("test:damage");
+  await expectError(() => original.restore({ ...saved, engine: damaged.snapshot() }), /valid position/);
+  await damaged.shutdown();
   assert(installs === 0, "invalid inputs ran installation code");
   // @ts-expect-error JavaScript callers still get a runtime check for asynchronous installation
   const asynchronous = defineGame({ ...rules, async install() { throw new Error("late failure"); } });

@@ -286,6 +286,45 @@ await test("a once claim, reactive rule or local observer write invalidates a re
   }
 });
 
+await test("game:setState cannot replace or patch match-owned data", async () => {
+  const game = defineGame(sealedBids);
+  const live = await game.create(options, recorded);
+  await live.play("Alice", pass);
+  const before = live.snapshot();
+  const prefix = live.exportRecord();
+  let updates = 0;
+  live.engine.on("state:updated", () => { updates++; });
+  for (const key of ["game", "gameDefinition", "gameRecord"]) {
+    for (const write of [
+      { value: { cursor: 7 } },
+      { value: [], replace: true },
+      { value: {}, reconcile: true },
+      { patches: [{ path: ["cursor"], value: 7 }] },
+    ]) {
+      const result = await live.engine.dispatchChecked("game:setState", { key, ...write });
+      ok(!result.ok && !result.error.stateMayHaveChanged && result.error.message.includes(key));
+    }
+  }
+  strictEqual(updates, 0);
+  deepStrictEqual(live.snapshot(), before);
+  deepStrictEqual(live.exportRecord(), prefix);
+  await live.play("Bob", pass);
+  const replay = await game.replay(live.exportRecord());
+  deepStrictEqual(replay.state, live.state);
+  await Promise.all([live.close(), replay.close()]);
+});
+
+await test("match keys are reserved even before recording, but ordinary Engine state remains writable", async () => {
+  const match = await defineGame(sealedBids).create(options, { seed: 42 });
+  await rejects(match.engine.dispatch("game:setState", { key: "gameRecord", value: {} }), /gameRecord/);
+  await match.engine.dispatch("game:setState", { key: "notes", value: { game: "custom" } });
+  deepStrictEqual(match.engine.session.state.notes, { game: "custom" });
+  const plain = new Engine();
+  await plain.dispatch("game:setState", { key: "game", value: { score: 1 } });
+  deepStrictEqual(plain.session.state.game, { score: 1 });
+  await Promise.all([match.close(), plain.shutdown()]);
+});
+
 await test("only an outer dispatch can commit game:play, once per decision", async () => {
   const live = await defineGame(sealedBids).create(options, recorded);
   const { engine } = live;

@@ -57,9 +57,10 @@ fresh cache, Chrome with IndexedDB, extended tests and paired benchmarks.
 
 Game rules belong in `defineGame()` definitions; moves change a match only
 through checked play. With the advanced Engine, all document mutations go
-through `engine.dispatch()`; use `game:setState` for game-specific keys other
-than a defined match's `game`. Registered handlers should use their
-execution context's `mutate()` for internal registry writes. Do not relax
+through `engine.dispatch()`; use `game:setState` for game-specific keys.
+Defined matches reserve `game`, `gameDefinition` and `gameRecord`. Registered
+handlers should use their execution context's `mutate()` for internal
+registry writes. Do not relax
 `strict`, change protected interfaces, or edit security-critical E2E code
 without review. Additive actions are safer than renaming existing ones. Update
 documentation when behavior changes, and never commit secrets or generated

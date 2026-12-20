@@ -21,6 +21,6 @@ await engine.dispatch("game:setState", {
 });
 ```
 
-`game:setState` must not write `doc.game`. A defined match stores its position and random cursor there, and only `game:play` or the match's own `game:setPosition` replaces it.
+On a defined match, `game:setState` rejects writes to the [match-owned keys](../action-reference/game-actions.md#game-state-and-lifecycle) `game`, `gameDefinition` and `gameRecord`. Only `game:play` or the match's own `game:setPosition` replaces the position and random cursor in `doc.game`.
 
 Handlers mutate the Chronicle through their execution context. Caller code must not bypass dispatch with a direct document transaction. An unknown action or handler failure is reported as a dispatch error; post-commit observer failures do not turn a committed state change into a different mutation path.

@@ -201,6 +201,8 @@ available via `git log`.
   handlers without returning a value.
 
 ### Fixed
+- `game:setState` now rejects writes to a defined match's position, definition
+  and replay record before the document changes.
 - `SessionAEC` skips empty menus in host priority order and releases stalled
   or failed episodes without publishing partial transitions.
 - `game.create()` rejects non-boolean recording options before setup.

@@ -32,10 +32,12 @@ With `reconcile: true`, provide the complete next JSON object as `value`.
 Unchanged data is left in place, and keys omitted from the new object are
 deleted. Don't combine `reconcile: true` with `replace: true` or `patches`.
 
-[Defined games](../examples/custom-game.md#how-this-uses-the-engine) store
-their position and random cursor as one immutable value in `doc.game`. Don't
-write that key with `game:setState`. The match's own `game:setPosition` handler
-(local to the match, not in the built-in registry) replaces it.
+In a [defined game](../examples/custom-game.md#how-this-uses-the-engine),
+`game:setState` rejects writes to `game` (position and random cursor),
+`gameDefinition` (identity and seed) and `gameRecord` (optional replay history)
+before changing the document. Play moves with `game:play`. To replace the
+position outside play, the host can use the match-local `game:setPosition`
+action, which invalidates an active recording.
 
 ```js
 await engine.dispatch("game:setState", {
