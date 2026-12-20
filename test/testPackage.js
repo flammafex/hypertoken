@@ -204,6 +204,14 @@ try {
     assert(!existsSync(join(temporaryDirectory, "node_modules", tool)), `consumer installed dev tool: ${tool}`);
   }
 
+  // The checkout has guides and tests that the installed package doesn't ship.
+  const readme = await readFile(join(temporaryDirectory, "node_modules", packageJson.name, "README.md"), "utf8");
+  for (const [, link] of readme.matchAll(/(?:\]\(|^\[[^\]]+\]:[ \t]+)([^\s)]+)/gm)) {
+    const [path] = link.split("#");
+    if (!path || /^https?:\/\//.test(path)) continue;
+    assert(entries.includes(`package/${path.replace(/^\.\//, "")}`), `Broken installed README link: ${link}`);
+  }
+
   // Resolve the installed package as a web application, without the repository's
   // aliases, polyfills, source loader, or any special handling of .wasm files.
   const web = await build({
