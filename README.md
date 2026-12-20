@@ -8,7 +8,7 @@ Write your rules in TypeScript or JavaScript. Use the same definition in a termi
 
 ## Quick start
 
-With Node.js 18 or newer, run these commands in a checkout:
+With Node.js 20 or newer, run these commands in a checkout:
 
 ```bash
 npm install

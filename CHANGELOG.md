@@ -100,6 +100,8 @@ available via `git log`.
 - Restored Poker, Hanabi, Coup, Liar’s Dice, and Prisoner’s Dilemma examples.
 
 ### Changed
+- Node.js 20 or newer is required. The updated MCP SDK, WebSocket library
+  and locked dependencies address the production dependency audit findings.
 - The documentation starts from *How HyperToken works*, a conceptual guide
   that follows a game from definition to verified replay, and labels the
   Engine pages as advanced. `docs/action-reference/` is now the single

@@ -1,7 +1,7 @@
 # Quick Start
 
 Use one file to play a turn, let a bot finish the game, and verify both
-decisions. You'll need Node.js 18 or newer. If you already have the current
+decisions. You'll need Node.js 20 or newer. If you already have the current
 package installed, skip to [Build a game](#build-a-game).
 
 ## Set up a checkout

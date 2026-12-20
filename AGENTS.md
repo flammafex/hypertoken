@@ -6,7 +6,7 @@ Guidance for Codex / AI agents working in this repository. Read this before maki
 
 HyperToken is a framework for defining, executing, simulating and verifying games that humans and artificial intelligence can play using the same rules. Use `defineGame()` and player sessions for gameplay. Document matches support saving, branching and optional sync through Automerge. Memory matches share the decision runtime without constructing an Engine.
 
-- **Runtime:** Node.js 18+ (server/CLI), browser (examples); optional Python client for training
+- **Runtime:** Node.js 20+ (server/CLI), browser (examples); optional Python client for training
 - **Language:** TypeScript (ESM, strict)
 - **License:** Apache 2.0
 
