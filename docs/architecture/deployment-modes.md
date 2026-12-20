@@ -21,8 +21,8 @@ docker compose up relay
 The [Blackjack demo](../examples/blackjack.md#what-a-seat-can-see) on port
 9090 keeps the match on the server and sends each client its own menu.
 Run `docker compose up blackjack-server` first, then
-`docker compose run blackjack-alice` and `docker compose run blackjack-bob`
-in separate shells.
+`docker compose run --rm blackjack-alice` and `docker compose run --rm blackjack-bob`
+in separate shells. Both clients wait for the server to accept connections.
 
 For [Cuttle rooms](../examples/cuttle.md#run-it), start `npm run cuttle:server`
 on port 8080. Terminal clients connect directly. The browser uses `/ws`

@@ -1,10 +1,5 @@
-version: '3.8'
-
 services:
   # Universal Relay Server for P2P synchronization
-  # Supports two modes:
-  #   - relay (default): Pure P2P signaling for WebRTC connections
-  #   - authoritative: Game server with engine integration
   relay:
     build:
       context: .
@@ -16,9 +11,12 @@ services:
       - "3000:3000"
     environment:
       - PORT=3000
-      - RELAY_MODE=relay
-      # - GAME_MODULE=./examples/network-tictactoe/game.js  # Uncomment to load a game
       # - VERBOSE=true
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1))"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
     restart: unless-stopped
     networks:
       - hypertoken-network
@@ -36,6 +34,11 @@ services:
     environment:
       - PORT=9090
       - BLACKJACK_HOST=0.0.0.0
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('node:net').connect(9090, '127.0.0.1', () => process.exit(0)).on('error', () => process.exit(1))"]
+      interval: 2s
+      timeout: 3s
+      retries: 10
     restart: unless-stopped
     networks:
       - hypertoken-network
@@ -53,7 +56,8 @@ services:
     environment:
       - BLACKJACK_URL=ws://blackjack-server:9090
     depends_on:
-      - blackjack-server
+      blackjack-server:
+        condition: service_healthy
     stdin_open: true
     tty: true
     networks:
@@ -72,7 +76,8 @@ services:
     environment:
       - BLACKJACK_URL=ws://blackjack-server:9090
     depends_on:
-      - blackjack-server
+      blackjack-server:
+        condition: service_healthy
     stdin_open: true
     tty: true
     networks:

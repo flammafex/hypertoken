@@ -2,11 +2,12 @@
 node_modules/
 npm-debug.log
 yarn-error.log
-package-lock.json
 yarn.lock
 
 # Build outputs
 dist/
+site/
+examples/**/web/*.bundle*.js*
 *.tsbuildinfo
 
 # Git
@@ -38,6 +39,7 @@ docs/
 # CI/CD
 .github/
 .gitlab-ci.yml
+.forgejo/
 .travis.yml
 .circleci/
 
@@ -53,4 +55,8 @@ logs/
 # Temporary files
 tmp/
 temp/
+.cache/
+.venv/
+.slim/
+.worktrees/
 *.tmp

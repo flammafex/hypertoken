@@ -17,9 +17,11 @@ docker build -t hypertoken:latest .
 
 The Dockerfile has two stages:
 
-- **Builder** (`node:20-bookworm`): runs `npm install` and `npx tsc`.
-- **Runtime** (`node:20-bookworm-slim`): copies the builder's `node_modules`,
-  including development dependencies, plus `dist/` and `examples/`. It runs
+- **Builder** (`node:20-bookworm`): installs the locked dependencies with
+  `npm ci` and runs `npm run build`. The build copies the Blackjack server,
+  client and token sets into `dist/` alongside the compiled game.
+- **Runtime** (`node:20-bookworm-slim`): installs only production dependencies
+  from the same lockfile and copies `dist/` from the builder. It runs
   `node dist/cli/index.js relay` by default.
 
 ## Run the relay
@@ -39,19 +41,29 @@ trusted network.
 ## Run the example services
 
 The `examples` profile adds a Blackjack server on port 9090 and two terminal
-clients:
+clients. To play, run one command per terminal:
 
 ```bash
-docker compose --profile examples up
-
-# Or start the services one at a time, in separate shells
 docker compose up blackjack-server
-docker compose run blackjack-alice
-docker compose run blackjack-bob
+docker compose run --rm blackjack-alice
+docker compose run --rm blackjack-bob
 ```
 
-Inside the Compose network, the clients reach the server at
-`ws://blackjack-server:9090`. From the host, use `ws://localhost:9090`.
+The clients wait for the server to listen before connecting to
+`ws://blackjack-server:9090`. Once both are seated, each terminal prompts
+for a bet. From the host, use `ws://localhost:9090`.
+
+To smoke-test the whole profile instead, start it with both seats free:
+
+```bash
+docker compose --profile examples up --wait
+docker compose --profile examples logs blackjack-alice blackjack-bob
+docker compose --profile examples down
+```
+
+Check for `Seated as Alice` and `Seated as Bob` and a bankroll and bet
+prompt for each player. The prompts confirm that both clients connected
+to the same table.
 
 ## Ports
 
@@ -59,8 +71,6 @@ Inside the Compose network, the clients reach the server at
 | --- | --- | --- |
 | 3000 | `relay` | default |
 | 9090 | `blackjack-server` | `examples` |
-
-The Dockerfile `EXPOSE`s port 3000 only.
 
 ## Rebuild after code changes
 
@@ -71,20 +81,9 @@ docker compose build --no-cache
 
 ## Health check
 
-Probe the relay's `/health` endpoint, not its root path, which returns 426.
-Node is available in the runtime image, so no extra tool is needed. Add this
-to a Compose file you control:
-
-```yaml
-services:
-  relay:
-    healthcheck:
-      test: ["CMD", "node", "-e", "require('http').get('http://localhost:3000/health', (r) => process.exit(r.statusCode === 200 ? 0 : 1))"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 40s
-```
+`docker compose --profile examples ps` shows both server health checks.
+Compose probes the relay's HTTP `/health` endpoint and checks that the
+Blackjack server accepts TCP connections on port 9090.
 
 ## Troubleshooting
 
@@ -94,7 +93,7 @@ services:
 **Port already in use**: change the host side of the mapping, for example
 `docker run -p 3001:3000 hypertoken:latest`.
 
-**TypeScript build fails**: give Docker enough memory for `npx tsc`, then
+**TypeScript build fails**: give Docker enough memory for `npm run build`, then
 rebuild.
 
 ## Next steps
