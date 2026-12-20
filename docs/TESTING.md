@@ -428,10 +428,12 @@ test/
 
 ## Release candidate verification
 
-Gitea runs `npm ci`, installs Chrome for Testing and passes its path to
-`npm run release:check` on pushes and pull requests. Use an isolated,
-disposable job container for root Docker runners: only there does the
-headless launch rely on container isolation instead of Chrome's sandbox.
+On pushes and pull requests, `.forgejo/workflows/ci.yml` runs `npm ci`,
+installs Chromium and runs `CHROME_BIN=chromium npm run release:check`.
+The `ubuntu-latest` runner label needs a Docker runner that can start the
+`node:20-bookworm` job container. When running as root in that disposable
+Forgejo container, the headless browser relies on container isolation
+instead of Chrome's sandbox.
 The [1.0 contracts](api/contracts.md) define the surfaces this gate qualifies.
 For a candidate, start in a clean checkout with a new npm cache, Chrome or
 Chromium, and the dependencies from `requirements-docs.txt`:

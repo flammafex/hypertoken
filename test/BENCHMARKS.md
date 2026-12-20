@@ -804,7 +804,7 @@ await measureMemory('Category: Operation description', () => {
 
 ### Regression Testing
 
-The CI workflow in [`.gitea/workflows/ci.yml`](../.gitea/workflows/ci.yml) runs
+The Forgejo workflow in [`.forgejo/workflows/ci.yml`](../.forgejo/workflows/ci.yml) runs
 `npm ci` and `npm run release:check`. It does not run the benchmark scripts. To
 gate on benchmarks, add `npm run benchmark` and `npm run benchmark:memory` to a
 workflow yourself and compare against a baseline you recorded.

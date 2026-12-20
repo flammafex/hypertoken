@@ -109,8 +109,9 @@ available via `git log`.
   uppercase guides in `docs/` and `engine/ACTIONS*.md` were folded into the
   documentation site; `docs/TESTING.md` remains the contributor guide and
   benchmark results moved to `test/BENCHMARKS.md`.
-- `release:check` and `test:package` require `CHROME_BIN`. CI installs
-  Chrome for Testing. For a local smoke check without a browser, use
+- `release:check` and `test:package` require `CHROME_BIN`. The verification
+  workflow now lives in `.forgejo/workflows/ci.yml` and uses Node 20 and
+  Chromium. For a local smoke check without a browser, use
   `npm run test:package -- --node-only`.
 - Memory episodes run the shared decision lifecycle without allocating
   a document Engine. Async agent choices track accepted decisions and

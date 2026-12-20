@@ -78,9 +78,9 @@ async function inChrome(binary, directory, browserPath, suitePath, quickStart) {
   });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
-  // Chrome refuses to start as uid 0. Only the disposable Gitea Docker job
+  // Chrome refuses to start as uid 0. Only the disposable Forgejo Docker job
   // uses container isolation for this loopback-only test.
-  const containerRoot = process.env.GITEA_ACTIONS === "true" && process.getuid?.() === 0 && existsSync("/.dockerenv");
+  const containerRoot = process.env.FORGEJO_ACTIONS === "true" && process.getuid?.() === 0 && existsSync("/.dockerenv");
   const chrome = spawn(binary, [
     "--headless", "--no-first-run", `--user-data-dir=${join(directory, "chrome-profile")}`,
     ...(containerRoot ? ["--no-sandbox"] : []),

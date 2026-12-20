@@ -48,8 +48,8 @@ For the documentation site, install `requirements-docs.txt` in a Python
 environment, then run `python3 -m mkdocs build --strict`. Include new pages
 in `mkdocs.yml`. Missing pages and broken section links fail the build.
 Use `CHROME_BIN=chromium npm run release:check` for strict types, the
-functional suite and the isolated package checks together. Gitea installs
-Chrome for Testing and supplies its executable path after `npm ci`.
+functional suite and the isolated package checks together. Forgejo runs
+this command with Node 20 and Chromium in `.forgejo/workflows/ci.yml`.
 For release candidates, follow `docs/TESTING.md` in the checkout to verify a
 fresh cache, Chrome with IndexedDB, extended tests and paired benchmarks.
 
